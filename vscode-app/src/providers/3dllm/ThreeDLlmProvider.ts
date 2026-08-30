@@ -494,6 +494,9 @@ export class ThreeDLlmProvider implements LLMProvider {
       // Normalize tool calls to flat format expected by AgentBridge
       const normalizedToolCalls = extractedToolCalls.map((tc: any) => {
         const name = tc.name || tc.function?.name || '';
+        if (!name) {
+          this.log(`[3D LLM] WARNING: Tool call missing name property: ${JSON.stringify(tc)}`);
+        }
         let args = tc.arguments;
         if (!args && tc.function?.arguments) {
           args = typeof tc.function.arguments === 'string'
@@ -505,7 +508,7 @@ export class ThreeDLlmProvider implements LLMProvider {
           name,
           arguments: args || {}
         };
-      });
+      }).filter(tc => tc.name); // Filter out tool calls with no name
 
       yield {
         text: '',

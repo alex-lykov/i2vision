@@ -1560,6 +1560,36 @@ this.llmAdapter.lastKnownMessageChars = 0;
 
       // STATE: CONSTRAINTS - Validate tool calls
       this.log(`Validating ${streamingToolCalls.length} tool calls against constraints...`);
+      
+      // DETECT FORMAT VIOLATIONS - Check if any tool call has nested structure (XML fallback)
+      const hasFormatViolation = streamingToolCalls.some(tc => 
+        !tc.name ||  // Missing name means extraction failed
+        (tc as any).function?.name  // Nested structure indicates XML was parsed
+      );
+      
+      if (hasFormatViolation) {
+        this.log('FORMAT VIOLATION DETECTED: Agent used XML instead of JSON', 'warn');
+        this.stateMachine.dispatch(AgentEvent.PLAN_INVALID);
+        
+        // Inject strict JSON format nudge
+        messages.push({ 
+          role: 'user', 
+          content: `❌ FORMAT ERROR: You used XML tags instead of JSON.
+          
+CORRECT format (ONLY use this):
+{"name":"read_file","arguments":{"path":"src/main.kt"}}
+
+WRONG (never use):
+- <tool_calls><invoke name="read_file">...</invoke></tool_calls>
+- \`\`\`json{"name":"read_file",...}\`\`\`
+- Any text before or after the JSON
+
+Output ONLY the JSON line. Nothing else.`,
+          _isNudge: true
+        });
+        continue;
+      }
+      
       this.stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       
       const toolCallObjs = streamingToolCalls.map(tc => ({ toolName: tc.name, args: tc.arguments }));

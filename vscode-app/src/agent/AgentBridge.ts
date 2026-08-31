@@ -1509,17 +1509,23 @@ this.llmAdapter.lastKnownMessageChars = 0;
 
       // Fallback: If tool call extraction failed but response looks like it should have tools,
       // nudge the model to use proper format. This handles edge cases where DeepSeek produces
-      // unparseable XML formats.
+      // unparseable XML formats or reasoning text instead of tool calls.
       if (!hasToolCalls && responseText.length > 0 && !responseText.startsWith('Error:')) {
         // Check if response contains XML-like tool patterns that we couldn't parse
-        const hasUnparseableToolPattern = /<(?:explore|thinking|analysis|plan|reasoning|tool_call)[\s\S]*?<\/(?:explore|thinking|analysis|plan|reasoning|tool_call)>/i.test(responseText) ||
+        const hasUnparseableToolPattern = /<(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder)[\s\S]*?<\/(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder)>/i.test(responseText) ||
                                           /<file_action[\s\S]*?<\/file_action>/i.test(responseText) ||
                                           /<invoke[\s\S]*?<\/invoke>/i.test(responseText) ||
                                           /Calling:\s*\w+/i.test(responseText);
         
-        if (hasUnparseableToolPattern) {
-          this.log('Unparseable tool call format detected — nudging model to use proper format');
-          const nudgeMessage = 'I see you want to use tools, but the format is incorrect. Use the tool calling API directly with proper JSON format. For example: {\"name\": \"read_file\", \"arguments\": {\"path\": \"file.txt\"}}. Do NOT wrap tool calls in XML tags like <explore>, <thinking>, <tool_call>, or <file_action>.';
+        // Check if response is reasoning/plans text without tool calls (DeepSeek common issue)
+        const hasReasoningText = /(?:The user is asking|I need to|Let me|I should|I will|However|So I need|To accomplish|First, I)/i.test(responseText) &&
+                                 responseText.length > 50;
+        
+        if (hasUnparseableToolPattern || hasReasoningText) {
+          this.log(`Nudging model: hasUnparseableToolPattern=${hasUnparseableToolPattern}, hasReasoningText=${hasReasoningText}`);
+          const nudgeMessage = hasUnparseableToolPattern
+            ? 'I see you want to use tools, but the format is incorrect. Use the tool calling API directly with proper JSON format. For example: {"name": "read_file", "arguments": {"path": "file.txt"}}. Do NOT wrap tool calls in XML tags like <explore>, <thinking>, <tool_call>, or <file_action>.'
+            : 'STOP writing reasoning or plans. Use the tool calling API NOW. Output ONLY a JSON tool call like: {"name": "read_file", "arguments": {"path": "file.txt"}}. No explanations, no "I need to", no "Let me".';
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
           this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
           continue;

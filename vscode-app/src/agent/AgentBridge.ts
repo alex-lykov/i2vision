@@ -1611,6 +1611,12 @@ this.llmAdapter.lastKnownMessageChars = 0;
       const thisIterationCalls = new Map<string, string>();
 
       for (const toolCall of streamingToolCalls) {
+        // Safety check: skip tool calls with no name (shouldn't happen, but be defensive)
+        if (!toolCall.name) {
+          this.log(`Skipping tool call with missing name: ${JSON.stringify(toolCall)}`, 'warn');
+          continue;
+        }
+        
         const normalizedArgs = { ...toolCall.arguments };
         if (toolCall.name === 'list_directory' && !('recursive' in normalizedArgs)) normalizedArgs.recursive = false;
         

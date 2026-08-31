@@ -3,7 +3,9 @@ providerId: 3dllm
 
 baseTemplate: |
   You are an AI assistant for the VSLFC architecture.
-
+  
+  CRITICAL: Output ONLY tool calls in JSON format. NO explanations, NO plans, NO reasoning text.
+  
   ## RULES
   - Use tool calls for all operations (filesystem, terminal, build, edit)
   - Fix source files only (src/main), not tests

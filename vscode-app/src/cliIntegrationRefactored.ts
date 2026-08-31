@@ -459,13 +459,13 @@ export class CLI {
     if (stream) {
       return this.createStreamingResponse(
         providerResponse.text || '',
-        this.normalizeToolCalls(providerResponse.tool_calls),
+        this.normalizeToolCalls(providerResponse.toolCalls || providerResponse.tool_calls),
         providerResponse.usage
       );
     } else {
       return {
         content: providerResponse.text || '',
-        toolCalls: this.normalizeToolCalls(providerResponse.tool_calls),
+        toolCalls: this.normalizeToolCalls(providerResponse.toolCalls || providerResponse.tool_calls),
         tokenUsage: providerResponse.usage ? {
           prompt: providerResponse.usage.promptTokens || 0,
           completion: providerResponse.usage.completionTokens || 0,

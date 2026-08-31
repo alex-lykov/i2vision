@@ -1296,12 +1296,26 @@ this.llmAdapter.lastKnownMessageChars = 0;
             responseText = plain.content;
             let reasoningText = (plain as any).reasoning || '';
             if (reasoningText) { yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() }; }
+            this.log(`[TOOL_DEBUG] plain object keys: ${Object.keys(plain).join(', ')}`);
+            this.log(`[TOOL_DEBUG] plain.toolCalls type: ${typeof plain.toolCalls}, isArray: ${Array.isArray(plain.toolCalls)}, length: ${plain.toolCalls?.length}`);
+            if (plain.toolCalls && plain.toolCalls.length > 0) {
+              this.log(`[TOOL_DEBUG] First toolCall: ${JSON.stringify(plain.toolCalls[0])}`);
+            }
+            
             streamingToolCalls = plain.toolCalls?.map(tc => {
               // Handle both flat {name} and nested {function: {name}} structures
               const name = tc.name || (tc as any).function?.name || '';
               const args = tc.arguments || (tc as any).function?.arguments || {};
-              return { id: tc.id, name, arguments: args };
-            }).filter(tc => tc.name) || [];
+              const result = { id: tc.id, name, arguments: args };
+              this.log(`[TOOL_NORMALIZE] Raw: ${JSON.stringify(tc)} → Normalized: ${JSON.stringify(result)}`);
+              return result;
+            }).filter(tc => {
+              const keep = !!tc.name;
+              if (!keep) this.log(`[TOOL_FILTER] Dropping tool call with no name: ${JSON.stringify(tc)}`);
+              return keep;
+            }) || [];
+            
+            this.log(`[TOOL_EXTRACT] Non-streaming: extracted ${streamingToolCalls.length} tool calls: ${JSON.stringify(streamingToolCalls)}`);
             if (plain.tokenUsage) {
               this._lastTokenUsage = plain.tokenUsage;
               this.llmAdapter.lastKnownPromptTokens = plain.tokenUsage.prompt;
@@ -1491,6 +1505,25 @@ this.llmAdapter.lastKnownMessageChars = 0;
       } else {
         // Successful tool call — reset misbehavior counter
         this._consecutiveTextResponsesWithoutToolCalls = 0;
+      }
+
+      // Fallback: If tool call extraction failed but response looks like it should have tools,
+      // nudge the model to use proper format. This handles edge cases where DeepSeek produces
+      // unparseable XML formats.
+      if (!hasToolCalls && responseText.length > 0 && !responseText.startsWith('Error:')) {
+        // Check if response contains XML-like tool patterns that we couldn't parse
+        const hasUnparseableToolPattern = /<(?:explore|thinking|analysis|plan|reasoning|tool_call)[\s\S]*?<\/(?:explore|thinking|analysis|plan|reasoning|tool_call)>/i.test(responseText) ||
+                                          /<file_action[\s\S]*?<\/file_action>/i.test(responseText) ||
+                                          /<invoke[\s\S]*?<\/invoke>/i.test(responseText) ||
+                                          /Calling:\s*\w+/i.test(responseText);
+        
+        if (hasUnparseableToolPattern) {
+          this.log('Unparseable tool call format detected — nudging model to use proper format');
+          const nudgeMessage = 'I see you want to use tools, but the format is incorrect. Use the tool calling API directly with proper JSON format. For example: {\"name\": \"read_file\", \"arguments\": {\"path\": \"file.txt\"}}. Do NOT wrap tool calls in XML tags like <explore>, <thinking>, <tool_call>, or <file_action>.';
+          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+          continue;
+        }
       }
 
       // NATURAL EXIT (no tool calls)

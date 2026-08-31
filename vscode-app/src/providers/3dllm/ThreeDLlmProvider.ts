@@ -704,6 +704,50 @@ export class ThreeDLlmProvider implements LLMProvider {
     }
     if (invokeResults.length > 0) return invokeResults;
 
+    // Strategy 0c: Nested XML tool format with wrapper tags (DeepSeek v4-pro conversational)
+    // Handles formats like:
+    //   <explore><tool_call><read_file><path>file.kts</path></read_file></tool_call></explore>
+    //   <thinking><tool_call><list_directory><path>.</path></list_directory></tool_call></thinking>
+    const nestedToolPattern = /<(?:explore|thinking|analysis|plan|reasoning)\s*>[\s\n]*<tool_call\s*>[\s\n]*<([a-zA-Z_][a-zA-Z0-9_]*)\s*>([\s\S]*?)<\/\1\s*>[\s\n]*<\/tool_call\s*>/gi;
+    let nestedMatch;
+    const nestedResults: any[] = [];
+    while ((nestedMatch = nestedToolPattern.exec(text)) !== null) {
+      try {
+        const toolName = nestedMatch[1].trim();
+        const innerContent = nestedMatch[2] || '';
+        
+        // Skip if not a known tool
+        const knownToolNames = ['search_files', 'list_directory', 'read_file', 'get_file_context',
+          'write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit',
+          'git_status', 'git_diff', 'git_log', 'git_branch', 'kill_port', 'revert_file', 'revert_all', 'list_snapshots', 'kill_terminal', 'list_terminals', 'list_all_terminals', 'terminal_status'];
+        
+        if (!knownToolNames.includes(toolName)) continue;
+        
+        const args: any = {};
+        // Parse child elements as parameters: <path>value</path> -> args.path = value
+        const paramPattern = /<([a-zA-Z_][a-zA-Z0-9_]*)\s*>([\s\S]*?)<\/\1\s*>/gs;
+        let pm;
+        while ((pm = paramPattern.exec(innerContent)) !== null) {
+          const key = pm[1].trim();
+          const value = (pm[2] || '').trim();
+          // Parse booleans/numbers, fallback to string
+          if (value === 'true') args[key] = true;
+          else if (value === 'false') args[key] = false;
+          else if (/^-?\d+$/.test(value)) args[key] = parseInt(value, 10);
+          else args[key] = value;
+        }
+        
+        if (Object.keys(args).length > 0 || ['git_status', 'git_diff', 'list_directory'].includes(toolName)) {
+          nestedResults.push({
+            id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            type: 'function',
+            function: { name: toolName, arguments: JSON.stringify(args) }
+          });
+        }
+      } catch (e: any) {}
+    }
+    if (nestedResults.length > 0) return nestedResults;
+
     // Strategy 1: <file_action> XML format (DeepSeek v4-pro)
     const fileActionPattern = /<file_action>\s*<action>([^<]+)<\/action>(.*?)<\/file_action>/gs;
     let faMatch;

@@ -347,6 +347,15 @@ export class LLMAdapter {
 
   /** Format tool definitions for embedding in the system prompt (text-based tool calling) */
   formatToolsForSystemPrompt(tools: LLMTool[]): string {
+    // OPTIMIZATION #2: Use compact format for most providers
+    // Full format only when explicitly requested (non-native providers needing detailed schema)
+    const useCompactFormat = true; // Default to compact for token savings
+    
+    if (useCompactFormat) {
+      return this.formatToolsCompact(tools);
+    }
+    
+    // Legacy verbose format (kept for compatibility, not used by default)
     let text = '--- AVAILABLE TOOLS ---\n';
     text += 'Call tools using raw JSON on a single line: {"name":"tool_name","arguments":{"param":"value"}}\n';
     text += 'Do not use markdown code blocks or XML tags.\n\n';
@@ -382,6 +391,38 @@ export class LLMAdapter {
     }
     text += '--- END TOOLS ---\n';
     text += 'REMEMBER: Output ONLY the JSON tool call line. Nothing else. No explanations.\n';
+    return text;
+  }
+
+  /** Compact tool format: ~200 tokens vs ~600 tokens for full format */
+  private formatToolsCompact(tools: LLMTool[]): string {
+    let text = '## AVAILABLE TOOLS (JSON format)\n';
+    text += 'Output ONLY: {"name":"tool_name","arguments":{"param":"value"}}\n\n';
+    text += 'Tools:\n';
+    
+    for (const tool of tools) {
+      const fn = tool.function;
+      const params = fn.parameters?.properties || {};
+      const required = fn.parameters?.required || [];
+      
+      // Format: tool_name(param1: type, param2: type=default) - description
+      const paramList = Object.entries(params)
+        .map(([key, val]: [string, any]) => {
+          const type = val.type || 'string';
+          const isReq = required.includes(key);
+          const defaultVal = val.default !== undefined ? `=${JSON.stringify(val.default)}` : (isReq ? '' : '=optional');
+          return `${key}:${type}${defaultVal}`;
+        })
+        .join(', ');
+      
+      text += `- ${fn.name}(${paramList}) - ${fn.description || 'No description'}\n`;
+    }
+    
+    text += '\nExamples:\n';
+    text += `{"name":"read_file","arguments":{"path":"src/main.kt"}}\n`;
+    text += `{"name":"list_directory","arguments":{"path":".","recursive":false}}\n`;
+    text += `{"name":"apply_edits","arguments":{"path":"file.kt","edits":[{"search":"old","replace":"new"}]}}\n`;
+    
     return text;
   }
 

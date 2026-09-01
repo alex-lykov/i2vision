@@ -171,6 +171,9 @@ export class AgentBridge {
   // Auto-nudge message (generated during tool execution, consumed in next iteration)
   private _autoNudge: string | null = null;
   
+  // OPTIMIZATION #3: Track consecutive exploration calls to detect stalling
+  private _consecutiveExplorations: number = 0;
+  
   // Token usage tracking for context meter
   private _lastTokenUsage?: { prompt: number; completion: number; total: number };
   
@@ -792,9 +795,19 @@ export class AgentBridge {
     }
 
     // Build messages array with conversation history
-    let messages: LLMMessage[] = [
-      { role: 'system', content: contextEnhancedPrompt }
-    ];
+    // OPTIMIZATION #1: Send system prompt only on first call of fresh session
+    let messages: LLMMessage[] = [];
+    
+    const hasExistingHistory = history && history.length > 0;
+    const isFreshConversation = forceFreshSession || (!hasExistingHistory && !this._sessionState);
+    
+    // Add system prompt ONLY if this is a fresh conversation
+    if (isFreshConversation) {
+      messages.push({ role: 'system', content: contextEnhancedPrompt });
+      this.log('System prompt added (fresh conversation only)');
+    } else {
+      this.log('System prompt skipped (continuing existing conversation)');
+    }
     
     // Inject conversation history if provided
     if (history && history.length > 0) {
@@ -850,12 +863,7 @@ export class AgentBridge {
       maxIterations = 20;
     }
     
-    // Reset state only if no session state was restored AND no history exists (truly fresh conversation)
-    // Also check if this is explicitly a new chat by checking forceFreshSession flag
-    // NOTE: If history is provided (even without sessionState), it's NOT a fresh conversation
-    const hasExistingHistory = history && history.length > 0;
-    const isFreshConversation = forceFreshSession || (!hasExistingHistory && !this._sessionState);
-    
+    // Reset state only if fresh conversation (already computed above)
     if (isFreshConversation) {
   // Reset LLMAdapter injection flags so system prompt and tool protocol are not re‑injected
   if (this.llmAdapter) this.llmAdapter.resetPromptInjectionFlags();
@@ -867,6 +875,7 @@ export class AgentBridge {
       this.searchPatternCache.failedSearchCount = 0;
       this.searchPatternCache.lastSearchPattern = null;
       this._autoNudge = null;
+      this._consecutiveExplorations = 0;  // Reset exploration counter
       this._lastUserInput = '';
       this._triedStrategies = new Set<string>();
       this._strategyRotationCount = 0;
@@ -1375,15 +1384,48 @@ this.llmAdapter.lastKnownMessageChars = 0;
 
           // Fallback: parse our embedded JSON format {"name":"...","arguments":{...}}
           if (streamingToolCalls.length === 0) {
-            const jsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
+            // Strategy 1: Simple regex for flat JSON (quick)
+            const simpleJsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
             let match;
-            while ((match = jsonPattern.exec(responseText)) !== null) {
+            while ((match = simpleJsonPattern.exec(responseText)) !== null) {
               try {
                 const toolCallObj = JSON.parse(match[0]);
                 if (toolCallObj.name && typeof toolCallObj.name === 'string') {
                   streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
                 }
               } catch (e: any) {}
+            }
+            
+            // Strategy 2: Brace-balancing for nested JSON (handles complex arguments)
+            if (streamingToolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
+              const lines = responseText.split('\n');
+              for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+                if (line.startsWith('{') && line.includes('"name"')) {
+                  let braceCount = 0;
+                  let jsonStr = '';
+                  for (let j = i; j < lines.length; j++) {
+                    for (const char of lines[j]) {
+                      if (char === '{') braceCount++;
+                      if (char === '}') braceCount--;
+                      jsonStr += char;
+                      if (braceCount === 0 && jsonStr.includes('"arguments"')) {
+                        try {
+                          const toolCallObj = JSON.parse(jsonStr);
+                          if (toolCallObj.name && typeof toolCallObj.name === 'string') {
+                            streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
+                            this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
+                          }
+                        } catch (e: any) {
+                          this.log(`Failed to parse balanced JSON: ${e.message}`);
+                        }
+                        break;
+                      }
+                    }
+                    if (braceCount === 0) break;
+                  }
+                }
+              }
             }
           }
 
@@ -1872,25 +1914,56 @@ Do NOT search, list, or read any more files. RESPOND NOW.`;
         }
       }
 
+      // OPTIMIZATION #5: Truncate large tool results to save tokens
+      const MAX_TOOL_RESULT_CHARS = 2000;  // ~500 tokens
+      
       for (let i = 0; i < currentIterationToolCalls.length; i++) {
         const tc = currentIterationToolCalls[i];
         const toolCallId = streamingToolCalls[i]?.id || tc.toolCallId || `call_${iteration}_${i}`;
-        messages.push({ role: 'tool', content: tc.error || tc.result || 'No result', tool_call_id: toolCallId });
+        
+        let toolContent = tc.error || tc.result || 'No result';
+        
+        // Truncate if too large
+        if (toolContent.length > MAX_TOOL_RESULT_CHARS) {
+          const lines = toolContent.split('\n');
+          const summary = `[Content truncated: ${lines.length} lines, ${toolContent.length} chars. Showing first 50 and last 20 lines.]\n\n` +
+                         lines.slice(0, 50).join('\n') +
+                         '\n\n... (truncated) ...\n\n' +
+                         lines.slice(-20).join('\n');
+          toolContent = summary;
+          this.log(`Tool result truncated: ${toolContent.length} chars (was ${tc.result?.length || 0})`);
+        }
+        
+        messages.push({ role: 'tool', content: toolContent, tool_call_id: toolCallId });
       }
 
-      if (this._autoNudge) {
-        messages.push({ role: 'user', content: this._autoNudge, _isNudge: true });
-        this._autoNudge = null;
+      // OPTIMIZATION #3: Conditional auto-nudges (only when stalling)
+      // Track consecutive exploration calls to detect stalling
+      const explorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
+      const currentCallIsAllExploration = currentIterationToolCalls.length > 0 && 
+        currentIterationToolCalls.every(tc => explorationTools.includes(tc.toolName));
+      
+      if (currentCallIsAllExploration) {
+        this._consecutiveExplorations++;
+      } else {
+        this._consecutiveExplorations = 0;
+      }
+      
+      // Only add generic continue nudge if model has done 3+ explorations
+      if (this._consecutiveExplorations >= 3) {
+        messages.push({ 
+          role: 'user', 
+          content: 'You have explored enough. Take ACTION now: use apply_edits, write_file, run_build, or run_terminal.', 
+          _isNudge: true 
+        });
+        this.log(`Auto-nudge added after ${this._consecutiveExplorations} consecutive explorations`);
+      } else {
+        this.log(`Skipping auto-nudge (exploration count: ${this._consecutiveExplorations})`);
       }
 
-      // When in action-only mode (forcing synthesis), don't ask the model to "answer now".
-      // The system explicitly stripped exploration tools, so the model has no choice but to act.
+      // Force action mode nudge (always added when in action-only mode)
       if (this._forceActionMode) {
         messages.push({ role: 'user', content: 'You must take action now. Use apply_edits, write_file, run_terminal, run_build, or git_commit. No more exploration.', _isNudge: true });
-      } else {
-        // PRESSURE TO CONTINUE: Don't let the model stop early. Force it to keep acting
-        // until the task is demonstrably complete (files edited, build run, tests pass).
-        messages.push({ role: 'user', content: 'Tool results received. Continue with the next step. Do NOT stop or summarize until the task is fully complete — files are edited, builds pass, and changes are verified.', _isNudge: true });
       }
 
       // STATE: VERIFY - Transition and check results

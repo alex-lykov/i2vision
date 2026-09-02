@@ -1801,8 +1801,26 @@ Do NOT call ${loopTool} again with similar arguments.`;
         if (toolResult?.error) {
           this._consecutiveToolErrors = (this._consecutiveToolErrors || 0) + 1;
           
-          // After 3+ consecutive errors, add nudge to change approach
-          if (this._consecutiveToolErrors >= 3) {
+          // CRITICAL: Stop after 5 consecutive errors to prevent wasting tokens
+          if (this._consecutiveToolErrors >= 5) {
+            const hardStopMessage = `❌ CRITICAL: ${this._consecutiveToolErrors} consecutive tool failures. STOP immediately.
+            
+You are calling tools incorrectly. DO NOT continue with the current approach.
+
+Common mistakes:
+- run_terminal: Use ONLY for shell commands (dir, type, cd, gradlew, npm) - NOT for code snippets
+- write_file/apply_edits: Use for code changes - NOT run_terminal
+- read_file: Use to read files - NOT to execute code
+
+Reset your approach completely. If unsure, ask for clarification.`;
+            
+            messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+            this.log(`HARD STOP: ${this._consecutiveToolErrors} consecutive errors - forcing agent reset`, 'error');
+            
+            // Force action mode reset
+            this._forceActionMode = false;
+            this._consecutiveToolErrors = 0;
+          } else if (this._consecutiveToolErrors >= 3) {
             const nudgeMessage = `⚠️ You've had ${this._consecutiveToolErrors} consecutive tool failures. Change your approach:
 - If terminal commands fail: check the OS (Windows uses 'dir', 'type', 'cd' - NOT 'ls', 'cat', 'pwd')
 - If file operations fail: verify the path exists first

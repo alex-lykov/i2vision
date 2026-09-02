@@ -205,6 +205,7 @@ export class ToolPipeline {
 
     if (!hasError && resultLength === 0) this.log(`[TOOL_MONITOR] ⚠️ Empty result from ${toolName} - potential issue`);
     if (hasError && this._consecutiveToolErrors >= 3) this.log(`[TOOL_MONITOR] ⚠️ Multiple consecutive tool errors (${this._consecutiveToolErrors}) - consider changing approach`);
+    if (hasError && this._consecutiveToolErrors >= 5) this.log(`[TOOL_MONITOR] ❗ CRITICAL: ${this._consecutiveToolErrors} consecutive errors - HARD STOP IMMINENT`, 'error');
 
     if (hasError) { this._consecutiveToolErrors = (this._consecutiveToolErrors || 0) + 1; }
     else { this._consecutiveToolErrors = 0; }

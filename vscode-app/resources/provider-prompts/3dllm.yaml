@@ -24,6 +24,12 @@ toolCallingFormat: |
   {"name":"apply_edits","arguments":{"path":"file.kt","edits":[{"search":"old","replace":"new"}]}}
   No XML, no markdown, no explanations, no "Calling:" text.
 
+  ## CRITICAL: Tool Usage Rules
+  - run_terminal: Executes SHELL COMMANDS ONLY (dir, type, cd, gradlew, npm, git, etc.)
+  - run_terminal: NEVER use for code (export, switch, return, const, interface, function, etc.)
+  - write_file/apply_edits: Use for CODE CHANGES (TypeScript, Kotlin, Java, etc.)
+  - Confused? Ask: "Is this a shell command or code?" → Shell=run_terminal, Code=write_file/apply_edits
+
 behavioralRules:
   - "When exploring: read DIFFERENT files in sequence, never the same file twice"
   - "After reading: summarize, compare with other files, or take action"
@@ -31,6 +37,8 @@ behavioralRules:
   - "When build fails: READ files, FIX code, THEN rebuild"
   - "apply_edits: MAX 50 edits per call"
   - "WINDOWS: Use 'dir' not 'ls', 'type' not 'cat', 'cd' works, 'findstr' not 'grep'"
+  - "run_terminal: Use ONLY for shell commands (dir, type, cd, gradlew, npm, git) - NEVER for code snippets, TypeScript, exports, or programming constructs"
+  - "write_file/apply_edits: Use for code changes - NEVER use run_terminal for code"
 
 constraints:
   - "No test file modifications unless explicitly requested"

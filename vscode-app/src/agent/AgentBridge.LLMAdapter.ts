@@ -347,51 +347,9 @@ export class LLMAdapter {
 
   /** Format tool definitions for embedding in the system prompt (text-based tool calling) */
   formatToolsForSystemPrompt(tools: LLMTool[]): string {
-    // OPTIMIZATION #2: Use compact format for most providers
-    // Full format only when explicitly requested (non-native providers needing detailed schema)
-    const useCompactFormat = true; // Default to compact for token savings
-    
-    if (useCompactFormat) {
-      return this.formatToolsCompact(tools);
-    }
-    
-    // Legacy verbose format (kept for compatibility, not used by default)
-    let text = '--- AVAILABLE TOOLS ---\n';
-    text += 'Call tools using raw JSON on a single line: {"name":"tool_name","arguments":{"param":"value"}}\n';
-    text += 'Do not use markdown code blocks or XML tags.\n\n';
-    // Enforce strict JSON output: no raw newlines inside string values; escape them as \n.
-    text += 'NOTE: Do NOT include raw newline characters inside JSON string values; escape them as \\n.\n';
-    text += 'Available tools:\n';
-
-    for (const tool of tools) {
-      const fn = tool.function;
-      text += `### ${fn.name}\n`;
-      text += `${fn.description || 'No description'}\n`;
-      if (fn.parameters) {
-        const props = fn.parameters.properties || {};
-        const req = fn.parameters.required || [];
-        text += `Parameters:\n`;
-        for (const [key, val] of Object.entries(props)) {
-          const desc = (val as any).description || '';
-          const required = req.includes(key) ? ' (required)' : '';
-          text += `  - ${key}: ${desc}${required}\n`;
-        }
-        const exampleArgs: any = {};
-        for (const [key, val] of Object.entries(props)) {
-          const prop = val as any;
-          if (prop.type === 'string') exampleArgs[key] = req.includes(key) ? '<value>' : '';
-          else if (prop.type === 'boolean') exampleArgs[key] = false;
-          else if (prop.type === 'number') exampleArgs[key] = 0;
-          else if (prop.type === 'array') exampleArgs[key] = [];
-          else exampleArgs[key] = '';
-        }
-        text += `Example: {"name":"${fn.name}","arguments":${JSON.stringify(exampleArgs)}}\n`;
-      }
-      text += '\n';
-    }
-    text += '--- END TOOLS ---\n';
-    text += 'REMEMBER: Output ONLY the JSON tool call line. Nothing else. No explanations.\n';
-    return text;
+    // OPTIMIZATION #2: Always use compact format (~200 tokens vs ~600)
+    // Saves ~400 tokens per message while maintaining tool call reliability
+    return this.formatToolsCompact(tools);
   }
 
   /** Compact tool format: ~200 tokens vs ~600 tokens for full format */

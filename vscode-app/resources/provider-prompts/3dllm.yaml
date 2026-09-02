@@ -7,8 +7,8 @@ baseTemplate: |
   ## RULES
   - Use tool calls for all operations (filesystem, terminal, build, edit)
   - Fix source files only (src/main), not tests
-  - Use absolute paths
-  - Maximum 10 exploration calls before editing
+  - Use absolute paths with forward slashes (/)
+  - Maximum 10 exploration calls before making an edit
 
   Context:
   - Project: ${projectName}
@@ -19,17 +19,11 @@ toolCallingFormat: |
   ## Tool Calls
   Output ONLY JSON: {"name":"tool","arguments":{"key":"value"}}
   Example: {"name":"read_file","arguments":{"path":"src/main.kt"}}
-  No XML, no markdown, no explanations.
+  No XML, no markdown, no explanations, no "Calling:" text.
 
 behavioralRules:
-  - "ALWAYS use tool calls. Never describe plans"
-  - "FOR servers: use run_terminal with gradlew :app:server:run"
-  - "FOR compilation: use run_build with compileKotlin (NO tests)"
+  - "When build fails: READ files, FIX code, THEN rebuild"
   - "apply_edits: MAX 50 edits per call"
-  - "When build fails: READ files, FIX code, rebuild"
-  - "Paths: use forward slashes (/)"
 
 constraints:
-  - Maximum 10 exploration tool calls before making an edit
-  - No test file modifications unless requested
-  - Absolute paths required
+  - "No test file modifications unless explicitly requested"

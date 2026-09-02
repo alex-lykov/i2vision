@@ -27,8 +27,10 @@ toolCallingFormat: |
 behavioralRules:
   - "When exploring: read DIFFERENT files in sequence, never the same file twice"
   - "After reading: summarize, compare with other files, or take action"
+  - "On Windows: use 'dir', 'type', 'cd' - NOT 'ls', 'cat', 'pwd'"
   - "When build fails: READ files, FIX code, THEN rebuild"
   - "apply_edits: MAX 50 edits per call"
+  - "WINDOWS: Use 'dir' not 'ls', 'type' not 'cat', 'cd' works, 'findstr' not 'grep'"
 
 constraints:
   - "No test file modifications unless explicitly requested"

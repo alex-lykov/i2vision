@@ -876,6 +876,7 @@ export class AgentBridge {
       this.searchPatternCache.lastSearchPattern = null;
       this._autoNudge = null;
       this._consecutiveExplorations = 0;  // Reset exploration counter
+      this._consecutiveToolErrors = 0;    // Reset error counter
       this._lastUserInput = '';
       this._triedStrategies = new Set<string>();
       this._strategyRotationCount = 0;
@@ -1795,6 +1796,26 @@ Do NOT call ${loopTool} again with similar arguments.`;
 
         currentIterationToolCalls.push(toolCallObj);
         toolCalls.push(toolCallObj);
+        
+        // Track consecutive tool errors to detect when agent is stuck
+        if (toolResult?.error) {
+          this._consecutiveToolErrors = (this._consecutiveToolErrors || 0) + 1;
+          
+          // After 3+ consecutive errors, add nudge to change approach
+          if (this._consecutiveToolErrors >= 3) {
+            const nudgeMessage = `⚠️ You've had ${this._consecutiveToolErrors} consecutive tool failures. Change your approach:
+- If terminal commands fail: check the OS (Windows uses 'dir', 'type', 'cd' - NOT 'ls', 'cat', 'pwd')
+- If file operations fail: verify the path exists first
+- If searches fail: try a different pattern or explore directories
+- Consider using a different tool category entirely`;
+            
+            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            this.log(`Consecutive error nudge added after ${this._consecutiveToolErrors} failures`);
+          }
+        } else {
+          // Reset on success
+          this._consecutiveToolErrors = 0;
+        }
         
         // AUTO-EXPLORE: Track failed searches and guide agent to explore directories
         // SIMILAR SEARCH DETECTION: Detect variant patterns of previous searches

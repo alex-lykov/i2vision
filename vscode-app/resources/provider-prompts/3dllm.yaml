@@ -25,6 +25,8 @@ toolCallingFormat: |
   No XML, no markdown, no explanations, no "Calling:" text.
 
 behavioralRules:
+  - "When exploring: read DIFFERENT files in sequence, never the same file twice"
+  - "After reading: summarize, compare with other files, or take action"
   - "When build fails: READ files, FIX code, THEN rebuild"
   - "apply_edits: MAX 50 edits per call"
 

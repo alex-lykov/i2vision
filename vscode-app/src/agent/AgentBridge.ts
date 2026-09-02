@@ -1710,24 +1710,22 @@ this.llmAdapter.lastKnownMessageChars = 0;
         const isAutoExploreMode = toolCall.name === 'search_files' && this.searchPatternCache.failedSearchCount === 1;
         
         if (!isAutoExploreMode && this.stateMachine.detectLoop(toolCall.name, normalizedArgs, iteration)) {
-          this.log(`LOOP DETECTED: ${toolCall.name} with same arguments`, 'error');
-          const failureResult = this.stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
-          this.logStateTransition(this.stateMachine.state, failureResult.state, AgentEvent.LOOP_DETECTED, `Tool loop: ${toolCall.name}`);
+          this.log(`LOOP DETECTED: ${toolCall.name} with same arguments - adding nudge`, 'warn');
           
-          if (options.streaming) {
-            yield { 
-              type: 'text', 
-              text: `❌ Agent stopped: Detected loop calling ${toolCall.name} with same arguments repeatedly.`, 
-              timestamp: Date.now() 
-            };
-            yield { 
-              type: 'error', 
-              error: `TOOL_LOOP_DETECTED: Agent is stuck in a loop calling ${toolCall.name} with identical arguments.`, 
-              timestamp: Date.now() 
-            };
-            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
-          }
-          return;
+          // Add nudge to try different approach instead of stopping
+          const loopTool = toolCall.name;
+          const nudgeMessage = `⚠️ You just called ${loopTool} with the same arguments. Try a DIFFERENT approach:
+- If exploring: read a DIFFERENT file or list another directory
+- If searching: try a different pattern or examine results you already have
+- If stuck: summarize what you've learned and take ACTION (edit, build, commit)
+
+Do NOT call ${loopTool} again with similar arguments.`;
+          
+          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          
+          // Record the loop but continue - the nudge should redirect the agent
+          this.stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
+          this.logStateTransition(this.stateMachine.state, this.stateMachine.state, AgentEvent.LOOP_DETECTED, `Tool loop: ${toolCall.name} - nudge added`);
         }
         
         // Only track history for non-search tools during auto-explore

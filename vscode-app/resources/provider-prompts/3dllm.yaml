@@ -18,7 +18,10 @@ baseTemplate: |
 toolCallingFormat: |
   ## Tool Calls
   Output ONLY JSON: {"name":"tool","arguments":{"key":"value"}}
-  Example: {"name":"read_file","arguments":{"path":"src/main.kt"}}
+  Examples:
+  {"name":"read_file","arguments":{"path":"src/main.kt"}}
+  {"name":"list_directory","arguments":{"path":".","recursive":false}}
+  {"name":"apply_edits","arguments":{"path":"file.kt","edits":[{"search":"old","replace":"new"}]}}
   No XML, no markdown, no explanations, no "Calling:" text.
 
 behavioralRules:

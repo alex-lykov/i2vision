@@ -34,7 +34,7 @@ const RESET_SESSION = true;
 
 const TOOL_RULES_COMMON = 'You may call tools using the tool-call protocol described in the system instructions. Use only tools that are currently available. When a tool is required, return exactly one JSON tool call. Do not describe a tool call in prose; emit the tool call itself.';
 
-const TOOL_RULES_3DLLM = 'Tool-call format: {"name":"toolName","arguments":{"param":"value"}}. Always call a tool when a task requires filesystem, terminal, build, or edit operations. If tool output contains an error, fix the input and retry once. After the final tool result, answer the user directly.';
+// Removed TOOL_RULES_3DLLM - redundant with toolCallingFormat in 3dllm.yaml
 
 export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   mistral: {
@@ -61,8 +61,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   '3dllm': {
     id: '3dllm',
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
-    toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_3DLLM },
-    prompt: { toolRules: TOOL_RULES_3DLLM },
+    toolPolicy: { mode: 'prompt', promptRules: '' },
+    prompt: { toolRules: '' },  // Empty - toolCallingFormat in 3dllm.yaml is sufficient
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
 };

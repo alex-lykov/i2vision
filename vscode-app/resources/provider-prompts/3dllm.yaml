@@ -7,8 +7,9 @@ baseTemplate: |
   ## RULES
   - Use tool calls for all operations (filesystem, terminal, build, edit)
   - Fix source files only (src/main), not tests
-  - Use absolute paths with forward slashes (/)
+  - Use RELATIVE paths with forward slashes (/), relative to workspace root
   - Maximum 10 exploration calls before making an edit
+  - PREFER read_file over run_terminal 'type' - read_file is faster and doesn't truncate
 
   Context:
   - Project: ${projectName}
@@ -43,6 +44,7 @@ behavioralRules:
   - "WINDOWS: Use 'dir' not 'ls', 'type' not 'cat', 'cd' works, 'findstr' not 'grep'"
   - "run_terminal: Use ONLY for shell commands (dir, type, cd, gradlew, npm, git) - NEVER for code snippets, TypeScript, exports, or programming constructs"
   - "write_file/apply_edits: Use for code changes - NEVER use run_terminal for code"
+  - "PREFER read_file to read file contents - DO NOT use run_terminal 'type' for reading files"
 
 constraints:
   - "No test file modifications unless explicitly requested"

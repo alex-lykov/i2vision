@@ -1568,6 +1568,16 @@ this.llmAdapter.lastKnownMessageChars = 0;
           this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
           continue;
         }
+        
+        // Detect when LLM claims actions without tool calls (e.g., "I've saved", "I'll create")
+        const actionClaimsPattern = /(?:I'?ve|I have|I'll|I will|I am|I'm)\s+(?:saved|created|written|fixed|updated|modified|added|removed|deleted|implemented|built|compiled|tested|deployed)\b/i.test(responseText);
+        if (actionClaimsPattern) {
+          this.log('LLM claims actions without tool calls — forcing tool usage', 'warn');
+          const nudgeMessage = 'You claimed actions without using tools. Saying "I\'ve saved" or "I\'ll create" does NOTHING. You MUST call write_file, apply_edits, or run_terminal to actually perform actions. Text-only responses make no changes.';
+          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+          continue;
+        }
       }
 
       // NATURAL EXIT (no tool calls)

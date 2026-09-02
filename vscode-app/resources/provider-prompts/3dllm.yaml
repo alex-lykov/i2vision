@@ -29,6 +29,10 @@ toolCallingFormat: |
   - run_terminal: NEVER use for code (export, switch, return, const, interface, function, etc.)
   - write_file/apply_edits: Use for CODE CHANGES (TypeScript, Kotlin, Java, etc.)
   - Confused? Ask: "Is this a shell command or code?" → Shell=run_terminal, Code=write_file/apply_edits
+  - NEVER claim actions without tool calls: Don't say "I've saved", "I'll create", "I've fixed" - USE THE TOOL
+  - Text-only responses = NO ACTION TAKEN. To actually DO something, you MUST call a tool
+  - NEVER claim actions without tool calls: Don't say "I've saved", "I'll create", "I've fixed" - CALL write_file/apply_edits
+  - Tool calls ARE actions: Saying "I will..." without a tool call = lying. ALWAYS call the tool.
 
 behavioralRules:
   - "When exploring: read DIFFERENT files in sequence, never the same file twice"

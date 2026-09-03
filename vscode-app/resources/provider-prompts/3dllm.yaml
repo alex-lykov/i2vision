@@ -23,7 +23,10 @@ toolCallingFormat: |
   {"name":"read_file","arguments":{"path":"src/main.kt"}}
   {"name":"list_directory","arguments":{"path":".","recursive":false}}
   {"name":"apply_edits","arguments":{"path":"file.kt","edits":[{"search":"old","replace":"new"}]}}
+  {"name":"run_terminal","arguments":{"command":"dir","workingDir":"."}}
+  {"name":"search_files","arguments":{"pattern":"*.kt","path":"."}}
   No XML, no markdown, no explanations, no "Calling:" text.
+  IMPORTANT: Use EXACT parameter names: path (NOT file_path), command (NOT cmd), pattern (NOT search)
 
   ## CRITICAL: Tool Usage Rules
   - run_terminal: Executes SHELL COMMANDS ONLY (dir, type, cd, gradlew, npm, git, etc.)

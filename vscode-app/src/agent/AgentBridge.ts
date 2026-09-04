@@ -1996,8 +1996,43 @@ Do NOT search, list, or read any more files. RESPOND NOW.`;
         this._consecutiveExplorations = 0;
       }
       
-      // Only add generic continue nudge if model has done 3+ explorations
-      if (this._consecutiveExplorations >= 3) {
+      // CRITICAL: MAX 5 exploration calls - enforce prompt rule
+      // At 5 consecutive explorations, HARD STOP and force action mode
+      if (this._consecutiveExplorations >= 5) {
+        const hardStopMessage = `❌ CRITICAL: You've made ${this._consecutiveExplorations} consecutive exploration calls without taking action.
+        
+This violates the MAX 5 exploration rule. You MUST take action NOW.
+
+STOP all exploration. Do NOT read, list, or search any more files.
+
+IMMEDIATELY use one of these:
+- apply_edits or write_file to make code changes
+- run_terminal or run_build to execute commands
+- git_commit to save changes
+- Provide final answer if task is complete
+
+Do NOT continue exploring. ACTION REQUIRED NOW.`;
+        
+        messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+        this._forceActionMode = true;
+        this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
+      }
+      // Strong nudge at 4 explorations
+      else if (this._consecutiveExplorations >= 4) {
+        const strongNudge = `⚠️ WARNING: ${this._consecutiveExplorations} consecutive exploration calls. You're stalling.
+        
+STOP exploring. You have enough information. Take ACTION now:
+- apply_edits, write_file (code changes)
+- run_terminal, run_build (execute commands)
+- git_commit (save changes)
+
+Do NOT read, list, or search any more files.`;
+        
+        messages.push({ role: 'user', content: strongNudge, _isNudge: true });
+        this.log(`Strong nudge added after ${this._consecutiveExplorations} consecutive explorations`);
+      }
+      // Gentle nudge at 3 explorations
+      else if (this._consecutiveExplorations >= 3) {
         messages.push({ 
           role: 'user', 
           content: 'You have explored enough. Take ACTION now: use apply_edits, write_file, run_build, or run_terminal.', 

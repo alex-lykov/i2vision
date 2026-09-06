@@ -164,6 +164,9 @@ export class StateMachineObserver {
     const stateDistribution: Record<AgentState, number> = {
       [AgentState.IDLE]: 0,
       [AgentState.INTENT]: 0,
+      [AgentState.REASONING]: 0,
+      [AgentState.PLANNING]: 0,
+      [AgentState.ACTION]: 0,
       [AgentState.PLAN]: 0,
       [AgentState.CONSTRAINTS]: 0,
       [AgentState.SEQUENCE]: 0,

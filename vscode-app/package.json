@@ -194,6 +194,41 @@
         "configuration": {
             "title": "i2-Vision",
             "properties": {
+                "vscodeAgent.models": {
+                    "type": "array",
+                    "default": [
+                        {
+                            "id": "deepseek-chat",
+                            "label": "DeepSeek V3 (Chat)",
+                            "provider": "deepseek",
+                            "thinkingSupported": false,
+                            "thinkingMode": "none",
+                            "contextWindow": 8192,
+                            "maxOutputTokens": 4096,
+                            "streaming": true,
+                            "options": {
+                                "temperature": 0.7
+                            }
+                        },
+                        {
+                            "id": "deepseek-reasoner",
+                            "label": "DeepSeek Reasoner",
+                            "provider": "deepseek",
+                            "thinkingSupported": true,
+                            "thinkingMode": "model",
+                            "contextWindow": 8192,
+                            "maxOutputTokens": 8192,
+                            "streaming": true,
+                            "options": {
+                                "temperature": 0.3
+                            }
+                        }
+                    ]
+                },
+                "vscodeAgent.thinkingEnabled": {
+                    "type": "boolean",
+                    "default": false
+                },
                 "i2vision.toolCards.showTools": {
                     "type": "string",
                     "default": "all",

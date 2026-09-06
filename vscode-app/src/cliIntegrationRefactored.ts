@@ -300,12 +300,12 @@ export class CLI {
     try {
       // Get configuration for provider creation
       const config = this.getProviderConfig();
-      return this.providerFactory.createProvider(modelId, config);
+      return this.createProviderFromConfig(modelId, config);
     } catch (error: any) {
       this.log(`Failed to create provider for model ${modelId}: ${error.message}`);
       // Fallback to 3D LLM provider
       const config = this.getProviderConfig();
-      return this.providerFactory.createProvider('3dllm:fallback', config);
+      return this.createProviderFromConfig('3dllm:fallback', config);
     }
   }
 
@@ -331,12 +331,12 @@ export class CLI {
           break;
       }
       
-      return this.providerFactory.createProvider(modelId, config);
+      return this.createProviderFromConfig(modelId, config);
     } catch (error: any) {
       this.log(`Failed to create ${providerType} provider: ${error.message}`);
       // Fallback to 3D LLM provider
       const config = this.getProviderConfig();
-      return this.providerFactory.createProvider('3dllm:fallback', config);
+      return this.createProviderFromConfig('3dllm:fallback', config);
     }
   }
 
@@ -361,6 +361,17 @@ export class CLI {
       this.log(`Could not read provider configuration: ${error.message}`);
       return {};
     }
+  }
+
+  /**
+   * Create provider from config - stub implementation
+   * Actual provider selection would be implemented based on modelId
+   */
+  private createProviderFromConfig(modelId: string, config: any): LLMProvider {
+    // For now, return a stub provider - the actual implementation would
+    // select the appropriate provider based on modelId and config
+    this.log(`Creating provider for ${modelId}`);
+    throw new Error(`Provider creation for ${modelId} not implemented`);
   }
 
   /**

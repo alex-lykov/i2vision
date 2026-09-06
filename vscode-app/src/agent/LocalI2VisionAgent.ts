@@ -9,6 +9,7 @@
  */
 
 import * as vscode from 'vscode';
+import { EventEmitter } from 'events';
 import { AgentBridge, AgentConfig, AgentResponse as BridgeAgentResponse, ProgressCallback } from './AgentBridge';
 import type { AgentChunk } from './AgentBridge';
 import { AgentSettingsManager } from './AgentSettings';
@@ -89,7 +90,7 @@ export interface AgentConfigOverrides {
 /**
  * LocalI2VisionAgent - In-process TypeScript agent
  */
-export class LocalI2VisionAgent implements vscode.Disposable {
+export class LocalI2VisionAgent extends EventEmitter implements vscode.Disposable {
   /** Unique agent instance identifier */
   readonly id: string;
   
@@ -116,6 +117,7 @@ export class LocalI2VisionAgent implements vscode.Disposable {
     outputChannel: vscode.OutputChannel,
     context: vscode.ExtensionContext
   ) {
+    super();
     this.id = this.generateAgentId(layer);
     this.layer = layer;
     this.config = config;
@@ -240,9 +242,11 @@ export class LocalI2VisionAgent implements vscode.Disposable {
         request.task,
         request.context.currentFile
       )) {
+        this.handleStreamChunk(chunk);
         yield chunk;
       }
 
+      this.finishStream();
       this.log(`Streaming completed [${request.id}]: ${Date.now() - startTime}ms`);
     } catch (error: any) {
       this.log(`Streaming failed [${request.id}]: ${error.message}`);
@@ -254,6 +258,31 @@ export class LocalI2VisionAgent implements vscode.Disposable {
     } finally {
       this.pendingRequests.delete(request.id);
     }
+  }
+
+  /**
+   * Handle incoming stream chunk (for progress tracking)
+   */
+  private handleStreamChunk(chunk: AgentChunk): void {
+    // Emit chunk as event for listeners
+    this.emit('chunk', chunk);
+    
+    // Log progress for debugging
+    if (chunk.type === 'thinking' || chunk.type === 'thinkingChunk') {
+      this.log(`Thinking chunk received: ${(chunk as any).text?.length || 0} chars`);
+    } else if (chunk.type === 'tool_call_started') {
+      this.log(`Tool call started: ${chunk.toolName}`);
+    } else if (chunk.type === 'tool_call_completed') {
+      this.log(`Tool call completed: ${chunk.toolName}`);
+    }
+  }
+
+  /**
+   * Finish stream processing
+   */
+  private finishStream(): void {
+    this.emit('stream-complete');
+    this.log('Stream processing complete');
   }
 
   /**

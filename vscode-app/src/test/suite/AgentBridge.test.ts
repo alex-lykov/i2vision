@@ -41,6 +41,7 @@ function makeTestConfig(overrides?: Partial<AgentConfig['model']>): AgentConfig 
       temperature: overrides?.temperature || 0.7,
       topP: overrides?.topP || 0.9,
       thinkingEnabled: false,
+      thinkingSupported: false,
       searchEnabled: false,
     },
     llm: {

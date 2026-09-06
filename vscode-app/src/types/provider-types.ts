@@ -23,6 +23,12 @@ export interface LLMMessage {
   }[];
 }
 
+export type Message =
+  | { type: 'thinkingChunk'; text: string }
+  | { type: 'thinkingComplete' }
+  | { type: 'assistantChunk'; text: string }
+  | { type: 'assistantComplete' };
+
 export interface LLMRequest {
   prompt: string;
   model?: string;

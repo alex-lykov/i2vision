@@ -360,6 +360,7 @@ export class LocalAgentProvider {
         temperature: yamlConfig.model?.temperature || 0.7,
         topP: yamlConfig.model?.topP || 0.9,
         thinkingEnabled: yamlConfig.model?.thinkingEnabled ?? false,
+        thinkingSupported: yamlConfig.model?.thinkingSupported ?? false,
         searchEnabled: yamlConfig.model?.searchEnabled ?? false
       },
       
@@ -603,6 +604,7 @@ export class LocalAgentProvider {
         temperature: 0.7,
         topP: 0.9,
         thinkingEnabled: false,
+        thinkingSupported: false,
         searchEnabled: false
       },
       llm: {

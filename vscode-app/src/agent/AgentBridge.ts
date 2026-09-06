@@ -48,6 +48,7 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
+import {getProviderProfile} from '../providers/ProviderProfile';
 
 export interface ContextProfile {
   eager: { currentFile?: boolean; projectMetadata?: boolean; gitStatus?: boolean; gitDiff?: boolean; relatedFiles?: boolean; directoryStructure?: boolean };
@@ -75,7 +76,7 @@ export interface AgentConfig {
   templateVariables: Record<string, string>;
   ruleSetKeys?: string[];
   parserTemplateName?: string;
-  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; searchEnabled: boolean };
+  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; searchEnabled: boolean };
   llm: { timeoutSeconds: number; modificationTimeoutSeconds: number; finalTurnBonusSeconds: number; maxRetries: number; retryBackoffMs: number[] };
   formattingRules: { rules: string; brief: string; reasoningHeader: string; toolCallHeader: string; eosMarker: string };
   iterationSettings: { maxIterations: number; maxConsecutiveToolCalls: number; enableKickstart: boolean; kickstartMinInvalidOutputs: number };
@@ -125,6 +126,8 @@ export interface AgentResponse { finalText: string; toolCalls: ToolCall[]; itera
 export type AgentChunk =
   | { type: 'thinking'; message: string; timestamp: number }
   | { type: 'reasoning'; reasoning: string; timestamp: number }
+  | { type: 'thinkingChunk'; text: string; timestamp: number }
+  | { type: 'thinkingComplete'; timestamp: number }
   | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number }
   | { type: 'tool_call_completed'; toolName: string; result: string; timestamp: number }
   | { type: 'text'; text: string; timestamp: number }
@@ -1198,6 +1201,7 @@ this.llmAdapter.lastKnownMessageChars = 0;
           top_p: this.config.model.topP, 
           max_tokens: this.config.model.maxOutputTokens,
           thinking_enabled: this.config.model.thinkingEnabled,
+          thinking: this.config.model.thinkingEnabled && this.config.model.thinkingSupported,
           search_enabled: this.config.model.searchEnabled,
           user: this.id,
           timeoutSeconds: this.config.llm.timeoutSeconds
@@ -1213,7 +1217,11 @@ this.llmAdapter.lastKnownMessageChars = 0;
           const plainResponse = rawResponse as LLMResponse;
           responseText = plainResponse.content;
           let reasoningText = (plainResponse as any).reasoning || '';
-          if (reasoningText) { yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() }; }
+          if (reasoningText) {
+            yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
+            yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
+            yield { type: 'thinkingComplete', timestamp: Date.now() };
+          }
           streamingToolCalls = plainResponse.toolCalls?.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments })) || [];
           // Carry forward token usage from the response
           if (plainResponse.tokenUsage) {
@@ -1242,9 +1250,12 @@ this.llmAdapter.lastKnownMessageChars = 0;
         } else {
           const streamResponse = rawResponse as AsyncGenerator<LLMChunk>;
           let reasoningCaptured = false; let gotAnything = false;
+          let thinkingStreamed = false;
           for await (const chunk of streamResponse) {
             if (chunk.reasoning) {
               yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
+              yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
+              thinkingStreamed = true;
             }
             if (chunk.text && chunk.text.trim().length > 0) {
               gotAnything = true;
@@ -1298,6 +1309,11 @@ this.llmAdapter.lastKnownMessageChars = 0;
             if (chunk.done) break;
           }
 
+          // Emit thinkingComplete if reasoning was streamed
+          if (thinkingStreamed) {
+            yield { type: 'thinkingComplete', timestamp: Date.now() };
+          }
+
           // If the stream yielded nothing, fallback to non‑streaming call
           if (!gotAnything) {
             this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
@@ -1305,7 +1321,11 @@ this.llmAdapter.lastKnownMessageChars = 0;
             const plain = plainResponse as LLMResponse;
             responseText = plain.content;
             let reasoningText = (plain as any).reasoning || '';
-            if (reasoningText) { yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() }; }
+            if (reasoningText) {
+              yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
+              yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
+              yield { type: 'thinkingComplete', timestamp: Date.now() };
+            }
             this.log(`[TOOL_DEBUG] plain object keys: ${Object.keys(plain).join(', ')}`);
             this.log(`[TOOL_DEBUG] plain.toolCalls type: ${typeof plain.toolCalls}, isArray: ${Array.isArray(plain.toolCalls)}, length: ${plain.toolCalls?.length}`);
             if (plain.toolCalls && plain.toolCalls.length > 0) {
@@ -2109,7 +2129,7 @@ Do NOT read, list, or search any more files.`;
       topP: this.config.model.topP,
       thinkingEnabled: this.config.model.thinkingEnabled,
       searchEnabled: this.config.model.searchEnabled,
-      providerProfile: new ProviderFactory(this.outputChannel).resolveProfile(this.config.model.id),
+      providerProfile: getProviderProfile(this.config.model.provider),
       // Per-chat stable session key so the proxy does not reuse sessions across chats.
       user: this.id,
       // Per-agent request timeout so a hung proxy surfaces instead of hanging forever.

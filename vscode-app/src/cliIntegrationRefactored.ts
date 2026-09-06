@@ -364,14 +364,203 @@ export class CLI {
   }
 
   /**
-   * Create provider from config - stub implementation
-   * Actual provider selection would be implemented based on modelId
+   * Create provider from config - returns a simple HTTP-based provider
    */
   private createProviderFromConfig(modelId: string, config: any): LLMProvider {
-    // For now, return a stub provider - the actual implementation would
-    // select the appropriate provider based on modelId and config
-    this.log(`Creating provider for ${modelId}`);
-    throw new Error(`Provider creation for ${modelId} not implemented`);
+    // Determine provider type from modelId
+    let providerType = '3dllm';
+    let baseUrl = config.threeDLlmUrl || 'http://localhost:9655';
+    
+    if (modelId.startsWith('deepseek')) {
+      providerType = '3dllm'; // Use 3D LLM proxy for DeepSeek
+    } else if (modelId.startsWith('ollama')) {
+      providerType = 'ollama';
+      baseUrl = config.ollamaUrl || 'http://localhost:11434';
+    } else if (modelId.startsWith('mistral')) {
+      providerType = 'mistral';
+      baseUrl = config.mistralUrl || 'https://api.mistral.ai';
+    }
+    
+    this.log(`Creating ${providerType} provider for ${modelId} at ${baseUrl}`);
+    
+    // Return a simple HTTP-based provider
+    return this.createHTTPProvider(providerType, baseUrl, config, modelId);
+  }
+
+  /**
+   * Create a simple HTTP-based LLM provider
+   */
+  private createHTTPProvider(providerType: string, baseUrl: string, config: any, modelId: string): LLMProvider {
+    const self = this;
+    
+    return {
+      getProviderName(): string {
+        return providerType;
+      },
+      
+      getCapabilities(): any {
+        return {
+          streaming: providerType === '3dllm' || providerType === 'ollama',
+          nativeToolCalls: false,
+          structuredMessages: true,
+          sessionManagement: providerType === '3dllm',
+          contextCompaction: providerType === '3dllm',
+          authRequired: providerType === 'mistral',
+          maxContextLength: 64000,
+          chatEndpoint: '/v1/chat/completions',
+          healthEndpoint: '/v1/models'
+        };
+      },
+      
+      validateConfiguration(): void {
+        // Basic validation
+        if (!baseUrl) {
+          throw new Error(`${providerType} base URL not configured`);
+        }
+      },
+      
+      async callAPI(request: any): Promise<any> {
+        return self.callHTTPProvider(providerType, baseUrl, config, modelId, request);
+      },
+      
+      async isAvailable(): Promise<boolean> {
+        try {
+          const response = await fetch(`${baseUrl}${providerType === 'ollama' ? '/api/tags' : '/v1/models'}`, {
+            method: 'GET',
+            headers: providerType === 'mistral' ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : {}
+          });
+          return response.ok;
+        } catch {
+          return false;
+        }
+      }
+    };
+  }
+
+  /**
+   * Call HTTP provider directly
+   */
+  private async callHTTPProvider(providerType: string, baseUrl: string, config: any, modelId: string, request: any): Promise<any> {
+    const url = `${baseUrl}${request.stream ? '/v1/chat/completions' : '/v1/chat/completions'}`;
+    
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
+    };
+    
+    if (providerType === 'mistral') {
+      headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
+    }
+    
+    const body: any = {
+      model: modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', ''),
+      messages: request.messages || [{ role: 'user', content: request.prompt }],
+      stream: request.stream || false
+    };
+    
+    if (request.temperature) body.temperature = request.temperature;
+    if (request.topP) body.top_p = request.topP;
+    if (request.maxTokens) body.max_tokens = request.maxTokens;
+    if (request.thinking_enabled !== undefined) body.thinking_enabled = request.thinking_enabled;
+    if (request.thinking !== undefined) body.thinking = request.thinking;
+    if (request.search_enabled !== undefined) body.search_enabled = request.search_enabled;
+    if (request.user) body.user = request.user;
+    if (request.tools && request.tools.length > 0) {
+      body.tools = request.tools;
+    }
+    
+    this.log(`Calling ${providerType} at ${url} with model ${body.model}`);
+    
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    });
+    
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`${providerType} API error ${response.status}: ${errorText}`);
+    }
+    
+    if (request.stream) {
+      return this.parseSSEStream(response.body!, modelId);
+    } else {
+      const data = await response.json();
+      return this.convertResponse(data, modelId);
+    }
+  }
+
+  /**
+   * Parse SSE stream from provider
+   */
+  private async *parseSSEStream(stream: any, modelId: string): AsyncGenerator<any> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const data = line.slice(6);
+            if (data === '[DONE]') continue;
+            
+            try {
+              const chunk = JSON.parse(data);
+              const text = chunk.choices?.[0]?.delta?.content || '';
+              const reasoning = chunk.choices?.[0]?.delta?.reasoning || '';
+              const done = chunk.choices?.[0]?.finish_reason === 'stop';
+              
+              yield {
+                text,
+                reasoning,
+                done,
+                toolCalls: undefined,
+                tokenUsage: chunk.usage ? {
+                  prompt: chunk.usage.prompt_tokens,
+                  completion: chunk.usage.completion_tokens,
+                  total: chunk.usage.total_tokens
+                } : undefined
+              };
+            } catch (e) {
+              this.log(`Failed to parse SSE chunk: ${e}`);
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    
+    yield { text: '', done: true };
+  }
+
+  /**
+   * Convert API response to LLMResponse
+   */
+  private convertResponse(data: any, modelId: string): LLMResponse {
+    const content = data.choices?.[0]?.message?.content || '';
+    const toolCalls = data.choices?.[0]?.message?.tool_calls?.map((tc: any) => ({
+      id: tc.id,
+      name: tc.function?.name || tc.name,
+      arguments: JSON.parse(tc.function?.arguments || tc.arguments || '{}')
+    })) || [];
+    
+    return {
+      content,
+      toolCalls,
+      tokenUsage: data.usage ? {
+        prompt: data.usage.prompt_tokens,
+        completion: data.usage.completion_tokens,
+        total: data.usage.total_tokens
+      } : undefined
+    };
   }
 
   /**

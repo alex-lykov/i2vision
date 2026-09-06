@@ -1494,6 +1494,37 @@ this.llmAdapter.lastKnownMessageChars = 0;
             }
           }
 
+          // Fallback: parse DeepSeek <Tool> format (e.g., <｜｜DSML｜｜0>\n<Tool>read_file\n<parameter name__="path">...)
+          if (streamingToolCalls.length === 0) {
+            const toolPattern = /<\｜\｜DSML\｜\|\d+>\s*<Tool>(\w+)\s*>([\s\S]*?)(?:<\/Tool>|$)/gi;
+            let tMatch;
+            while ((tMatch = toolPattern.exec(responseText)) !== null) {
+              try {
+                const toolName = tMatch[1].trim();
+                const paramBlock = tMatch[2] || '';
+                const args: any = {};
+                // Parse <parameter name__="key">value or <parameter name="key">value
+                const paramPattern = /<parameter\s+name__?\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)(?:<|$)/g;
+                let pMatch;
+                while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
+                  const key = pMatch[1].trim();
+                  const value = (pMatch[2] || '').trim();
+                  if (key && value) {
+                    args[key] = value;
+                  }
+                }
+                if (Object.keys(args).length > 0 || ['git_status', 'git_diff', 'list_directory'].includes(toolName)) {
+                  streamingToolCalls.push({
+                    id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                    name: toolName,
+                    arguments: args
+                  });
+                  this.log(`Parsed DSML <Tool> format: ${toolName}(${JSON.stringify(args)})`);
+                }
+              } catch (e: any) {}
+            }
+          }
+
           responseText = this.extractFinalResponse(responseText);
           textBuffer = [responseText];
         }

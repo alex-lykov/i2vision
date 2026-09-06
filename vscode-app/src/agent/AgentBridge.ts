@@ -1195,7 +1195,22 @@ this.llmAdapter.lastKnownMessageChars = 0;
       let toolCallDetected = false;
       let streamBuffer = '';
 
-      if (options.streaming) {
+      // OPTIMIZATION #1: Detect tool-only response patterns and skip streaming
+      // DeepSeek often returns tool calls without streaming text, causing double API calls.
+      // If recent responses were tool-only, use non-streaming mode directly.
+      const wasToolOnlyRecently = this._consecutiveToolCallsWithoutResponse >= 2;
+      const shouldUseStreaming = options.streaming && !wasToolOnlyRecently;
+
+      // OPTIMIZATION #1: Skip streaming for tool-only responses
+      // DeepSeek often returns tool calls without streaming text, causing double latency.
+      // Detect when we're likely to get tool-only response (e.g., after exploration-heavy turns)
+      // and use non-streaming mode directly.
+      const isToolOnlyLikely = this._consecutiveExplorations >= 2 || 
+                               messages.some(m => m.role === 'user' && m._isNudge) ||
+                               this.stateMachine.state === AgentState.ACTION;
+      const useStreaming = options.streaming && !isToolOnlyLikely;
+      
+      if (useStreaming) {
         const llmOptions = { 
           temperature: this.config.model.temperature, 
           top_p: this.config.model.topP, 
@@ -1943,6 +1958,53 @@ Do NOT call ${loopTool} again with similar arguments.`;
         currentIterationToolCalls.push(toolCallObj);
         toolCalls.push(toolCallObj);
         
+        // OPTIMIZATION #2: Smart search strategy - narrow patterns after MANY_RESULTS
+        // When search_files returns too many results, guide the agent to use more specific patterns
+        if (toolCall.name === 'search_files' && toolResult?.error === 'MANY_RESULTS') {
+          const originalPattern = toolCall.arguments.pattern;
+          const pipeCount = (originalPattern.match(/\|/g) || []).length;
+          
+          if (pipeCount >= 1) {
+            // Pattern has multiple alternatives - suggest splitting into separate searches
+            const patterns = originalPattern.split('|').map((p: string) => p.trim()).filter((p: string) => p.length > 0);
+            const singlePattern = patterns[0] || originalPattern;
+            
+            const narrowSearchMessage = `[SEARCH OPTIMIZATION] Your search "${originalPattern}" returned too many results.
+            
+Instead of searching for multiple patterns at once, search for ONE specific term:
+  search_files(pattern: "${singlePattern}", path: "vscode-app/src/providers")
+
+OR narrow the search path:
+  search_files(pattern: "${singlePattern}", path: "vscode-app/src/providers/deepseek")
+
+TIP: After finding relevant files, READ them directly instead of searching more.`;
+            
+            messages.push({
+              role: 'tool',
+              content: narrowSearchMessage,
+              tool_call_id: `auto_narrow_${Date.now()}`
+            });
+            this.log(`Search optimization: MANY_RESULTS for "${originalPattern}" - suggesting narrower pattern`);
+          } else if (originalPattern.length > 20) {
+            // Long single pattern - suggest shorter, more targeted search
+            const shortPattern = originalPattern.split(/[\s|]/)[0].substring(0, 15);
+            
+            const narrowSearchMessage = `[SEARCH OPTIMIZATION] Your search pattern is too broad.
+            
+Try a SHORTER, more specific pattern:
+  search_files(pattern: "${shortPattern}", path: "vscode-app/src")
+
+OR read files you already found instead of searching again.`;
+            
+            messages.push({
+              role: 'tool',
+              content: narrowSearchMessage,
+              tool_call_id: `auto_narrow_${Date.now()}`
+            });
+            this.log(`Search optimization: pattern too long (${originalPattern.length} chars) - suggesting shorter pattern`);
+          }
+        }
+        
         // Track consecutive tool errors to detect when agent is stuck
         if (toolResult?.error) {
           this._consecutiveToolErrors = (this._consecutiveToolErrors || 0) + 1;
@@ -2197,7 +2259,27 @@ Do NOT read, list, or search any more files.`;
 
       // Force action mode nudge (always added when in action-only mode)
       if (this._forceActionMode) {
-        messages.push({ role: 'user', content: 'You must take action now. Use apply_edits, write_file, run_terminal, run_build, or git_commit. No more exploration.', _isNudge: true });
+        const actionOnlyNudge = `⚠️ ACTION-ONLY MODE ACTIVE: You MUST use one of these tools:
+- apply_edits: Edit code
+- write_file: Create/overwrite files
+- run_terminal: Execute commands (build, run, git)
+- run_build: Compile project
+- git_commit: Save changes
+
+❌ BLOCKED: search_files, read_file, list_directory, get_file_context
+
+You have enough information. STOP exploring and TAKE ACTION now.`;
+        
+        messages.push({ role: 'user', content: actionOnlyNudge, _isNudge: true });
+        this.log('Force action mode nudge added - explicit tool restrictions');
+      }
+
+      // OPTIMIZATION #4: Add delay between consecutive explorations to prevent rate limiting
+      // DeepSeek proxy has rate limits - add 2-second delay after 3+ consecutive explorations
+      if (this._consecutiveExplorations >= 3) {
+        const delayMs = 2000; // 2 seconds
+        this.log(`Rate limit prevention: delaying ${delayMs}ms after ${this._consecutiveExplorations} consecutive explorations`);
+        await new Promise(resolve => setTimeout(resolve, delayMs));
       }
 
       // STATE: VERIFY - Transition and check results

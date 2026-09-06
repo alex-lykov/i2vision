@@ -355,7 +355,7 @@ export class CLI {
         mistralUrl: config.get<string>('mistral.url') || 'https://api.mistral.ai',
         
         threeDLlmUrl: config.get<string>('3dLlmUrl') || 'http://localhost:9655',
-        threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-web-v3'
+        threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-v4-pro'
       };
     } catch (error: any) {
       this.log(`Could not read provider configuration: ${error.message}`);

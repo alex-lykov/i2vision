@@ -30,19 +30,28 @@ export enum AgentState {
   /** Understanding user intent, classifying task type, gathering initial context */
   INTENT = 'INTENT',
   
-  /** LLM is formulating a plan (analyzing task, selecting tools) */
+  /** REASONING: Analyzing problem, gathering context (text analysis allowed, max 2 turns) */
+  REASONING = 'REASONING',
+
+  /** PLANNING: Formulating solution plan (text plan allowed, max 1 turn) */
+  PLANNING = 'PLANNING',
+
+  /** ACTION: MUST call tools to execute plan */
+  ACTION = 'ACTION',
+  
+  /** Legacy: LLM is formulating a plan (alias for PLANNING) */
   PLAN = 'PLAN',
   
-  /** Validating plan against constraints (safety, resource limits, tool availability) */
+  /** Legacy: Validating plan against constraints */
   CONSTRAINTS = 'CONSTRAINTS',
   
-  /** Ordering tool calls into optimal execution sequence */
+  /** Legacy: Ordering tool calls into optimal execution sequence */
   SEQUENCE = 'SEQUENCE',
   
-  /** Executing tool calls from the LLM */
+  /** Legacy: Executing tool calls from the LLM */
   EXECUTE = 'EXECUTE',
-  
-  /** Verifying build/test/server results */
+
+  /** VERIFY: Checking results of tool execution */
   VERIFY = 'VERIFY',
   
   /** Task completed successfully */
@@ -67,6 +76,9 @@ export enum AgentEvent {
   
   /** LLM returned text only (no tool calls) */
   TEXT_ONLY = 'TEXT_ONLY',
+  
+  /** LLM returned reasoning/analysis text (understanding problem) */
+  REASONING = 'REASONING',
   
   /** LLM returned plan-only text (describing what it will do) */
   PLAN_ONLY = 'PLAN_ONLY',
@@ -158,6 +170,12 @@ export interface StateContext {
   /** Number of consecutive successful edits */
   consecutiveEdits: number;
   
+  /** Number of consecutive reasoning turns (text analysis without tools) */
+  consecutiveReasoning: number;
+
+  /** Number of consecutive planning turns (text plan without tools) */
+  consecutivePlanning: number;
+
   /** Number of consecutive plan-only responses */
   consecutivePlans: number;
   
@@ -244,6 +262,8 @@ export function createInitialContext(): StateContext {
   return {
     iteration: 0,
     consecutiveEdits: 0,
+    consecutiveReasoning: 0,
+    consecutivePlanning: 0,
     consecutivePlans: 0,
     buildFailures: 0,
     failedEditAttempts: 0,
@@ -430,17 +450,141 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-  // INTENT → PLAN
+  // INTENT → REASONING (start with analysis phase)
   { 
     from: AgentState.INTENT, 
-    to: AgentState.PLAN, 
+    to: AgentState.REASONING, 
     event: AgentEvent.INTENT_CLASSIFIED,
-    description: 'Intent classified, ready for planning',
+    description: 'Intent classified, entering reasoning phase',
+  },
+  
+  // REASONING → REASONING (LLM analyzing, text-only allowed, max 2 turns)
+  { 
+    from: AgentState.REASONING, 
+    to: AgentState.REASONING, 
+    event: AgentEvent.REASONING,
+    description: 'Reasoning continues, tracking consecutive turns',
+    action: (ctx) => ({ 
+      consecutiveReasoning: ctx.consecutiveReasoning + 1,
+    }),
+  },
+  
+  // REASONING → PLANNING (LLM formulated plan)
+  { 
+    from: AgentState.REASONING, 
+    to: AgentState.PLANNING, 
+    event: AgentEvent.PLAN_ONLY,
+    description: 'Plan formulated, ready for action',
+    action: (ctx) => ({ 
+      consecutiveReasoning: 0,
+      consecutivePlanning: 1,
+    }),
+  },
+  
+  // REASONING → ACTION (LLM returned tools during reasoning)
+  { 
+    from: AgentState.REASONING, 
+    to: AgentState.ACTION, 
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tools received during reasoning, executing',
+    action: (ctx) => ({ 
+      consecutiveReasoning: 0,
+    }),
+  },
+  
+  // REASONING → PLANNING (max 2 reasoning turns reached, force planning)
+  { 
+    from: AgentState.REASONING, 
+    to: AgentState.PLANNING, 
+    event: AgentEvent.PLAN_ONLY,
+    guard: (ctx) => ctx.consecutiveReasoning >= 2,
+    description: 'Max reasoning turns reached, forcing planning phase',
+    action: (ctx) => ({ 
+      consecutiveReasoning: 0,
+      consecutivePlanning: 1,
+    }),
+  },
+  
+  // PLANNING → ACTION (LLM returned tools)
+  { 
+    from: AgentState.PLANNING, 
+    to: AgentState.ACTION, 
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tools received, validating constraints',
+    action: (ctx) => ({ 
+      consecutivePlanning: 0,
+    }),
+  },
+  
+  // PLANNING → PLANNING (LLM still planning, max 1 turn)
+  { 
+    from: AgentState.PLANNING, 
+    to: AgentState.PLANNING, 
+    event: AgentEvent.PLAN_ONLY,
+    guard: (ctx) => ctx.consecutivePlanning < 1,
+    description: 'Planning continues',
+    action: (ctx) => ({ 
+      consecutivePlanning: ctx.consecutivePlanning + 1,
+    }),
+  },
+  
+  // PLANNING → ACTION (max 1 planning turn reached, force action)
+  { 
+    from: AgentState.PLANNING, 
+    to: AgentState.ACTION, 
+    event: AgentEvent.PLAN_ONLY,
+    guard: (ctx) => ctx.consecutivePlanning >= 1,
+    description: 'Max planning turns reached, forcing action',
+    action: (ctx) => ({ 
+      consecutivePlanning: 0,
+      inPlanLoop: true,
+    }),
+  },
+  
+  // ACTION → CONSTRAINTS (LLM returned tool calls)
+  { 
+    from: AgentState.ACTION, 
+    to: AgentState.CONSTRAINTS, 
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tool calls received, validating constraints',
+    action: (ctx) => ({
+      consecutivePlans: 0,
+      inPlanLoop: false,
+    }),
+  },
+  
+  // ACTION → ACTION (LLM returned text instead of tools - nudge)
+  { 
+    from: AgentState.ACTION, 
+    to: AgentState.ACTION, 
+    event: AgentEvent.PLAN_ONLY,
+    description: 'Text-only in ACTION state, nudging to use tools',
+    action: (ctx) => ({ 
+      consecutivePlans: ctx.consecutivePlans + 1,
+      inPlanLoop: (ctx.consecutivePlans + 1) >= 2,
+    }),
+  },
+  
+  // ACTION → COMPLETE (LLM provided final answer)
+  { 
+    from: AgentState.ACTION, 
+    to: AgentState.COMPLETE, 
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Final answer provided, task complete',
+  },
+  
+  // INTENT → PLAN (backward compat for simple tasks)
+  { 
+    from: AgentState.INTENT, 
+    to: AgentState.PLANNING, 
+    event: AgentEvent.INTENT_CLASSIFIED,
+    guard: (ctx) => ctx.intentType === 'explore',
+    description: 'Explore intent skips reasoning',
   },
   
   // PLAN → CONSTRAINTS (LLM returned tool calls)
   { 
-    from: AgentState.PLAN, 
+    from: AgentState.PLANNING, 
     to: AgentState.CONSTRAINTS, 
     event: AgentEvent.TOOL_CALLS_RECEIVED,
     description: 'Tool calls received, validating constraints',
@@ -451,7 +595,7 @@ export const TRANSITIONS: StateTransition[] = [
   
   // PLAN → COMPLETE (LLM answered naturally, no tools needed)
   { 
-    from: AgentState.PLAN, 
+    from: AgentState.PLANNING, 
     to: AgentState.COMPLETE, 
     event: AgentEvent.TEXT_ONLY,
     description: 'Natural language response, task complete',
@@ -459,8 +603,8 @@ export const TRANSITIONS: StateTransition[] = [
   
   // PLAN → PLAN (LLM described plans instead of calling tools)
   { 
-    from: AgentState.PLAN, 
-    to: AgentState.PLAN, 
+    from: AgentState.PLANNING, 
+    to: AgentState.PLANNING, 
     event: AgentEvent.PLAN_ONLY,
     description: 'Plan-only response, nudging to use tools',
     action: (ctx) => ({ 
@@ -946,13 +1090,37 @@ export class AgentStateMachine {
     
     const trimmed = text.trim();
     
+    // Check for analysis/reasoning (long text, exploring problem)
+    const isReasoning = trimmed.length > 200 ||
+      /\b(analysis|analyze|examining|checking|looking at|investigating|understanding)\b/i.test(trimmed);
+
+    // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING
+    // This prevents infinite analysis loops where the model keeps returning "reasoning" text
+    if (context.consecutiveReasoning >= 2 && isReasoning) {
+      console.log(`[StateMachine] Force override: ${context.consecutiveReasoning} reasoning turns reached, forcing PLANNING phase`);
+      return AgentEvent.PLAN_ONLY;
+    }
+
+    if (isReasoning) {
+      return AgentEvent.REASONING;
+    }
+
     // Check for plan-only (describing intent without calling tools)
     const isPlanOnly = trimmed.length < 200 && (
       /^(I will|I'll|Let me|First,? I)/i.test(trimmed) ||
       trimmed.toLowerCase().includes('calling ') ||
       trimmed.toLowerCase().includes('going to') ||
-      trimmed.toLowerCase().includes('i need to')
+      trimmed.toLowerCase().includes('i need to') ||
+      trimmed.toLowerCase().includes('i should') ||
+      trimmed.toLowerCase().includes('plan')
     );
+
+    // FORCE OVERRIDE: If we've already had 1 planning turn, force ACTION
+    if (context.consecutivePlanning >= 1 && isPlanOnly) {
+      console.log(`[StateMachine] Force override: ${context.consecutivePlanning} planning turns reached, forcing ACTION phase`);
+      // Return TEXT_ONLY to trigger the ACTION state's tool requirement logic
+      return AgentEvent.TEXT_ONLY;
+    }
     
     if (isPlanOnly) {
       return AgentEvent.PLAN_ONLY;

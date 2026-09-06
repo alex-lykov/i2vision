@@ -1615,13 +1615,66 @@ this.llmAdapter.lastKnownMessageChars = 0;
           continue;
         }
         
-        // GENERIC NUDGE: Model returned text analysis without using tools
-        // This happens when DeepSeek provides analysis/explanation but doesn't call tools
+        // STATE-AWARE NUDGE: Different nudges based on current state
         if (responseText && responseText.trim().length > 0) {
+          const currentState = this.stateMachine.state;
+          
+          // GLOBAL HARD STOP: If we've had 6+ total text-only responses, force stop
+          // This prevents infinite loops across all states (REASONING → PLANNING → ACTION)
+          if (this._consecutiveTextResponsesWithoutToolCalls >= 6) {
+            const emergencyStop = '🛑 EMERGENCY STOP: You have provided 6+ text-only responses without taking any action.\n\nThe agent is terminating this task. Please:\n1. Review your approach\n2. Break down the task into smaller, actionable steps\n3. Restart with a clearer plan that includes specific tool calls\n\nTask cannot continue without actual tool usage.';
+            
+            messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            this.log('EMERGENCY STOP: 6+ consecutive text-only responses - forcing termination', 'error');
+            continue;
+          }
+          
+          // REASONING state: Allow analysis, but still track it toward global limit
+          if (currentState === AgentState.REASONING) {
+            this._consecutiveTextResponsesWithoutToolCalls++;
+            this.log(`Reasoning phase: Allowing text analysis (turn ${this.stateMachine.context.consecutiveReasoning + 1}/2, total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+            this.stateMachine.dispatch(responseEvent);
+            continue;
+          }
+          
+          // PLANNING state: Allow 1 planning turn, then force action
+          if (currentState === AgentState.PLANNING) {
+            this._consecutiveTextResponsesWithoutToolCalls++;
+            if (this.stateMachine.context.consecutivePlanning < 1) {
+              this.log(`Planning phase: Allowing plan formulation (turn ${this.stateMachine.context.consecutivePlanning + 1}/1, total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+              this.stateMachine.dispatch(responseEvent);
+              continue;
+            } else {
+              this.log(`Max planning turns reached - forcing ACTION phase (total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+            }
+          }
+          
+          // ACTION state: MUST use tools or provide final answer
+          if (currentState === AgentState.ACTION) {
+            this._consecutiveTextResponsesWithoutToolCalls++;
+            this.log(`ACTION phase violation #${this._consecutiveTextResponsesWithoutToolCalls}: text-only response when tools required`);
+            
+            if (this._consecutiveTextResponsesWithoutToolCalls >= 3) {
+              // Hard stop after 3 text-only responses in ACTION state
+              const finalNudge = '⚠️ FINAL WARNING: You have provided text analysis 3 times without taking action.\n\nYou MUST either:\n1. Call tools NOW (write_file, apply_edits, run_terminal, etc.)\n2. Provide FINAL ANSWER and stop\n\nNo more iterations will be allowed.';
+              
+              messages.push({ role: 'user', content: finalNudge, _isNudge: true });
+              this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS); // Force stop after this
+              continue;
+            }
+            
+            const nudgeMessage = 'You are in ACTION phase. Text-only responses make no changes.\n\nEither:\n- Call tools to implement your analysis, OR\n- Provide FINAL ANSWER if task is complete';
+            
+            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            this.stateMachine.dispatch(responseEvent);
+            continue;
+          }
+          
+          // Default: legacy behavior
           this._consecutiveTextResponsesWithoutToolCalls++;
           this.log(`Text-only response #${this._consecutiveTextResponsesWithoutToolCalls}: model provided analysis without tool calls`);
           
-          // Nudge to use tools or provide final answer
           const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things (read_file, write_file, apply_edits, run_terminal, etc.)\n- Text-only responses make no changes to the codebase\n- If you cannot use tools, provide a FINAL ANSWER summarizing what you learned and what should be done\n\nPlease either:\n1. Call the appropriate tools to implement your analysis, OR\n2. Provide your final answer if the task is complete';
           
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });

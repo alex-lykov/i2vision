@@ -1549,6 +1549,24 @@ this.llmAdapter.lastKnownMessageChars = 0;
         return;
       }
 
+      // CRITICAL: Detect completely empty responses (0 text + 0 tool calls)
+      // This happens when proxy fails to parse DeepSeek's output format
+      if (streamingToolCalls.length === 0 && (!responseText || responseText.trim().length === 0)) {
+        this.log('⚠️ EMPTY RESPONSE: DeepSeek returned nothing (0 text, 0 tool calls) - proxy parsing failure', 'error');
+        
+        // Force retry with strong nudge
+        const emptyResponseNudge = '❌ ERROR: Your response was empty. The proxy failed to parse your output.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.';
+        
+        messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
+        this.log('Empty response nudge added - forcing retry');
+        
+        // Reset misbehavior counter since this is a proxy issue, not model misbehavior
+        this._consecutiveTextResponsesWithoutToolCalls = 0;
+        
+        // Continue to next iteration with the nudge
+        continue;
+      }
+
       // STATE: PLAN → CONSTRAINTS/COMPLETE
       // Classify LLM response and transition state machine
       const hasToolCalls = streamingToolCalls.length > 0;

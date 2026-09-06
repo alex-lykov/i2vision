@@ -1614,6 +1614,20 @@ this.llmAdapter.lastKnownMessageChars = 0;
           this.stateMachine.dispatch(responseEvent);
           continue;
         }
+        
+        // GENERIC NUDGE: Model returned text analysis without using tools
+        // This happens when DeepSeek provides analysis/explanation but doesn't call tools
+        if (responseText && responseText.trim().length > 0) {
+          this._consecutiveTextResponsesWithoutToolCalls++;
+          this.log(`Text-only response #${this._consecutiveTextResponsesWithoutToolCalls}: model provided analysis without tool calls`);
+          
+          // Nudge to use tools or provide final answer
+          const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things (read_file, write_file, apply_edits, run_terminal, etc.)\n- Text-only responses make no changes to the codebase\n- If you cannot use tools, provide a FINAL ANSWER summarizing what you learned and what should be done\n\nPlease either:\n1. Call the appropriate tools to implement your analysis, OR\n2. Provide your final answer if the task is complete';
+          
+          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+          continue;
+        }
       } else {
         // Successful tool call — reset misbehavior counter
         this._consecutiveTextResponsesWithoutToolCalls = 0;

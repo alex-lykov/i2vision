@@ -1381,6 +1381,10 @@ this.llmAdapter.lastKnownMessageChars = 0;
             this.llmAdapter.lastKnownMessageChars = messages.reduce((s, m) => s + m.content.length, 0);
             // Skip remaining streaming handling for this iteration (fallback already applied)
             // No continue; let execution proceed to post‑stream processing
+            
+            // FIX: Skip extractFinalResponse for non-streaming fallback - content is already clean
+            textBuffer = [responseText || ''];
+            gotAnything = true; // Mark as successful to avoid empty response detection
           }
 
           // If the LLM provider did not include usage data (e.g. 3D LLM proxy SSE stream),
@@ -1540,8 +1544,11 @@ this.llmAdapter.lastKnownMessageChars = 0;
             }
           }
 
-          responseText = this.extractFinalResponse(responseText);
-          textBuffer = [responseText];
+          // textBuffer already set from non-streaming fallback, skip extractFinalResponse
+          if (textBuffer.length === 0 || textBuffer[0] === '') {
+            responseText = this.extractFinalResponse(responseText);
+            textBuffer = [responseText];
+          }
         }
       } else {
         const response = await this.callLLM(messages, tools);

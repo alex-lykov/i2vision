@@ -370,21 +370,28 @@ export class CLI {
     // Determine provider type from modelId
     let providerType = '3dllm';
     let baseUrl = config.threeDLlmUrl || 'http://localhost:9655';
+    let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
     
-    if (modelId.startsWith('deepseek')) {
+    if (modelId.startsWith('deepseek') || modelId.includes('deepseek')) {
       providerType = '3dllm'; // Use 3D LLM proxy for DeepSeek
-    } else if (modelId.startsWith('ollama')) {
+      actualModelId = modelId; // Pass through as-is for 3D LLM proxy
+    } else if (modelId.startsWith('ollama:')) {
       providerType = 'ollama';
       baseUrl = config.ollamaUrl || 'http://localhost:11434';
-    } else if (modelId.startsWith('mistral')) {
+      actualModelId = modelId.replace('ollama:', '');
+    } else if (modelId.startsWith('mistral:')) {
       providerType = 'mistral';
       baseUrl = config.mistralUrl || 'https://api.mistral.ai';
+      actualModelId = modelId.replace('mistral:', '');
+    } else if (modelId.startsWith('3dllm:')) {
+      // Use configured model if modelId is just a prefix
+      actualModelId = config.threeDLlmModel || modelId.replace('3dllm:', '');
     }
     
-    this.log(`Creating ${providerType} provider for ${modelId} at ${baseUrl}`);
+    this.log(`Creating ${providerType} provider for ${modelId} (actual model: ${actualModelId}) at ${baseUrl}`);
     
     // Return a simple HTTP-based provider
-    return this.createHTTPProvider(providerType, baseUrl, config, modelId);
+    return this.createHTTPProvider(providerType, baseUrl, config, actualModelId);
   }
 
   /**

@@ -2075,13 +2075,16 @@ Example:
         // Exploration includes list_directory, search_files, read_file, get_file_context.
         // If the model keeps reading/looking without ever acting, force action mode.
         const explorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
-        const actionTools = ['write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit'];
+        const realActionTools = ['write_file', 'apply_edits', 'git_commit']; // ACTUAL actions that make changes
+        const terminalActionTools = ['run_terminal', 'run_build']; // Can be action OR exploration (reading via terminal)
         
         const explorationCount = this._toolCallHistory.filter(tc => explorationTools.includes(tc.toolName)).length;
-        const actionCount = this._toolCallHistory.filter(tc => actionTools.includes(tc.toolName)).length;
+        const realActionCount = this._toolCallHistory.filter(tc => realActionTools.includes(tc.toolName)).length;
+        const terminalActionCount = this._toolCallHistory.filter(tc => terminalActionTools.includes(tc.toolName)).length;
+        const totalActionCount = realActionCount + terminalActionCount;
         
-        if (explorationCount >= 4 && actionCount === 0) {
-          this.log(`Pattern detected: ${explorationCount} exploration calls (including reads) with no action - forcing action mode`);
+        if (explorationCount >= 4 && totalActionCount === 0) {
+          this.log(`Pattern detected: ${explorationCount} exploration calls with no action - forcing action mode`);
           this._autoNudge = `⚠️ STOP exploring. You've called ${explorationCount} exploration tools (list_directory, search_files, read_file, get_file_context) without taking any action. You have enough information. Either:
 1. Run a command (run_terminal, run_build)
 2. Apply edits (apply_edits, write_file)
@@ -2090,10 +2093,23 @@ Example:
 Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._consecutiveToolCallsWithoutResponse = 0; // Reset after nudge
           this._forceActionMode = true; // Force action mode - removes exploration tools
-        } else if (actionCount > 0 && this._forceActionMode) {
-          // Reset force action mode after an action is taken
-          this.log(`Force action mode: action tool detected - resetting`);
+        } else if (realActionCount > 0 && this._forceActionMode) {
+          // Reset force action mode ONLY after a REAL action is taken (write/edit/commit)
+          // Do NOT reset for run_terminal - agent was exploiting this to stay in exploration mode
+          this.log(`Force action mode: REAL action tool detected (${realActionTools.join('/')}) - resetting`);
           this._forceActionMode = false;
+        } else if (terminalActionCount > 0 && this._forceActionMode && explorationCount > 4) {
+          // Agent is using run_terminal for exploration (reading files via terminal)
+          // Keep force action mode active and add stronger nudge
+          this.log(`Terminal action detected but exploration continues (${explorationCount} explorations) - keeping force action mode`);
+          this._autoNudge = `⚠️ You are using run_terminal to READ files instead of taking ACTION. This is still exploration.
+
+You MUST use one of these to make ACTUAL changes:
+- apply_edits: Edit existing code
+- write_file: Create/overwrite files  
+- git_commit: Save completed changes
+
+Reading files via terminal (run_terminal) does NOT count as action.`;
         }
       }
 

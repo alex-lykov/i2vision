@@ -1,30 +1,65 @@
-# Thinking API Fix &amp; Session Optimization Plan
+# Thinking API Fix & Session Optimization Plan
 
-## 1. Current Architecture Analysis
+> Last updated: 2026-09-06
+> Status: config + helper exist; stream parsing and wiring partially present.
 
-| Component | Generic Optimization | 3D‑LLM/Proxy Alignment |
-|-----------|----------------------|--------------------------|
-| **ContextMeter** | Token/session/latency tracking | Should parse provider‑specific usage headers (e.g., `x-ratelimit-remaining-tokens`) for precise limits. |
-| **ConversationHistoryManager** | Durable persistence | Should store reasoning/thinking transcript separately for later review. |
-| **ToolPipeline** | Tool result compression | Not directly affected. |
-| **ProxySessionManager** | Session sync, proactive reset, health checks | Must handle thinking token consumption and reset triggers. |
-| **AgentBridge / LocalI2VisionAgent** | Central orchestrator, streaming parser | Needs to emit `reasoning_content` chunks and forward toggle state. |
+## 1. Current State Audit
 
-## 2. Problems with Thinking API
+Verified via PowerShell `Select-String`, `Get-ChildItem`, and `Test-Path` on 2026-09-06.
+
+| Plan item | Current state | Evidence |
+|---|---|---|
+| **A. Streaming parser emits `reasoning_content`** | ⚠️ Partial — reasoning deltas parsed, stream-event emission uncertain | `DeepSeekProvider.ts:132` reads `delta?.reasoning_content`; `ThreeDLlmProvider.ts:245` reads `delta.reasoning_content` |
+| **B. Footer toggle linked to request builder** | ⚠️ Partially wired | `getActiveModel`/`isThinkingEnabled` imported in `ProviderFactory.ts:2`, `localAgentProvider.ts:8`, `ProxySessionManager.ts:20`; no `buildRequestBody` found |
+| **C. Structured model config (schema + helper)** | ✅ Implemented | `package.json:197-231` declares models/thinking fields; `src/configuration/modelConfig.ts` exists (2,606 bytes) |
+| **`thinkingChunk` webview message type** | ✅ Type exists | `AgentBridge.ts:129`, `LocalI2VisionAgent.ts:271`, `provider-types.ts:27` |
+| **`thinkingComplete` webview message type** | ✅ Implemented | `AgentBridge.ts:130`, `AgentBridge.ts:1238` (emits), `provider-types.ts:28` |
+| **`x-ratelimit-*` header parsing** | ❌ Not implemented | No `x-ratelimit` matches; only `RateLimitError` class exists in `src/core` |
+
+**Conclusion:** substantial groundwork already exists. Remaining work is narrower than
+the original plan: finish request-body construction, confirm stream-event emission,
+and add rate-limit header parsing. (`thinkingComplete` already exists in
+`AgentBridge.ts` and `provider-types.ts`.)
+
+## 2. Design Decision: Real Model IDs + Options, Not Aliases
+
+Use **real provider model IDs** as the canonical identifier, with structured
+per-model options. Do **not** maintain an alias table.
+
+**Why:**
+
+- Aliases drift from upstream model IDs and need manual sync.
+- Real IDs are already what the proxy / provider API expects; passing them
+  through removes one mapping layer.
+- Per-model capabilities (`thinkingSupported`, `thinkingMode`,
+  `contextWindow`, `maxOutputTokens`, etc.) are looked up by ID, not by alias.
+- Friendlier display names remain a **UI concern** — stored as `label` for
+  pickers, not used in request construction.
+
+**Trade-off:** real model IDs are less pleasant in hand-edited config. That is
+acceptable; the schema can still provide a `label` field for display.
+
+## 3. Problems with the Thinking API
 
 ### A. Thinking UI Card Not Appearing During Stream
-**Cause:** Streaming parser ignores `delta.reasoning_content` and only finalizes at `[DONE]`.  
-**Fix:** Modify parser to treat reasoning deltas as first‑class stream events; emit `onThinkingChunk` messages.
+**Cause:** streaming parser may not emit `thinkingChunk` events for reasoning
+deltas, even though `reasoning_content` is parsed in providers.
+**Fix:** verify DeepSeek/3D-LLM provider emits `thinkingChunk` on reasoning
+deltas; add `thinkingComplete` when the reasoning stream ends.
 
 ### B. Footer Thinking Option Not Linked to Proxy API
-**Cause:** Toggle changes only local state; request builder never reads the toggle or model capabilities.  
-**Fix:** Connect `thinkingEnabled` to the active model; pass appropriate parameters (e.g., `thinking: true` or switch to `deepseek-reasoner`).
+**Cause:** `isThinkingEnabled()` is imported in factory/provider, but request
+body construction is not yet verified to include `thinking`.
+**Fix:** find the actual request-construction path and include `thinking: true`
+only when `isThinkingEnabled()` returns true and the active model supports it.
 
-### C. Models Organized by Aliases
-**Cause:** Configuration uses a flat string list; no per‑model metadata.  
-**Fix:** Replace with structured array of model objects (id, provider, thinkingSupported, thinkingMode, contextWindow, etc.).
+### C. Configuration Schema Declared and Helper Exists
+**Cause:** previously the helper was missing. That is resolved.
+**Remaining:** ensure all consumers use `getActiveModel()`/`isThinkingEnabled()`.
 
-## 3. Proposed Model + Options Model
+## 4. Current Model Configuration Schema
+
+The following fields are already present in `package.json` (verified):
 
 ```json
 {
@@ -51,50 +86,77 @@
       "streaming": true,
       "options": { "temperature": 0.3 }
     }
-  ]
+  ],
+  "vscodeAgent.thinkingEnabled": false
 }
 ```
 
-`thinkingMode` values:
-- `none` – model does not support thinking.
-- `model` – thinking is built into the model (e.g., `deepseek-reasoner`).
-- `tool` – thinking is provided via a separate tool (future use).
+**Open question:** verify whether `vscodeAgent.activeModel` exists; add if
+missing.
 
-## 4. Implementation Steps
+**`thinkingMode` values:**
 
-### Step 1: Update Configuration Schema (`package.json`)
-- Replace current model setting with structured array.
-- Add `vscodeAgent.thinkingEnabled` boolean.
+- `none` — model does not support thinking.
+- `model` — thinking is built into the model (e.g., `deepseek-reasoner`).
+- `tool` — thinking is provided via a separate tool (future use).
+
+**Rules:**
+
+- `id` must match the model ID sent to the provider/proxy verbatim.
+- `thinkingSupported` reflects the model's capability at rest.
+- `thinkingEnabled` is a runtime user preference; it may only be `true` when
+  the active model reports `thinkingSupported: true`.
+
+## 5. Implementation Steps
+
+Ordered by dependency, with current status.
+
+### Step 1: Audit and Extend Existing Schema (`package.json`)
+- ✅ **Done** — verified `vscodeAgent.models` and `vscodeAgent.thinkingEnabled`.
+- ⬜ **To verify/add** — confirm whether `vscodeAgent.activeModel` exists; add
+  if missing.
 
 ### Step 2: Create Model Configuration Helper (`src/configuration/modelConfig.ts`)
-- Export `ModelConfig` interface.
-- Functions `getModels()`, `getActiveModel()`, `isThinkingEnabled()`.
+- ✅ **Done** — exists on disk (2,606 bytes); provides `getModels()`,
+  `getActiveModel()`, `isThinkingEnabled()`, `validateModelConfig()`.
 
-### Step 3: Refactor `ProviderFactory`
-- Change `createProvider` to accept `ModelConfig` instead of string.
+### Step 3: Refactor `ProviderFactory` / request builder
+- ⚠️ **Partially done** — `ProviderFactory.ts:2` imports `ModelConfig`;
+  `localAgentProvider.ts:8` imports `getActiveModel`, `isThinkingEnabled`.
+- ⬜ **Outstanding** — verify actual request-body construction includes model
+  id and thinking flag.
 
-### Step 4: Update `LocalAgentProvider`
-- Use `getActiveModel()` and `isThinkingEnabled()` to construct agent.
+### Step 4: Update `LocalAgentProvider` / agent construction
+- ⚠️ **Partially done** — imports present; confirm agent receives real model
+  config rather than alias.
 
-### Step 5: Fix Streaming Parser (`LocalI2VisionAgent`)
-- Emit `thinkingChunk` on `delta.reasoning_content`.
-- Emit `thinkingComplete` at end.
+### Step 5: Fix / Extend Streaming Parser
+- ⚠️ **Partially done** — `reasoning_content` parsed in DeepSeek and 3D-LLM
+  providers.
+- ⬜ **Outstanding** — confirm `thinkingChunk` events are emitted to the
+  webview; add `thinkingComplete`.
 
-### Step 6: Link Footer Toggle to API Request (`AgentBridge`)
-- In `buildRequestBody()`, include `thinking: true` when toggle is on and model supports it.
+### Step 6: Link Footer Toggle to Request Body
+- ⚠️ **Partially wired** — `isThinkingEnabled()` imported in multiple places.
+- ⬜ **Outstanding** — find request-body construction; include `thinking: true`
+  only when active model supports it.
 
-### Step 7: Update `ProxySessionManager` and `ContextMeter`
-- Parse proxy headers for token counts.
-- Adjust proactive reset threshold when thinking is enabled (e.g., reserve 20% instead of 10%).
+### Step 7: Update Webview Message Types
+- ✅ `thinkingChunk` exists (`AgentBridge.ts:129`, `provider-types.ts:27`).
+- ✅ `thinkingComplete` exists (`AgentBridge.ts:130`, `provider-types.ts:28`).
 
-### Step 8: Update Webview Message Types
-- Add `thinkingChunk` and `thinkingComplete` messages.
+### Step 8: Update `ProxySessionManager` and `ContextMeter`
+- ⬜ **Outstanding** — parse `x-ratelimit-*` headers; account for thinking
+  tokens; adjust proactive reset threshold.
 
 ### Step 9: Testing
-- Unit tests for streaming parser.
-- Manual test with reasoning model.
+- ⬜ **Outstanding** — parser stream-event tests; model config validation tests;
+  manual reasoning-model test.
 
-## 5. Alignment with FreeDeepseekAPI Proxy
-- The proxy expects standard OpenAI‑compatible streaming; `reasoning_content` is included in the delta.
-- The `thinking` parameter is sent as a boolean or the model is switched to a reasoning variant.
+## 6. Alignment with FreeDeepseekAPI Proxy
+
+- The proxy expects standard OpenAI-compatible streaming; `reasoning_content`
+  is included in the delta.
+- The `thinking` parameter is sent as a boolean, or the model ID is switched to
+  a reasoning variant (preferred: use real model IDs, so no switch is required).
 - Token usage headers (`x-ratelimit-*`) are used to update `ContextMeter`.

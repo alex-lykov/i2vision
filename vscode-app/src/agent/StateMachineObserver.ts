@@ -172,6 +172,7 @@ export class StateMachineObserver {
       [AgentState.SEQUENCE]: 0,
       [AgentState.EXECUTE]: 0,
       [AgentState.VERIFY]: 0,
+      [AgentState.BELIEF_REVISION]: 0,
       [AgentState.COMPLETE]: 0,
       [AgentState.FAILED]: 0,
       [AgentState.PAUSED]: 0,

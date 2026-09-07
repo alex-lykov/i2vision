@@ -11,9 +11,9 @@
  * Comprehensive Flow: Intent → Plan → Constraints → Sequence → Output
  * 
  * States:
- *   IDLE → INTENT → PLAN → CONSTRAINTS → SEQUENCE → EXECUTE → VERIFY → COMPLETE
- *                    ↓          ↓            ↓          ↓         ↓
- *                  REFINE    VALIDATE     ADJUST     RETRY    FAILED
+ *   IDLE → INTENT → PLAN → CONSTRAINTS → SEQUENCE → EXECUTE → BELIEF_REVISION → VERIFY → COMPLETE
+ *                    ↓          ↓            ↓          ↓         ↓                ↓
+ *                  REFINE    VALIDATE     ADJUST     RETRY    FAILED         CONTRADICTIONS
  * 
  * Each state has:
  *   - Entry conditions (guards)
@@ -54,6 +54,9 @@ export enum AgentState {
   /** VERIFY: Checking results of tool execution */
   VERIFY = 'VERIFY',
   
+  /** BELIEF_REVISION: Analyzing observations to update knowledge base and plan */
+  BELIEF_REVISION = 'BELIEF_REVISION',
+
   /** Task completed successfully */
   COMPLETE = 'COMPLETE',
   
@@ -95,6 +98,12 @@ export enum AgentEvent {
   /** Tool execution completed */
   TOOLS_EXECUTED = 'TOOLS_EXECUTED',
   
+  /** Observation analyzed, beliefs updated */
+  OBSERVATION_ANALYZED = 'OBSERVATION_ANALYZED',
+
+  /** Contradictions detected requiring plan update */
+  CONTRADICTIONS_DETECTED = 'CONTRADICTIONS_DETECTED',
+
   /** Individual tool completed */
   TOOL_COMPLETED = 'TOOL_COMPLETED',
   
@@ -212,6 +221,15 @@ export interface StateContext {
   /** Whether build failed due to environmental issue (file lock, not code) */
   inEnvironmentalError: boolean;
   
+  /** Whether we're in belief revision phase (analyzing contradictions) */
+  inBeliefRevision: boolean;
+
+  /** Contradictions detected in current iteration */
+  contradictionsDetected: number;
+
+  /** Plan updates pending application */
+  pendingPlanUpdates: Array<{line: number; oldText: string; newText: string; reason: string}>;
+
   /** Detected intent type (explore/create/debug/refactor/test/run) */
   intentType: string;
   
@@ -276,6 +294,9 @@ export function createInitialContext(): StateContext {
     inBuildFixCycle: false,
     inSearchLoop: false,
     inEnvironmentalError: false,
+    inBeliefRevision: false,
+    contradictionsDetected: 0,
+    pendingPlanUpdates: [],
     intentType: 'default',
     taskDescription: '',
     validatedToolCalls: [],
@@ -660,6 +681,41 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
+  // EXECUTE → BELIEF_REVISION (tools executed, analyze for contradictions)
+  {
+    from: AgentState.EXECUTE,
+    to: AgentState.BELIEF_REVISION,
+    event: AgentEvent.TOOLS_EXECUTED,
+    description: 'Tools executed, analyzing observations for belief updates',
+    action: (ctx) => ({
+      inBeliefRevision: true,
+    }),
+  },
+
+  // BELIEF_REVISION → PLAN (contradictions detected, update plan)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.PLANNING,
+    event: AgentEvent.CONTRADICTIONS_DETECTED,
+    description: 'Contradictions detected, updating plan and replanning',
+    action: (ctx) => ({
+      inBeliefRevision: false,
+      contradictionsDetected: ctx.contradictionsDetected + 1,
+      inPlanLoop: true,
+    }),
+  },
+
+  // BELIEF_REVISION → VERIFY (no contradictions, continue verification)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.VERIFY,
+    event: AgentEvent.OBSERVATION_ANALYZED,
+    description: 'No contradictions found, continuing verification',
+    action: (ctx) => ({
+      inBeliefRevision: false,
+    }),
+  },
+
   // EXECUTE → PLAN (individual tool failed, retry)
   { 
     from: AgentState.EXECUTE, 

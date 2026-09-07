@@ -38,6 +38,7 @@ import {
 import {AgentSessionState, ChatMessage} from './ConversationHistoryManager';
 import {createSessionManager, SessionManager} from './SessionManager';
 import {ToolResultCompressor} from './ToolResultCompressor';
+import {BeliefTracker} from './BeliefTracker';
 import {Diagnostics} from './AgentBridge.Diagnostics';
 import {LLMAdapter} from './AgentBridge.LLMAdapter';
 import {SearchCache} from './SearchCache';
@@ -212,6 +213,12 @@ export class AgentBridge {
 
   // Tool result compressor for large outputs
   private toolCompressor: ToolResultCompressor = new ToolResultCompressor();
+  
+  // Belief tracker for maintaining structured knowledge and detecting contradictions
+  private beliefTracker: BeliefTracker = new BeliefTracker();
+  
+  // Cached plan.md content for belief revision
+  private _cachedPlanContent: string | null = null;
 
   // Rules resolver for dynamic system prompt composition
   private rulesResolver!: ProviderRulesResolver;
@@ -1949,6 +1956,63 @@ Do NOT call ${loopTool} again with similar arguments.`;
 
           // Record in state machine for loop detection and metrics
           this.stateMachine.recordToolCall(toolCall.name, toolCall.arguments, result.result, result.error, durationMs);
+          
+          // BELIEF REVISION: Analyze observation for contradictions with existing beliefs
+          if (!result.error && toolResult?.result) {
+            try {
+              const planPath = path.join(this.workspaceRoot, 'plan.md');
+              const planContent = this._cachedPlanContent || (fs.existsSync(planPath) ? fs.readFileSync(planPath, 'utf-8') : '');
+              if (!this._cachedPlanContent && fs.existsSync(planPath)) {
+                this._cachedPlanContent = planContent;
+              }
+              
+              const analysis = this.beliefTracker.analyzeObservation(toolCall.name, toolCall.arguments, result.result, planContent);
+              
+              if (analysis.contradictions.length > 0) {
+                this.log(`BELIEF REVISION: ${analysis.contradictions.length} contradiction(s) detected`, 'warn');
+                for (const contradiction of analysis.contradictions) {
+                  this.log(`  - ${contradiction.explanation}`, 'warn');
+                }
+                
+                // Apply plan updates if any
+                if (analysis.planUpdates.length > 0 && fs.existsSync(planPath)) {
+                  this.log(`Applying ${analysis.planUpdates.length} plan update(s)...`);
+                  const lines = planContent.split('\n');
+                  for (const update of analysis.planUpdates) {
+                    if (update.line <= lines.length) {
+                      lines[update.line - 1] = update.newText;
+                      this.log(`  Line ${update.line}: ${update.reason}`);
+                    }
+                  }
+                  const updatedPlan = lines.join('\n');
+                  await fs.promises.writeFile(planPath, updatedPlan, 'utf-8');
+                  this._cachedPlanContent = updatedPlan;
+                }
+                
+                // Update state machine context
+                const ctx = this.stateMachine.context;
+                ctx.contradictionsDetected += analysis.contradictions.length;
+                ctx.pendingPlanUpdates.push(...analysis.planUpdates.map(u => ({
+                  line: u.line,
+                  oldText: u.oldText,
+                  newText: u.newText,
+                  reason: u.reason,
+                })));
+                
+                // Transition to BELIEF_REVISION state if contradictions found
+                if (analysis.needsReplanning) {
+                  this.stateMachine.dispatch(AgentEvent.CONTRADICTIONS_DETECTED);
+                  this.logStateTransition(AgentState.BELIEF_REVISION, AgentState.PLANNING, AgentEvent.CONTRADICTIONS_DETECTED, 'Contradictions detected, replanning');
+                }
+              } else {
+                // No contradictions, continue to VERIFY
+                this.stateMachine.dispatch(AgentEvent.OBSERVATION_ANALYZED);
+              }
+            } catch (e: any) {
+              this.log(`Belief analysis failed: ${e.message}`, 'warn');
+              // Non-critical failure, continue execution
+            }
+          }
 
           if (options.streaming) {
             yield { type: 'tool_call_completed', toolName: toolCall.name, result: result.result, timestamp: Date.now() };

@@ -16,7 +16,7 @@
  *   - Token estimation and message trimming
  */
 
-import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegrationRefactored';
+import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegration';
 import {LLMProviderCapabilities} from '../types/provider-types';
 import {getToolRules, ProviderProfile} from '../providers/ProviderProfile';
 import {Diagnostics} from './AgentBridge.Diagnostics';

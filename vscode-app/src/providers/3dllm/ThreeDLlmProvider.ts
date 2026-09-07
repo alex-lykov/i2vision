@@ -19,7 +19,7 @@ import {ErrorHandler} from '../../core/ErrorHandler';
 import {ErrorContext} from '../../core/types';
 import {extractToolCallFromText} from '../common/toolCalls';
 import {LLMAdapter, LLMAdapterConfig} from '../../agent/AgentBridge.LLMAdapter';
-import {CLI} from '../../cliIntegrationRefactored';
+import {CLI} from '../../cliIntegration';
 import {Diagnostics} from '../../agent/AgentBridge.Diagnostics';
 
 export class ThreeDLlmProvider implements LLMProvider {

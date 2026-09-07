@@ -11,7 +11,7 @@
  */
 
 import * as fs from 'fs';
-import { LLMToolCall } from '../cliIntegrationRefactored';
+import { LLMToolCall } from '../cliIntegration';
 import { ToolContext } from './tools';
 import { ToolResultCompressor } from './ToolResultCompressor';
 import { SessionManagerBridge } from './AgentBridge.SessionManagerBridge';

@@ -15,7 +15,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import {CLI, LLMChunk, LLMMessage, LLMResponse, LLMTool, LLMToolCall} from '../cliIntegrationRefactored';
+import {CLI, LLMChunk, LLMMessage, LLMResponse, LLMTool, LLMToolCall} from '../cliIntegration';
 import {getProviderCapabilities} from '../types/provider-types';
 import {ProviderFactory} from '../providers/ProviderFactory';
 import {TerminalManager} from './TerminalManager';
@@ -1335,6 +1335,8 @@ this.llmAdapter.lastKnownMessageChars = 0;
             const plainResponse = await this.cli.callLLM(this.config.model.id, messages, llmOptions, tools, false, this.config.model.provider);
             const plain = plainResponse as LLMResponse;
             responseText = plain.content;
+            this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
+            this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
             let reasoningText = (plain as any).reasoning || '';
             if (reasoningText) {
               yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };

@@ -14,7 +14,7 @@
  *   - Session state inspection helpers
  */
 
-import { LLMMessage, LLMToolCall } from '../cliIntegrationRefactored';
+import { LLMMessage, LLMToolCall } from '../cliIntegration';
 import { SessionManager } from './SessionManager';
 import { Diagnostics } from './AgentBridge.Diagnostics';
 

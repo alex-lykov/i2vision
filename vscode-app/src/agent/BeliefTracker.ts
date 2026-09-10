@@ -88,6 +88,15 @@ export interface BeliefAnalysisResult {
   
   /** Whether replanning is needed */
   needsReplanning: boolean;
+  
+  /** Whether the observation provided new knowledge (vs redundant exploration) */
+  isRedundantExploration: boolean;
+  
+  /** Whether exploration is stalling (no new knowledge gained) */
+  isStalling: boolean;
+  
+  /** Stalling explanation */
+  stallingReason?: string;
 }
 
 export class BeliefTracker {
@@ -341,11 +350,21 @@ export class BeliefTracker {
     // Generate plan updates if needed
     const planUpdates = planContent ? this.generatePlanUpdates(contradictions, planContent) : [];
     
+    // Detect stalling: exploration tools returning no new knowledge
+    const isExplorationTool = ['search_files', 'list_directory', 'read_file'].includes(toolName);
+    const isStalling = isExplorationTool && newFacts.length === 0;
+    const stallingReason = isStalling 
+      ? `${toolName} returned no extractable facts - agent may be stuck in exploration loop` 
+      : undefined;
+    
     return {
       newFacts,
       contradictions,
       planUpdates,
       needsReplanning: contradictions.length > 0 || planUpdates.length > 0,
+      isRedundantExploration: false,
+      isStalling,
+      stallingReason,
     };
   }
   

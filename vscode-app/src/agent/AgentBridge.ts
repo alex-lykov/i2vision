@@ -1968,6 +1968,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
               
               const analysis = this.beliefTracker.analyzeObservation(toolCall.name, toolCall.arguments, result.result, planContent);
               
+              // Handle contradictions
               if (analysis.contradictions.length > 0) {
                 this.log(`BELIEF REVISION: ${analysis.contradictions.length} contradiction(s) detected`, 'warn');
                 for (const contradiction of analysis.contradictions) {
@@ -2004,7 +2005,21 @@ Do NOT call ${loopTool} again with similar arguments.`;
                   this.stateMachine.dispatch(AgentEvent.CONTRADICTIONS_DETECTED);
                   this.logStateTransition(AgentState.BELIEF_REVISION, AgentState.PLANNING, AgentEvent.CONTRADICTIONS_DETECTED, 'Contradictions detected, replanning');
                 }
-              } else {
+              } 
+              // Handle stalling (exploration without learning)
+              else if (analysis.isStalling) {
+                this.log(`BELIEF REVISION: Stalling detected - ${analysis.stallingReason}`, 'warn');
+                
+                // Add nudge to force action
+                const stallingNudge = `⚠️ EXPLORATION STALLING DETECTED\n\nYour ${toolCall.name} call returned no new information. You are stuck in an exploration loop.\n\nSTOP exploring and TAKE ACTION now:\n- If you've gathered enough information, start implementing (apply_edits, write_file)\n- If you need more info, be SPECIFIC about what you're looking for\n- If stuck, provide a FINAL ANSWER summarizing what you've learned\n\nContinued exploration without action will terminate this session.`;
+                
+                messages.push({ role: 'user', content: stallingNudge, _isNudge: true });
+                this.log('Stalling nudge added - forcing action');
+                
+                // Force transition to PLANNING
+                this.stateMachine.dispatch(AgentEvent.CONTRADICTIONS_DETECTED);
+              }
+              else {
                 // No contradictions, continue to VERIFY
                 this.stateMachine.dispatch(AgentEvent.OBSERVATION_ANALYZED);
               }

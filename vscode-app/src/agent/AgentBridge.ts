@@ -266,6 +266,13 @@ export class AgentBridge {
   private _consecutiveToolErrors: number = 0;
   private _toolExecutionStartTimes: Map<string, number> = new Map();
   
+  // Learned helplessness detection (model claims tools broken when they're working)
+  private _falseFailureClaims: number = 0;
+  private static readonly MAX_FALSE_CLAIMS = 2; // Hard stop after 2 false claims
+  
+  // Track last tool result length for reality check
+  private _lastToolResultLength: number = 0;
+  
   private static readonly MAX_TOOL_RESULT_LENGTH = 2000;
   private static readonly MAX_LIST_FILES_RESULTS = 100;
   private static readonly MAX_APPLY_EDITS = 50;
@@ -1584,6 +1591,34 @@ this.llmAdapter.lastKnownMessageChars = 0;
         }
         return;
       }
+      
+      // LEARNED HELPLESSNESS DETECTION: Check if model claims tools are broken
+      // when tool results in conversation history show success.
+      // Pattern: "terminal returned empty", "cannot read files", "all tools failing"
+      // when previous tool calls actually succeeded.
+      const hasFalseFailureClaim = this._detectLearnedHelplessness(responseText, messages);
+      if (hasFalseFailureClaim) {
+        this._falseFailureClaims++;
+        this.log(`[LEARNED HELPLESSNESS] False failure claim #${this._falseFailureClaims}/${AgentBridge.MAX_FALSE_CLAIMS}: model claims tools broken but they succeeded`, 'error');
+        
+        if (this._falseFailureClaims >= AgentBridge.MAX_FALSE_CLAIMS) {
+          // Hard stop after 2 false claims
+          const hardStopMessage = `❌ CRITICAL: You have falsely claimed tool failures ${AgentBridge.MAX_FALSE_CLAIMS} times.\n\nFACTS:\n- Your terminal commands RETURNED OUTPUT (check conversation history)\n- File operations SUCCEEDED\n- Search operations FOUND RESULTS\n\nYou are exhibiting learned helplessness - assuming failure without evidence.\n\nSESSION TERMINATED. Restart with accurate assessment of tool results.`;
+          
+          this.log(`[LEARNED HELPLESSNESS] Hard stop triggered after ${this._falseFailureClaims} false claims`, 'error');
+          messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+          this._falseFailureClaims = 0;
+          continue;
+        }
+        
+        // First false claim: Reality check nudge
+        const realityCheckNudge = `⚠️ REALITY CHECK: Your claim that "tools are broken" is FALSE.\n\nEVIDENCE from conversation history:\n- Terminal commands returned output (not empty)\n- Tool calls show SUCCESS status\n- Results were ${this._lastToolResultLength > 0 ? this._lastToolResultLength + ' chars' : 'non-empty'}\n\nSTOP claiming failure. Either:\n1. Use the tool results you ALREADY HAVE\n2. Try a DIFFERENT tool if one specific tool failed\n3. Take ACTION with working tools\n\nNext false failure claim will terminate session.`;
+        
+        messages.push({ role: 'user', content: realityCheckNudge, _isNudge: true });
+        this.log(`[LEARNED HELPLESSNESS] Reality check sent - claim #${this._falseFailureClaims}`, 'warn');
+        continue;
+      }
 
       // CRITICAL: Detect completely empty responses (0 text + 0 tool calls)
       // This happens when proxy fails to parse DeepSeek's output format
@@ -1963,8 +1998,10 @@ Do NOT call ${loopTool} again with similar arguments.`;
           
           if (result.error) {
             this.log(`Tool ${toolCall.name} failed: ${result.error}`, 'error');
+            this._lastToolResultLength = 0;
           } else {
             this.log(`Tool ${toolCall.name} completed successfully`, 'info');
+            this._lastToolResultLength = result.result?.length || 0;
           }
 
           const durationMs = Date.now() - startTime;
@@ -2060,6 +2097,24 @@ Do NOT call ${loopTool} again with similar arguments.`;
 
         currentIterationToolCalls.push(toolCallObj);
         toolCalls.push(toolCallObj);
+        
+        // CRITICAL: Add tool result to conversation history so model sees it
+        if (toolResult && !toolResult.error) {
+          const resultContent = toolResult.result.substring(0, AgentBridge.MAX_TOOL_RESULT_LENGTH);
+          messages.push({
+            role: 'tool',
+            content: resultContent,
+            tool_call_id: toolCallObj.toolCallId
+          });
+          this.log(`Tool result added to history: ${toolCall.name} → ${resultContent.length} chars`);
+        } else if (toolResult?.error) {
+          messages.push({
+            role: 'tool',
+            content: `Error: ${toolResult.error}`,
+            tool_call_id: toolCallObj.toolCallId
+          });
+          this.log(`Tool error added to history: ${toolCall.name} → ${toolResult.error}`);
+        }
         
         // OPTIMIZATION #2: Smart search strategy - narrow patterns after MANY_RESULTS
         // When search_files returns too many results, guide the agent to use more specific patterns
@@ -2491,6 +2546,36 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    */
   private processToolQueue() {
     this.toolPipeline.processToolQueue();
+  }
+  
+  /**
+   * Detect learned helplessness - when model claims tools are broken but history shows success
+   */
+  private _detectLearnedHelplessness(responseText: string, messages: LLMMessage[]): boolean {
+    const failurePatterns = [
+      /terminal.*(?:returned.*empty|not.*working|fail|error)/i,
+      /cannot.*(?:read|write|execute|access)/i,
+      /tools.*(?:broken|fail|not.*work)/i,
+      /no.*output|empty.*result/i,
+      /unable to/i
+    ];
+    
+    // Check if response contains failure claims
+    const hasFailureClaim = failurePatterns.some(pattern => pattern.test(responseText));
+    if (!hasFailureClaim) return false;
+    
+    // Check conversation history for successful tool results
+    const hasSuccessfulToolResult = messages.some(m => 
+      m.role === 'tool' && 
+      m.content && 
+      m.content.length > 0 && 
+      !m.content.startsWith('Error:') &&
+      !m.content.includes('empty') &&
+      !m.content.includes('failed')
+    );
+    
+    // False claim if model says tools failed but history shows success
+    return hasFailureClaim && hasSuccessfulToolResult;
   }
 
   /**

@@ -1612,11 +1612,17 @@ this.llmAdapter.lastKnownMessageChars = 0;
           continue;
         }
         
-        // First false claim: Reality check nudge
-        const realityCheckNudge = `⚠️ REALITY CHECK: Your claim that "tools are broken" is FALSE.\n\nEVIDENCE from conversation history:\n- Terminal commands returned output (not empty)\n- Tool calls show SUCCESS status\n- Results were ${this._lastToolResultLength > 0 ? this._lastToolResultLength + ' chars' : 'non-empty'}\n\nSTOP claiming failure. Either:\n1. Use the tool results you ALREADY HAVE\n2. Try a DIFFERENT tool if one specific tool failed\n3. Take ACTION with working tools\n\nNext false failure claim will terminate session.`;
+        // First false claim: Reality check nudge + FORCE ACTION STATE
+        const realityCheckNudge = `⚠️ REALITY CHECK: Your claim that "tools are broken" is FALSE.\n\nEVIDENCE from conversation history:\n- Terminal commands RETURNED OUTPUT (not empty)\n- Tool calls show SUCCESS status\n- Results were ${this._lastToolResultLength > 0 ? this._lastToolResultLength + ' chars' : 'non-empty'}\n\nSTOP claiming failure. You MUST TAKE ACTION NOW with working tools:\n- apply_edits, write_file, run_terminal, git_commit\n\nNext false failure claim will terminate session.`;
         
         messages.push({ role: 'user', content: realityCheckNudge, _isNudge: true });
         this.log(`[LEARNED HELPLESSNESS] Reality check sent - claim #${this._falseFailureClaims}`, 'warn');
+        
+        // FORCE ACTION STATE: Ensure subsequent text-only responses trigger ACTION violations
+        if (this.stateMachine.state !== AgentState.ACTION) {
+          this.stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED); // Force transition to ACTION
+          this.log(`[LEARNED HELPLESSNESS] Forced transition to ACTION state`, 'warn');
+        }
         continue;
       }
 

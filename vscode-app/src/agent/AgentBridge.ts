@@ -238,6 +238,10 @@ export class AgentBridge {
   // DeepSeek misbehavior detection (text responses that look like tool calls)
   private _consecutiveTextResponsesWithoutToolCalls: number = 0;
   
+  // ACTION mode protocol violation tracking (text-only when tools required)
+  private _actionModeViolations: number = 0;
+  private static readonly MAX_ACTION_VIOLATIONS = 2; // Hard stop after 2 text-only in ACTION
+  
   // Store original user input for misbehavior rebuild (don't use auto-generated tool-result messages)
   private _lastUserInput: string = '';
   
@@ -913,6 +917,7 @@ export class AgentBridge {
       this._consecutiveToolCallsWithoutResponse = 0;
       this._toolCallHistory = [];
       this._forceActionMode = false; // Fresh start for new message — don't carry over mode
+      this._actionModeViolations = 0; // Reset ACTION mode violations
     }
 
     const toolCalls: ToolCall[] = [];
@@ -1684,21 +1689,30 @@ this.llmAdapter.lastKnownMessageChars = 0;
           // ACTION state: MUST use tools or provide final answer
           if (currentState === AgentState.ACTION) {
             this._consecutiveTextResponsesWithoutToolCalls++;
-            this.log(`ACTION phase violation #${this._consecutiveTextResponsesWithoutToolCalls}: text-only response when tools required`);
+            this._actionModeViolations++;
             
-            if (this._consecutiveTextResponsesWithoutToolCalls >= 3) {
-              // Hard stop after 3 text-only responses in ACTION state
-              const finalNudge = '⚠️ FINAL WARNING: You have provided text analysis 3 times without taking action.\n\nYou MUST either:\n1. Call tools NOW (write_file, apply_edits, run_terminal, etc.)\n2. Provide FINAL ANSWER and stop\n\nNo more iterations will be allowed.';
+            // STRUCTURED LOGGING: Protocol violation detected
+            this.log(`[PROTOCOL ERROR] ACTION mode text-only violation #${this._actionModeViolations}: model ignoring tool requirement`, 'error');
+            this.log(`  - Allowed tools: apply_edits, write_file, run_terminal, run_build, git_commit`, 'error');
+            this.log(`  - Model output: ${responseText.substring(0, 100)}...`, 'error');
+            
+            if (this._actionModeViolations >= AgentBridge.MAX_ACTION_VIOLATIONS) {
+              // HARD STOP: Protocol violation limit reached
+              const hardStopMessage = `❌ CRITICAL PROTOCOL ERROR: You have ignored ACTION mode requirements ${AgentBridge.MAX_ACTION_VIOLATIONS} times.\n\nYou are in ACTION MODE and MUST use tools to mutate the workspace:\n- apply_edits: Edit existing files\n- write_file: Create/overwrite files\n- run_terminal: Execute shell commands\n- run_build: Build the project\n- git_commit: Commit changes\n\nText-only analysis is NOT ALLOWED in ACTION mode. You already have sufficient information.\n\nSESSION TERMINATED. Restart with a concrete action plan.`;
               
-              messages.push({ role: 'user', content: finalNudge, _isNudge: true });
-              this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS); // Force stop after this
+              this.log(`[PROTOCOL ERROR] Hard stop triggered after ${this._actionModeViolations} ACTION violations`, 'error');
+              messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+              this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+              this._actionModeViolations = 0; // Reset for next session
               continue;
             }
             
-            const nudgeMessage = 'You are in ACTION phase. Text-only responses make no changes.\n\nEither:\n- Call tools to implement your analysis, OR\n- Provide FINAL ANSWER if task is complete';
+            // First violation: Strong negative nudge naming the exact failure
+            const violationNudge = `⚠️ ACTION MODE VIOLATION #${this._actionModeViolations}/${AgentBridge.MAX_ACTION_VIOLATIONS}\n\nERROR: You produced text-only output in ACTION mode. This is a protocol error.\n\nACTION MODE REQUIRES:\n- You MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit)\n- Text-only analysis is PROHIBITED\n- You already have enough information - ACT NOW\n\nThis is your ONLY warning. Next violation will terminate the session.`;
             
-            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-            this.stateMachine.dispatch(responseEvent);
+            messages.push({ role: 'user', content: violationNudge, _isNudge: true });
+            this.log(`[PROTOCOL ERROR] Violation ${this._actionModeViolations} - nudge sent`, 'warn');
+            // Don't count this as a valid iteration - don't dispatch state transition
             continue;
           }
           
@@ -1715,6 +1729,7 @@ this.llmAdapter.lastKnownMessageChars = 0;
       } else {
         // Successful tool call — reset misbehavior counter
         this._consecutiveTextResponsesWithoutToolCalls = 0;
+        this._actionModeViolations = 0; // Reset ACTION mode violations on successful tool usage
       }
 
       // Fallback: If tool call extraction failed but response contains tool-like patterns,

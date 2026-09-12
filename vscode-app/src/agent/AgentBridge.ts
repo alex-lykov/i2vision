@@ -239,8 +239,13 @@ export class AgentBridge {
   private _consecutiveTextResponsesWithoutToolCalls: number = 0;
   
   // ACTION mode protocol violation tracking (text-only when tools required)
+  // STATELESS: persists across state transitions to prevent model escaping accountability
   private _actionModeViolations: number = 0;
   private static readonly MAX_ACTION_VIOLATIONS = 2; // Hard stop after 2 text-only in ACTION
+  
+  // STATELESS text-only tracking: counts consecutive text-only responses regardless of state
+  // This prevents model from escaping accountability by transitioning states after one action
+  private _consecutiveTextOnlyCount: number = 0;
   
   // Store original user input for misbehavior rebuild (don't use auto-generated tool-result messages)
   private _lastUserInput: string = '';
@@ -904,6 +909,7 @@ export class AgentBridge {
       this._hasCheckedRunningServers = false;
       this._consecutiveToolCallsWithoutResponse = 0;
       this._consecutiveTextResponsesWithoutToolCalls = 0;
+      this._consecutiveTextOnlyCount = 0; // Reset stateless text-only counter
       this._toolCallHistory = [];
       this._forceActionMode = false;
       this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
@@ -922,6 +928,7 @@ export class AgentBridge {
       this.stateMachine.reset();
       this._autoNudge = null;
       this._consecutiveToolCallsWithoutResponse = 0;
+      this._consecutiveTextOnlyCount = 0; // Reset stateless text-only counter on resumed conversation too
       this._toolCallHistory = [];
       this._forceActionMode = false; // Fresh start for new message — don't carry over mode
       this._actionModeViolations = 0; // Reset ACTION mode violations
@@ -1692,85 +1699,92 @@ this.llmAdapter.lastKnownMessageChars = 0;
           continue;
         }
         
-        // STATE-AWARE NUDGE: Different nudges based on current state
+        // STATELESS TEXT-ONLY TRACKING: Count ALL text-only responses regardless of state
+        // This prevents model from escaping accountability by transitioning states after taking one action
         if (responseText && responseText.trim().length > 0) {
           const currentState = this.stateMachine.state;
           
+          // Increment stateless counter for EVERY text-only response
+          this._consecutiveTextOnlyCount++;
+          this._consecutiveTextResponsesWithoutToolCalls++;
+          
           // GLOBAL HARD STOP: If we've had 6+ total text-only responses, force stop
-          // This prevents infinite loops across all states (REASONING → PLANNING → ACTION)
           if (this._consecutiveTextResponsesWithoutToolCalls >= 6) {
-            const emergencyStop = '🛑 EMERGENCY STOP: You have provided 6+ text-only responses without taking any action.\n\nThe agent is terminating this task. Please:\n1. Review your approach\n2. Break down the task into smaller, actionable steps\n3. Restart with a clearer plan that includes specific tool calls\n\nTask cannot continue without actual tool usage.';
-            
+            const emergencyStop = '🛑 EMERGENCY STOP: You have provided 6+ text-only responses without taking any action.\n\nThe agent is terminating this task.';
             messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
             this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
             this.log('EMERGENCY STOP: 6+ consecutive text-only responses - forcing termination', 'error');
             continue;
           }
           
-          // REASONING state: Allow analysis, but still track it toward global limit
+          // REASONING state: Allow analysis (max 2 turns), but track toward global limit
           if (currentState === AgentState.REASONING) {
-            this._consecutiveTextResponsesWithoutToolCalls++;
-            this.log(`Reasoning phase: Allowing text analysis (turn ${this.stateMachine.context.consecutiveReasoning + 1}/2, total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+            this.log(`Reasoning phase: Allowing text analysis (turn ${this.stateMachine.context.consecutiveReasoning + 1}/2, stateless text-only count: ${this._consecutiveTextOnlyCount})`);
             this.stateMachine.dispatch(responseEvent);
             continue;
           }
           
           // PLANNING state: Allow 1 planning turn, then force action
           if (currentState === AgentState.PLANNING) {
-            this._consecutiveTextResponsesWithoutToolCalls++;
             if (this.stateMachine.context.consecutivePlanning < 1) {
-              this.log(`Planning phase: Allowing plan formulation (turn ${this.stateMachine.context.consecutivePlanning + 1}/1, total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+              this.log(`Planning phase: Allowing plan formulation (turn ${this.stateMachine.context.consecutivePlanning + 1}/1, stateless count: ${this._consecutiveTextOnlyCount})`);
               this.stateMachine.dispatch(responseEvent);
               continue;
             } else {
-              this.log(`Max planning turns reached - forcing ACTION phase (total text-only: ${this._consecutiveTextResponsesWithoutToolCalls})`);
+              this.log(`Max planning turns reached - forcing ACTION phase (stateless count: ${this._consecutiveTextOnlyCount})`);
             }
           }
           
-          // ACTION state: MUST use tools or provide final answer
-          if (currentState === AgentState.ACTION) {
-            this._consecutiveTextResponsesWithoutToolCalls++;
+          // ACTION state or ANY state after action was taken: Track violations STATELESSLY
+          // Key fix: Violations persist across state transitions - model can't escape by transitioning to PLAN
+          if (currentState === AgentState.ACTION || this._consecutiveTextOnlyCount > 2) {
             this._actionModeViolations++;
             
-            // STRUCTURED LOGGING: Protocol violation detected
-            this.log(`[PROTOCOL ERROR] ACTION mode text-only violation #${this._actionModeViolations}: model ignoring tool requirement`, 'error');
-            this.log(`  - Allowed tools: apply_edits, write_file, run_terminal, run_build, git_commit`, 'error');
-            this.log(`  - Model output: ${responseText.substring(0, 100)}...`, 'error');
+            this.log(`[PROTOCOL ERROR] Text-only violation #${this._actionModeViolations} (stateless count: ${this._consecutiveTextOnlyCount}): model ignoring action requirement`, 'error');
             
             if (this._actionModeViolations >= AgentBridge.MAX_ACTION_VIOLATIONS) {
-              // HARD STOP: Protocol violation limit reached
-              const hardStopMessage = `❌ CRITICAL PROTOCOL ERROR: You have ignored ACTION mode requirements ${AgentBridge.MAX_ACTION_VIOLATIONS} times.\n\nYou are in ACTION MODE and MUST use tools to mutate the workspace:\n- apply_edits: Edit existing files\n- write_file: Create/overwrite files\n- run_terminal: Execute shell commands\n- run_build: Build the project\n- git_commit: Commit changes\n\nText-only analysis is NOT ALLOWED in ACTION mode. You already have sufficient information.\n\nSESSION TERMINATED. Restart with a concrete action plan.`;
+              // HARD STOP: After 2 violations, terminate session
+              const hardStopMessage = `❌ CRITICAL PROTOCOL ERROR: You have provided text-only responses ${AgentBridge.MAX_ACTION_VIOLATIONS} times after taking action.\n\nYou MUST use tools to mutate the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nText-only analysis is PROHIBITED after you've already taken action. You have sufficient information.\n\nSESSION TERMINATED.`;
               
-              this.log(`[PROTOCOL ERROR] Hard stop triggered after ${this._actionModeViolations} ACTION violations`, 'error');
+              this.log(`[PROTOCOL ERROR] Hard stop triggered after ${this._actionModeViolations} violations`, 'error');
               messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
               this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-              this._actionModeViolations = 0; // Reset for next session
               continue;
             }
             
-            // First violation: Strong negative nudge naming the exact failure
-            const violationNudge = `⚠️ ACTION MODE VIOLATION #${this._actionModeViolations}/${AgentBridge.MAX_ACTION_VIOLATIONS}\n\nERROR: You produced text-only output in ACTION mode. This is a protocol error.\n\nACTION MODE REQUIRES:\n- You MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit)\n- Text-only analysis is PROHIBITED\n- You already have enough information - ACT NOW\n\nThis is your ONLY warning. Next violation will terminate the session.`;
+            // First violation: Strong nudge
+            const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${this._actionModeViolations}/${AgentBridge.MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nThis is your ONLY warning. Next violation terminates the session.`;
             
             messages.push({ role: 'user', content: violationNudge, _isNudge: true });
             this.log(`[PROTOCOL ERROR] Violation ${this._actionModeViolations} - nudge sent`, 'warn');
-            // Don't count this as a valid iteration - don't dispatch state transition
             continue;
           }
           
-          // Default: legacy behavior
-          this._consecutiveTextResponsesWithoutToolCalls++;
-          this.log(`Text-only response #${this._consecutiveTextResponsesWithoutToolCalls}: model provided analysis without tool calls`);
+          // Default: early text-only (before action phase) - gentle nudge
+          this.log(`Text-only response #${this._consecutiveTextOnlyCount}: model provided analysis without tool calls`);
           
-          const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things (read_file, write_file, apply_edits, run_terminal, etc.)\n- Text-only responses make no changes to the codebase\n- If you cannot use tools, provide a FINAL ANSWER summarizing what you learned and what should be done\n\nPlease either:\n1. Call the appropriate tools to implement your analysis, OR\n2. Provide your final answer if the task is complete';
+          const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
           
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
           this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
           continue;
         }
       } else {
-        // Successful tool call — reset misbehavior counter
-        this._consecutiveTextResponsesWithoutToolCalls = 0;
-        this._actionModeViolations = 0; // Reset ACTION mode violations on successful tool usage
+        // Successful tool call — reset counters ONLY if it was a REAL action tool (write/edit/execute)
+        // Reading/exploring tools don't reset the text-only counter - model must still take action
+        const actionTools = ['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit'];
+        const wasActionTool = streamingToolCalls.some(tc => actionTools.includes(tc.name));
+        
+        if (wasActionTool) {
+          // Real action taken - reset all counters
+          this._consecutiveTextResponsesWithoutToolCalls = 0;
+          this._consecutiveTextOnlyCount = 0;
+          this._actionModeViolations = 0;
+          this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset text-only counters`);
+        } else {
+          // Only exploration/reading tools - increment text-only count, don't reset violations
+          this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - text-only counter NOT reset (model must still take action)`);
+        }
       }
 
       // Fallback: If tool call extraction failed but response contains tool-like patterns,

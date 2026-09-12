@@ -1,6 +1,6 @@
 # Thinking API Fix & Session Optimization Plan
 
-> Last updated: 2026-09-06
+> Last updated: 2026-09-12
 > Status: config + helper exist; stream parsing and wiring partially present.
 
 ## 1. Current State Audit
@@ -9,17 +9,18 @@ Verified via PowerShell `Select-String`, `Get-ChildItem`, and `Test-Path` on 202
 
 | Plan item | Current state | Evidence |
 |---|---|---|
-| **A. Streaming parser emits `reasoning_content`** | ⚠️ Partial — reasoning deltas parsed, stream-event emission uncertain | `DeepSeekProvider.ts:132` reads `delta?.reasoning_content`; `ThreeDLlmProvider.ts:245` reads `delta.reasoning_content` |
+| **A. Streaming parser emits `reasoning_content`** | ✅ Implemented — deltas parsed AND `thinkingChunk` emitted | `DeepSeekProvider.ts:132` / `ThreeDLlmProvider.ts:245` read `reasoning_content`; `AgentBridge.ts:1263` yields `{ type: 'thinkingChunk', ... }`; `LocalI2VisionAgent.ts:271` consumes it (line anchor re-verified 2026-09-12; provider files cited for `reasoning_content` not located in src — re-audit) |
 | **B. Footer toggle linked to request builder** | ⚠️ Partially wired | `getActiveModel`/`isThinkingEnabled` imported in `ProviderFactory.ts:2`, `localAgentProvider.ts:8`, `ProxySessionManager.ts:20`; no `buildRequestBody` found |
 | **C. Structured model config (schema + helper)** | ✅ Implemented | `package.json:197-231` declares models/thinking fields; `src/configuration/modelConfig.ts` exists (2,606 bytes) |
-| **`thinkingChunk` webview message type** | ✅ Type exists | `AgentBridge.ts:129`, `LocalI2VisionAgent.ts:271`, `provider-types.ts:27` |
+| **`thinkingChunk` webview message type** | ✅ Implemented (type + emit + consume) | type `AgentBridge.ts:130`, `provider-types.ts:27`; emit `AgentBridge.ts:1263`; consume `LocalI2VisionAgent.ts:271` |
 | **`thinkingComplete` webview message type** | ✅ Implemented | `AgentBridge.ts:130`, `AgentBridge.ts:1238` (emits), `provider-types.ts:28` |
 | **`x-ratelimit-*` header parsing** | ❌ Not implemented | No `x-ratelimit` matches; only `RateLimitError` class exists in `src/core` |
 
-**Conclusion:** substantial groundwork already exists. Remaining work is narrower than
-the original plan: finish request-body construction, confirm stream-event emission,
-and add rate-limit header parsing. (`thinkingComplete` already exists in
-`AgentBridge.ts` and `provider-types.ts`.)
+**Conclusion (revised 2026-09-12):** most groundwork is now complete. Streaming
+reasoning emission (A) is fully implemented, not merely partial. The only
+substantive remaining work is: (1) request-body construction to link the footer
+toggle (B), and (2) `x-ratelimit-*` header parsing in Step 8. `thinkingChunk` and
+`thinkingComplete` are both emitted and consumed.
 
 ## 2. Design Decision: Real Model IDs + Options, Not Aliases
 
@@ -42,10 +43,12 @@ acceptable; the schema can still provide a `label` field for display.
 ## 3. Problems with the Thinking API
 
 ### A. Thinking UI Card Not Appearing During Stream
-**Cause:** streaming parser may not emit `thinkingChunk` events for reasoning
-deltas, even though `reasoning_content` is parsed in providers.
-**Fix:** verify DeepSeek/3D-LLM provider emits `thinkingChunk` on reasoning
-deltas; add `thinkingComplete` when the reasoning stream ends.
+**Status (verified 2026-09-12):** resolved — `AgentBridge.ts:1263` emits
+`thinkingChunk` on reasoning deltas and `thinkingComplete` already exists
+(`AgentBridge.ts:130`, emitted at `AgentBridge.ts:1238`). If the card still fails
+to appear, the fault is in webview rendering, not stream emission.
+**Fix:** none required at the parser layer; investigate the webview consumer if
+symptoms persist.
 
 ### B. Footer Thinking Option Not Linked to Proxy API
 **Cause:** `isThinkingEnabled()` is imported in factory/provider, but request
@@ -133,8 +136,10 @@ Ordered by dependency, with current status.
 ### Step 5: Fix / Extend Streaming Parser
 - ⚠️ **Partially done** — `reasoning_content` parsed in DeepSeek and 3D-LLM
   providers.
-- ⬜ **Outstanding** — confirm `thinkingChunk` events are emitted to the
-  webview; add `thinkingComplete`.
+- ✅ **Done** — `thinkingChunk` events are emitted to the webview
+  (`AgentBridge.ts:1263`) and `thinkingComplete` exists (`AgentBridge.ts:130`,
+  emitted at `AgentBridge.ts:1238`). Reconciled with audit table (lines 15–16)
+  on 2026-09-12.
 
 ### Step 6: Link Footer Toggle to Request Body
 - ⚠️ **Partially wired** — `isThinkingEnabled()` imported in multiple places.

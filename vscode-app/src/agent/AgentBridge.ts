@@ -964,7 +964,38 @@ export class AgentBridge {
       this._autoNudge = null;
       // Don't reset token usage - it should persist across iterations
       // Only reset at the start of fresh conversations
-      messages = messages.filter(m => !m._isNudge);
+      
+      // CLEANUP: Remove nudges and auto-generated messages from previous iteration
+      // Keep only: system prompt, user messages, assistant responses, and RECENT tool results
+      messages = messages.filter(m => {
+        // Always keep non-nudge messages
+        if (!m._isNudge && !m._isAuto) return true;
+        
+        // Keep user nudges (they're part of conversation history)
+        if (m.role === 'user' && m._isNudge) return true;
+        
+        // Remove assistant nudges and auto-messages from previous iterations
+        return false;
+      });
+      
+      // MESSAGE BLOAT PREVENTION: If we have too many messages, keep only the last N tool results
+      // This prevents rate limit issues from large message arrays
+      const MAX_MESSAGES = 12;
+      if (messages.length > MAX_MESSAGES) {
+        const systemMsg = messages.find(m => m.role === 'system');
+        const userMsgs = messages.filter(m => m.role === 'user' && !m._isNudge);
+        const assistantMsgs = messages.filter(m => m.role === 'assistant');
+        const toolMsgs = messages.filter(m => m.role === 'tool');
+        
+        // Keep system, last 2 user, last 2 assistant, last 4 tool results
+        const recentUserMsgs = userMsgs.slice(-2);
+        const recentAssistantMsgs = assistantMsgs.slice(-2);
+        const recentToolMsgs = toolMsgs.slice(-4);
+        
+        messages = [systemMsg, ...recentUserMsgs, ...recentAssistantMsgs, ...recentToolMsgs].filter(m => m !== undefined);
+        this.log(`Message bloat prevention: trimmed to ${messages.length} messages`);
+      }
+      
       this.stateMachine.incrementIteration();
       
       // STATE: INTENT - Classify user intent
@@ -1654,6 +1685,44 @@ this.llmAdapter.lastKnownMessageChars = 0;
       // STATE: PLAN → CONSTRAINTS/COMPLETE
       // Classify LLM response and transition state machine
       const hasToolCalls = streamingToolCalls.length > 0;
+      
+      // COMPLETION DETECTION: Check if text-only response is actually task completion (synthesis/summary)
+      // This prevents penalizing the model for providing final answers after exploration-heavy sessions
+      const isCompletionResponse = !hasToolCalls && responseText && responseText.trim().length > 0 && (
+        // Summarization patterns
+        /\b(in summary|to summarize|summary|findings|analysis|conclusion|conclusions)\b/i.test(responseText) ||
+        // Recommendation patterns
+        /\b(recommend|recommendation|should|next steps|action items|to do)\b/i.test(responseText) ||
+        // Completion patterns
+        /\b(complete|completed|finished|done|accomplished|achieved)\b/i.test(responseText) ||
+        // Answer patterns
+        /\b(answer|response|result|here's what|here is what|i found|i've found|i found that|i've found that)\b/i.test(responseText)
+      );
+      
+      // Check if this is an exploration-heavy session (mostly read/search tools)
+      const completionExplorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
+      const completionActionTools = ['write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit'];
+      const explorationCount = this._toolCallHistory.filter(tc => completionExplorationTools.includes(tc.toolName)).length;
+      const actionCount = this._toolCallHistory.filter(tc => completionActionTools.includes(tc.toolName)).length;
+      const isExplorationHeavy = explorationCount >= 2 && actionCount === 0;
+      
+      // If completion response after exploration-heavy session, treat as task complete
+      if (isCompletionResponse && isExplorationHeavy) {
+        this.log(`Completion response detected after exploration (${explorationCount} explorations, ${actionCount} actions) - treating as task complete`);
+        
+        if (options.streaming) {
+          for (const textChunk of textBuffer) {
+            yield { type: 'text', text: textChunk, timestamp: Date.now() };
+          }
+          const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+          if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+          yield doneChunk;
+        }
+        
+        this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
+        return; // Task complete - exit loop
+      }
+      
       const responseEvent = this.stateMachine.classifyLLMResponse(responseText, hasToolCalls, this.stateMachine.context);
 
       // Detect DeepSeek misbehavior: text-only responses that look like plans/tool calls
@@ -2160,7 +2229,8 @@ TIP: After finding relevant files, READ them directly instead of searching more.
             messages.push({
               role: 'tool',
               content: narrowSearchMessage,
-              tool_call_id: `auto_narrow_${Date.now()}`
+              tool_call_id: `auto_narrow_${Date.now()}`,
+              _isAuto: true
             });
             this.log(`Search optimization: MANY_RESULTS for "${originalPattern}" - suggesting narrower pattern`);
           } else if (originalPattern.length > 20) {
@@ -2177,7 +2247,8 @@ OR read files you already found instead of searching again.`;
             messages.push({
               role: 'tool',
               content: narrowSearchMessage,
-              tool_call_id: `auto_narrow_${Date.now()}`
+              tool_call_id: `auto_narrow_${Date.now()}`,
+              _isAuto: true
             });
             this.log(`Search optimization: pattern too long (${originalPattern.length} chars) - suggesting shorter pattern`);
           }
@@ -2233,7 +2304,8 @@ Reset your approach completely. If unsure, ask for clarification.`;
             messages.push({
               role: 'tool',
               content: similarSearchMessage,
-              tool_call_id: `auto_similar_${Date.now()}`
+              tool_call_id: `auto_similar_${Date.now()}`,
+              _isAuto: true
             });
             this.log(`Similar search detected: "${searchPattern}" is similar to previous "${similarPattern}"`);
           }
@@ -2270,7 +2342,8 @@ Example:
               messages.push({
                 role: 'tool',
                 content: exploreMessage,
-                tool_call_id: `auto_explore_${Date.now()}`
+                tool_call_id: `auto_explore_${Date.now()}`,
+                _isAuto: true
               });
               this.log(`Auto-explore: Listed ${directoriesToList.length} directories after failed search for "${searchPattern}" (domain: ${this._domainResolution?.primaryDomain || 'unknown'})`);
             } else if (this.searchPatternCache.failedSearchCount >= 2) {
@@ -2312,35 +2385,37 @@ Example:
         }
         
         // PATTERN DETECTION: Check for over-exploration (4+ exploration tools with no action)
-        // Exploration includes list_directory, search_files, read_file, get_file_context.
-        // If the model keeps reading/looking without ever acting, force action mode.
+        // ONLY trigger for create/debug/refactor tasks - NOT for explore tasks
+        const taskType = this.stateMachine.context.intentType;
+        const isExplorationTask = taskType === 'explore' || taskType === 'default';
+        
         const explorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
-        const realActionTools = ['write_file', 'apply_edits', 'git_commit']; // ACTUAL actions that make changes
-        const terminalActionTools = ['run_terminal', 'run_build']; // Can be action OR exploration (reading via terminal)
+        const realActionTools = ['write_file', 'apply_edits', 'git_commit'];
+        const terminalActionTools = ['run_terminal', 'run_build'];
         
         const explorationCount = this._toolCallHistory.filter(tc => explorationTools.includes(tc.toolName)).length;
         const realActionCount = this._toolCallHistory.filter(tc => realActionTools.includes(tc.toolName)).length;
         const terminalActionCount = this._toolCallHistory.filter(tc => terminalActionTools.includes(tc.toolName)).length;
         const totalActionCount = realActionCount + terminalActionCount;
         
-        if (explorationCount >= 4 && totalActionCount === 0) {
-          this.log(`Pattern detected: ${explorationCount} exploration calls with no action - forcing action mode`);
-          this._autoNudge = `⚠️ STOP exploring. You've called ${explorationCount} exploration tools (list_directory, search_files, read_file, get_file_context) without taking any action. You have enough information. Either:
+        // ONLY force action mode for non-exploration tasks
+        if (!isExplorationTask && explorationCount >= 4 && totalActionCount === 0) {
+          this.log(`Pattern detected: ${explorationCount} exploration calls with no action (task=${taskType}) - forcing action mode`);
+          this._autoNudge = `⚠️ STOP exploring. You've called ${explorationCount} exploration tools without taking any action. You have enough information. Either:
 1. Run a command (run_terminal, run_build)
 2. Apply edits (apply_edits, write_file)
 3. Provide a final answer
 
 Do NOT search, list, or read any more files. RESPOND NOW.`;
-          this._consecutiveToolCallsWithoutResponse = 0; // Reset after nudge
-          this._forceActionMode = true; // Force action mode - removes exploration tools
+          this._consecutiveToolCallsWithoutResponse = 0;
+          this._forceActionMode = true;
+        } else if (isExplorationTask) {
+          // For exploration tasks, allow more exploration but still track
+          this.log(`Exploration task detected (${taskType}) - allowing exploration (count=${explorationCount})`);
         } else if (realActionCount > 0 && this._forceActionMode) {
-          // Reset force action mode ONLY after a REAL action is taken (write/edit/commit)
-          // Do NOT reset for run_terminal - agent was exploiting this to stay in exploration mode
           this.log(`Force action mode: REAL action tool detected (${realActionTools.join('/')}) - resetting`);
           this._forceActionMode = false;
         } else if (terminalActionCount > 0 && this._forceActionMode && explorationCount > 4) {
-          // Agent is using run_terminal for exploration (reading files via terminal)
-          // Keep force action mode active and add stronger nudge
           this.log(`Terminal action detected but exploration continues (${explorationCount} explorations) - keeping force action mode`);
           this._autoNudge = `⚠️ You are using run_terminal to READ files instead of taking ACTION. This is still exploration.
 
@@ -2378,19 +2453,24 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
 
       // OPTIMIZATION #3: Conditional auto-nudges (only when stalling)
       // Track consecutive exploration calls to detect stalling
-      const explorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
+      // SKIP counting for exploration-type tasks
+      const currentTaskType = this.stateMachine.context.intentType;
+      const isExplorationTask = currentTaskType === 'explore' || currentTaskType === 'default';
+      const nudgeExplorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
       const currentCallIsAllExploration = currentIterationToolCalls.length > 0 && 
-        currentIterationToolCalls.every(tc => explorationTools.includes(tc.toolName));
+        currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
       
-      if (currentCallIsAllExploration) {
+      if (currentCallIsAllExploration && !isExplorationTask) {
         this._consecutiveExplorations++;
+        this.log(`Consecutive exploration #${this._consecutiveExplorations} (task=${currentTaskType})`);
+      } else if (currentCallIsAllExploration && isExplorationTask) {
+        this.log(`Exploration task (${currentTaskType}) - not counting toward consecutive limit`);
       } else {
         this._consecutiveExplorations = 0;
       }
       
-      // CRITICAL: MAX 5 exploration calls - enforce prompt rule
-      // At 5 consecutive explorations, HARD STOP and force action mode
-      if (this._consecutiveExplorations >= 5) {
+      // CRITICAL: MAX 5 exploration calls - enforce prompt rule (ONLY for non-exploration tasks)
+      if (!isExplorationTask && this._consecutiveExplorations >= 5) {
         const hardStopMessage = `❌ CRITICAL: You've made ${this._consecutiveExplorations} consecutive exploration calls without taking action.
         
 This violates the MAX 5 exploration rule. You MUST take action NOW.
@@ -2409,8 +2489,8 @@ Do NOT continue exploring. ACTION REQUIRED NOW.`;
         this._forceActionMode = true;
         this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
       }
-      // Strong nudge at 4 explorations
-      else if (this._consecutiveExplorations >= 4) {
+      // Strong nudge at 4 explorations (ONLY for non-exploration tasks)
+      else if (!isExplorationTask && this._consecutiveExplorations >= 4) {
         const strongNudge = `⚠️ WARNING: ${this._consecutiveExplorations} consecutive exploration calls. You're stalling.
         
 STOP exploring. You have enough information. Take ACTION now:
@@ -2423,8 +2503,8 @@ Do NOT read, list, or search any more files.`;
         messages.push({ role: 'user', content: strongNudge, _isNudge: true });
         this.log(`Strong nudge added after ${this._consecutiveExplorations} consecutive explorations`);
       }
-      // Gentle nudge at 3 explorations
-      else if (this._consecutiveExplorations >= 3) {
+      // Gentle nudge at 3 explorations (ONLY for non-exploration tasks)
+      else if (!isExplorationTask && this._consecutiveExplorations >= 3) {
         messages.push({ 
           role: 'user', 
           content: 'You have explored enough. Take ACTION now: use apply_edits, write_file, run_build, or run_terminal.', 
@@ -2432,7 +2512,7 @@ Do NOT read, list, or search any more files.`;
         });
         this.log(`Auto-nudge added after ${this._consecutiveExplorations} consecutive explorations`);
       } else {
-        this.log(`Skipping auto-nudge (exploration count: ${this._consecutiveExplorations})`);
+        this.log(`Skipping auto-nudge (exploration count: ${this._consecutiveExplorations}, task=${taskType})`);
       }
 
       // Force action mode nudge (always added when in action-only mode)

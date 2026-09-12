@@ -43,6 +43,7 @@ export interface LLMMessage {
     };
   }[];
   _isNudge?: boolean;
+  _isAuto?: boolean;
 }
 
 export interface LLMTool {

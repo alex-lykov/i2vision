@@ -504,6 +504,8 @@ export class CLI {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    // Accumulate tool calls across SSE chunks (OpenAI format sends them incrementally)
+    const accumulatedToolCalls: Map<number, { id: string; name: string; arguments: string }> = new Map();
     
     try {
       while (true) {
@@ -521,15 +523,43 @@ export class CLI {
             
             try {
               const chunk = JSON.parse(data);
-              const text = chunk.choices?.[0]?.delta?.content || '';
-              const reasoning = chunk.choices?.[0]?.delta?.reasoning || '';
-              const done = chunk.choices?.[0]?.finish_reason === 'stop';
+              const choice = chunk.choices?.[0];
+              const text = choice?.delta?.content || '';
+              const reasoning = choice?.delta?.reasoning || '';
+              const finishReason = choice?.finish_reason;
+              const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
+              
+              // Extract tool calls from SSE delta (OpenAI streaming format)
+              // Tool calls arrive incrementally: index 0 gets id+name first, then arguments in chunks
+              const deltaToolCalls = choice?.delta?.tool_calls;
+              if (deltaToolCalls && Array.isArray(deltaToolCalls)) {
+                for (const tc of deltaToolCalls) {
+                  const idx = tc.index ?? 0;
+                  const existing = accumulatedToolCalls.get(idx) || { id: '', name: '', arguments: '' };
+                  if (tc.id) existing.id = tc.id;
+                  if (tc.function?.name) existing.name = tc.function.name;
+                  if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                  accumulatedToolCalls.set(idx, existing);
+                }
+              }
+              
+              // Build final tool calls array when stream is done
+              let finalToolCalls: any[] | undefined;
+              if (isDone && accumulatedToolCalls.size > 0) {
+                finalToolCalls = Array.from(accumulatedToolCalls.entries())
+                  .sort(([a], [b]) => a - b)
+                  .map(([_, tc]) => ({
+                    id: tc.id,
+                    name: tc.name,
+                    arguments: tc.arguments ? JSON.parse(tc.arguments) : {}
+                  }));
+              }
               
               yield {
                 text,
                 reasoning,
-                done,
-                toolCalls: undefined,
+                done: isDone,
+                toolCalls: finalToolCalls,
                 tokenUsage: chunk.usage ? {
                   prompt: chunk.usage.prompt_tokens,
                   completion: chunk.usage.completion_tokens,
@@ -546,7 +576,19 @@ export class CLI {
       reader.releaseLock();
     }
     
-    yield { text: '', done: true };
+    // Final chunk: emit accumulated tool calls if any
+    if (accumulatedToolCalls.size > 0) {
+      const finalToolCalls = Array.from(accumulatedToolCalls.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([_, tc]) => ({
+          id: tc.id,
+          name: tc.name,
+          arguments: tc.arguments ? JSON.parse(tc.arguments) : {}
+        }));
+      yield { text: '', done: true, toolCalls: finalToolCalls };
+    } else {
+      yield { text: '', done: true };
+    }
   }
 
   /**

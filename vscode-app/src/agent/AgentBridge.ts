@@ -1258,15 +1258,10 @@ this.llmAdapter.lastKnownMessageChars = 0;
       const wasToolOnlyRecently = this._consecutiveToolCallsWithoutResponse >= 2;
       const shouldUseStreaming = options.streaming && !wasToolOnlyRecently;
 
-      // OPTIMIZATION #1: Skip streaming for tool-only responses
-      // DeepSeek often returns tool calls without streaming text, causing double latency.
-      // Detect when we're likely to get tool-only response (e.g., after exploration-heavy turns)
-      // and use non-streaming mode directly.
-      // Use _consecutiveToolCallsWithoutResponse AND total tool history for reliable detection
-      const isToolOnlyLikely = this._consecutiveToolCallsWithoutResponse >= 1 ||
-                               this._toolCallHistory.length >= 1 ||
-                               messages.some(m => m.role === 'user' && m._isNudge) ||
-                               this.stateMachine.state === AgentState.ACTION;
+      // TRANSPORT STREAMING: SSE parser now extracts tool_calls from delta.tool_calls,
+      // so streaming works for tool-only responses. Only skip streaming after repeated
+      // tool-only responses as a safety net for providers that don't stream tool calls.
+      const isToolOnlyLikely = this._consecutiveToolCallsWithoutResponse >= 3;
       const useStreaming = options.streaming && !isToolOnlyLikely;
       
       if (useStreaming) {

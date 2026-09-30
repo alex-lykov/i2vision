@@ -1687,7 +1687,7 @@ this.llmAdapter.lastKnownMessageChars = 0;
       const hasToolCalls = streamingToolCalls.length > 0;
       
       // COMPLETION DETECTION: Check if text-only response is actually task completion (synthesis/summary)
-      // This prevents penalizing the model for providing final answers after exploration-heavy sessions
+      // This prevents penalizing the model for providing final answers after doing work
       const isCompletionResponse = !hasToolCalls && responseText && responseText.trim().length > 0 && (
         // Summarization patterns
         /\b(in summary|to summarize|summary|findings|analysis|conclusion|conclusions)\b/i.test(responseText) ||
@@ -1696,19 +1696,22 @@ this.llmAdapter.lastKnownMessageChars = 0;
         // Completion patterns
         /\b(complete|completed|finished|done|accomplished|achieved)\b/i.test(responseText) ||
         // Answer patterns
-        /\b(answer|response|result|here's what|here is what|i found|i've found|i found that|i've found that)\b/i.test(responseText)
+        /\b(answer|response|result|here's what|here is what|i found|i've found|i found that|i've found that)\b/i.test(responseText) ||
+        // Report patterns (after doing edits/work)
+        /\b(i (updated|modified|changed|applied|edited|wrote|created|saved))\b/i.test(responseText)
       );
       
-      // Check if this is an exploration-heavy session (mostly read/search tools)
+      // Check if model has done ANY work (exploration or action) in this session
       const completionExplorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
       const completionActionTools = ['write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit'];
       const explorationCount = this._toolCallHistory.filter(tc => completionExplorationTools.includes(tc.toolName)).length;
       const actionCount = this._toolCallHistory.filter(tc => completionActionTools.includes(tc.toolName)).length;
-      const isExplorationHeavy = explorationCount >= 2 && actionCount === 0;
+      const hasDoneWork = (explorationCount + actionCount) >= 1;
       
-      // If completion response after exploration-heavy session, treat as task complete
-      if (isCompletionResponse && isExplorationHeavy) {
-        this.log(`Completion response detected after exploration (${explorationCount} explorations, ${actionCount} actions) - treating as task complete`);
+      // If completion response after ANY work (exploration or action), treat as task complete
+      // This prevents rapid violation loop: model does work → summarizes → gets nudged → summarizes → 502
+      if (isCompletionResponse && hasDoneWork) {
+        this.log(`Completion response detected (${explorationCount} explorations, ${actionCount} actions) - treating as task complete`);
         
         if (options.streaming) {
           for (const textChunk of textBuffer) {

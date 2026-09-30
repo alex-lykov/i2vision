@@ -1262,7 +1262,9 @@ this.llmAdapter.lastKnownMessageChars = 0;
       // DeepSeek often returns tool calls without streaming text, causing double latency.
       // Detect when we're likely to get tool-only response (e.g., after exploration-heavy turns)
       // and use non-streaming mode directly.
-      const isToolOnlyLikely = this._consecutiveExplorations >= 2 || 
+      // Use _consecutiveToolCallsWithoutResponse AND total tool history for reliable detection
+      const isToolOnlyLikely = this._consecutiveToolCallsWithoutResponse >= 1 ||
+                               this._toolCallHistory.length >= 1 ||
                                messages.some(m => m.role === 'user' && m._isNudge) ||
                                this.stateMachine.state === AgentState.ACTION;
       const useStreaming = options.streaming && !isToolOnlyLikely;

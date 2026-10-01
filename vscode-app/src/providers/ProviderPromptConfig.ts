@@ -6,13 +6,18 @@
  */
 
 /**
- * Provider Prompt Configuration
- * 
+ * Provider Prompt Configuration (LEGACY)
+ *
  * Defines provider-specific system prompts with:
  * - Base template
  * - Tool calling format
  * - Behavioral rules
  * - Provider-specific constraints
+ *
+ * @deprecated Use ProviderPromptBuilder + ProviderPromptConfigLoader (YAML-based) instead.
+ *   This module is retained only because LocalAgentProvider.createDefaultConfig() uses
+ *   buildProviderPrompt() synchronously. Migrating to the async ProviderPromptBuilder
+ *   requires making createDefaultConfig async, which is a larger refactor.
  */
 
 export interface ProviderPromptConfig {

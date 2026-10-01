@@ -42,6 +42,7 @@ import {BeliefTracker} from './BeliefTracker';
 import {Diagnostics} from './AgentBridge.Diagnostics';
 import {LLMAdapter} from './AgentBridge.LLMAdapter';
 import {SearchCache} from './SearchCache';
+import {ContextMeter} from './ContextMeter';
 import {SessionManagerBridge} from './AgentBridge.SessionManagerBridge';
 import {ToolPipeline} from './AgentBridge.ToolPipeline';
 import {CommandExecutor} from './AgentBridge.CommandExecutor';
@@ -180,6 +181,9 @@ export class AgentBridge {
   
   // Token usage tracking for context meter
   private _lastTokenUsage?: { prompt: number; completion: number; total: number };
+
+  // ContextMeter: comprehensive token/session/latency tracking for compaction decisions
+  private _contextMeter: ContextMeter = new ContextMeter();
   
   // File snapshots for revert capability
   private _fileSnapshots: Map<string, string> = new Map();
@@ -350,6 +354,9 @@ export class AgentBridge {
     const caps = this.llmAdapter.providerCapabilities;
     this.log(`Provider capabilities loaded: streaming=${caps.streaming}, nativeToolCalls=${caps.nativeToolCalls}, sessionManagement=${caps.sessionManagement}, contextCompaction=${caps.contextCompaction}, maxContextLength=${caps.maxContextLength}`);
 
+    // Configure ContextMeter for this provider/model
+    this._contextMeter.configure(provider, config.model.id, config.model.contextLength);
+
     this.terminalManager = new TerminalManager(outputChannel, settings.terminal.autoCloseDelayMs, settings.terminal);
     this.diag.setTerminalManager(this.terminalManager);
     
@@ -454,6 +461,9 @@ export class AgentBridge {
 
   getConfig(): AgentConfig { return { ...this.config }; }
 
+  /** Expose ContextMeter for UI display and external status queries */
+  get contextMeter(): ContextMeter { return this._contextMeter; }
+
   /** Update model config after provider change */
   updateConfig(updates: Partial<AgentConfig['model']>): void {
     if (updates.id !== undefined) this.config.model.id = updates.id;
@@ -478,6 +488,7 @@ export class AgentBridge {
     }
 
     this.log(`Config updated: model=${this.config.model.id}, provider=${this.config.model.provider}`);
+    this._contextMeter.configure(this.config.model.provider, this.config.model.id, this.config.model.contextLength);
   }
 
   /** Replace the session manager (e.g. after provider change) */
@@ -915,6 +926,7 @@ export class AgentBridge {
       this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
       this.llmAdapter.lastKnownMessageCount = 0;
       this.llmAdapter.lastKnownMessageChars = 0;
+      this._contextMeter.markSessionReset(); // Reset ContextMeter for fresh conversation
 
       // CRITICAL: Reset proxy session on fresh conversation so stale history
       // doesn't teach the model wrong formats (DSML XML, "Calling:", etc.)
@@ -1169,22 +1181,30 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         this.sessionBridge.pendingMessages = []; // Clear after injection
       }
 
-      // TOKEN BUDGET CHECK: Trim conversation if approaching token limit
-      const estimatedTokens = this.estimateTokens(messages);
+      // TOKEN BUDGET CHECK: Use ContextMeter for comprehensive limit detection,
+      // falling back to estimateTokens when no LLM-reported usage exists yet.
+      const meterSummary = this._contextMeter.getUsageSummary();
+      const estimatedTokens = meterSummary.tokens.used > 0
+        ? meterSummary.tokens.used
+        : this.estimateTokens(messages);
       const tokenUsagePercent = (estimatedTokens / this.config.model.contextLength) * 100;
       if (tokenUsagePercent > 50) {
-        this.log(`Token usage: ${estimatedTokens.toLocaleString()} / ${this.config.model.contextLength.toLocaleString()} (${tokenUsagePercent.toFixed(1)}%)`);
+        this.log(`Token usage: ${estimatedTokens.toLocaleString()} / ${this.config.model.contextLength.toLocaleString()} (${tokenUsagePercent.toFixed(1)}%) [${meterSummary.status}]`);
       }
-      if (estimatedTokens > this.config.model.contextLength * 0.8) {
+      // Use ContextMeter.isNearLimit() when real token data exists, otherwise use estimate
+      const shouldTrim = meterSummary.tokens.used > 0
+        ? this._contextMeter.isNearLimit(80)
+        : estimatedTokens > this.config.model.contextLength * 0.8;
+      if (shouldTrim) {
         this.log(`Token warning: ${estimatedTokens} exceeds 80% of context window - summarizing old messages`);
         const trimmedMessages = await this.trimMessagesToBudget(messages, 0.75);
         if (trimmedMessages.length < messages.length) {
           this.log(`Messages trimmed: ${messages.length} → ${trimmedMessages.length} (saved ~${this.estimateTokens(messages) - this.estimateTokens(trimmedMessages)} tokens)`);
           messages = trimmedMessages;
           // Invalidate baseline so next estimate uses a fresh full count
-this.llmAdapter.lastKnownPromptTokens = 0;
-this.llmAdapter.lastKnownMessageCount = 0;
-this.llmAdapter.lastKnownMessageChars = 0;
+          this.llmAdapter.lastKnownPromptTokens = 0;
+          this.llmAdapter.lastKnownMessageCount = 0;
+          this.llmAdapter.lastKnownMessageChars = 0;
           this.log('Token baseline reset after trimming');
         }
       }
@@ -1252,11 +1272,17 @@ this.llmAdapter.lastKnownMessageChars = 0;
       let toolCallDetected = false;
       let streamBuffer = '';
 
-      // OPTIMIZATION #1: Detect tool-only response patterns and skip streaming
-      // DeepSeek often returns tool calls without streaming text, causing double API calls.
-      // If recent responses were tool-only, use non-streaming mode directly.
-      const wasToolOnlyRecently = this._consecutiveToolCallsWithoutResponse >= 2;
-      const shouldUseStreaming = options.streaming && !wasToolOnlyRecently;
+      // UNIFIED MESSAGE PREPARATION: Apply compactToolTurnMessages to reduce
+      // conversation history to the minimal tool-response turn before ANY LLM call.
+      // This ensures both streaming and non-streaming paths send the same compacted messages.
+      const hasToolResults = messages.some(m => m.role === 'tool');
+      if (hasToolResults) {
+        const compacted = this.llmAdapter.compactToolTurnMessages(messages);
+        if (compacted.length < messages.length) {
+          this.log(`[MSG COMPACT] ${messages.length} → ${compacted.length} messages (tool turn compaction)`);
+          messages = compacted;
+        }
+      }
 
       // TRANSPORT STREAMING: SSE parser now extracts tool_calls from delta.tool_calls,
       // so streaming works for tool-only responses. Only skip streaming after repeated
@@ -1265,17 +1291,7 @@ this.llmAdapter.lastKnownMessageChars = 0;
       const useStreaming = options.streaming && !isToolOnlyLikely;
       
       if (useStreaming) {
-        const llmOptions = { 
-          temperature: this.config.model.temperature, 
-          top_p: this.config.model.topP, 
-          max_tokens: this.config.model.maxOutputTokens,
-          thinking_enabled: this.config.model.thinkingEnabled,
-          thinking: this.config.model.thinkingEnabled && this.config.model.thinkingSupported,
-          search_enabled: this.config.model.searchEnabled,
-          user: this.id,
-          timeoutSeconds: this.config.llm.timeoutSeconds
-        };
-        const rawResponse = await this.cli.callLLM(this.config.model.id, messages, llmOptions, tools, true, this.config.model.provider);
+        const rawResponse = await this.callLLMStreaming(messages, tools);
         
         // Check if response is actually an AsyncGenerator (streaming supported)
         const isAsyncGenerator = rawResponse && typeof (rawResponse as any)[Symbol.asyncIterator] === 'function';
@@ -1386,7 +1402,7 @@ this.llmAdapter.lastKnownMessageChars = 0;
           // If the stream yielded nothing, fallback to non‑streaming call
           if (!gotAnything) {
             this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
-            const plainResponse = await this.cli.callLLM(this.config.model.id, messages, llmOptions, tools, false, this.config.model.provider);
+            const plainResponse = await this.callLLM(messages, tools);
             const plain = plainResponse as LLMResponse;
             responseText = plain.content;
             this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
@@ -1610,6 +1626,15 @@ this.llmAdapter.lastKnownMessageChars = 0;
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
         streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments }));
+        if (response.tokenUsage) {
+          this._lastTokenUsage = response.tokenUsage;
+          this.llmAdapter.lastKnownPromptTokens = response.tokenUsage.prompt;
+        }
+      }
+
+      // Record token usage in ContextMeter after any LLM call path
+      if (this._lastTokenUsage) {
+        this._contextMeter.recordTokenUsage(this._lastTokenUsage);
       }
 
       // Detect LLM communication failures (proxy 500, fetch failed, etc.)
@@ -2432,29 +2457,6 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
         }
       }
 
-      // OPTIMIZATION #5: Truncate large tool results to save tokens
-      const MAX_TOOL_RESULT_CHARS = 2000;  // ~500 tokens
-      
-      for (let i = 0; i < currentIterationToolCalls.length; i++) {
-        const tc = currentIterationToolCalls[i];
-        const toolCallId = streamingToolCalls[i]?.id || tc.toolCallId || `call_${iteration}_${i}`;
-        
-        let toolContent = tc.error || tc.result || 'No result';
-        
-        // Truncate if too large
-        if (toolContent.length > MAX_TOOL_RESULT_CHARS) {
-          const lines = toolContent.split('\n');
-          const summary = `[Content truncated: ${lines.length} lines, ${toolContent.length} chars. Showing first 50 and last 20 lines.]\n\n` +
-                         lines.slice(0, 50).join('\n') +
-                         '\n\n... (truncated) ...\n\n' +
-                         lines.slice(-20).join('\n');
-          toolContent = summary;
-          this.log(`Tool result truncated: ${toolContent.length} chars (was ${tc.result?.length || 0})`);
-        }
-        
-        messages.push({ role: 'tool', content: toolContent, tool_call_id: toolCallId });
-      }
-
       // OPTIMIZATION #3: Conditional auto-nudges (only when stalling)
       // Track consecutive exploration calls to detect stalling
       // SKIP counting for exploration-type tasks
@@ -2611,6 +2613,32 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       // Per-agent request timeout so a hung proxy surfaces instead of hanging forever.
       timeoutSeconds: this.config.llm.timeoutSeconds,
       // Layered prompt parts from config and settings
+      systemPromptTemplate: this.config.systemPromptTemplate,
+      systemPromptRules: this.config.systemPromptRules,
+      prompt: this.settingsManager.getSettings().prompt,
+      modelProfiles: this.settingsManager.getSettings().modelProfiles,
+      providerPromptRules: this.settingsManager.getSettings().providerPromptRules
+    }, messages, tools);
+  }
+
+  /**
+   * Streaming wrapper — routes through llmAdapter.callLLMStreaming so that
+   * prepareMessages() (layered prompt, compaction, token trimming) runs
+   * identically for both streaming and non-streaming paths.
+   */
+  private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
+    return this.llmAdapter.callLLMStreaming({
+      modelId: this.config.model.id,
+      provider: this.config.model.provider,
+      contextLength: this.config.model.contextLength,
+      maxOutputTokens: this.config.model.maxOutputTokens,
+      temperature: this.config.model.temperature,
+      topP: this.config.model.topP,
+      thinkingEnabled: this.config.model.thinkingEnabled,
+      searchEnabled: this.config.model.searchEnabled,
+      providerProfile: getProviderProfile(this.config.model.provider),
+      user: this.id,
+      timeoutSeconds: this.config.llm.timeoutSeconds,
       systemPromptTemplate: this.config.systemPromptTemplate,
       systemPromptRules: this.config.systemPromptRules,
       prompt: this.settingsManager.getSettings().prompt,

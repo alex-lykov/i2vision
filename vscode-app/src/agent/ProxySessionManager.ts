@@ -16,7 +16,6 @@
  */
 
 import {ProxySessionState, SessionHealth, SessionLimits, SessionManager} from './SessionManager';
-import {ContextMeter} from './ContextMeter';
 import {getActiveModel, isThinkingEnabled} from '../configuration/modelConfig';
 
 interface ProxySessionApiEntry {

@@ -143,6 +143,24 @@ export class LLMAdapter {
   }
 
   /**
+   * Streaming variant of callLLM. Runs prepareMessages() (same as non-streaming)
+   * then delegates to cli.callLLM with stream=true. Returns the raw response
+   * which may be an AsyncGenerator (streaming) or a plain LLMResponse (fallback).
+   */
+  async callLLMStreaming(config: LLMAdapterConfig, messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
+    const preparedMessages = await this.prepareMessages(config, messages, tools);
+    return this.cli.callLLM(config.modelId, preparedMessages, {
+      temperature: config.temperature,
+      top_p: config.topP,
+      max_tokens: config.maxOutputTokens,
+      thinking_enabled: config.thinkingEnabled,
+      search_enabled: config.searchEnabled,
+      user: config.user,
+      timeoutSeconds: config.timeoutSeconds
+    }, tools, true, config.provider);
+  }
+
+  /**
    * Assemble layered prompt parts once instead of re-sending every rule/tool catalog
    * on every LLM request. Core rules go to system (or first user), context chunks go
    * to the first user message, and tool protocol is sent only when tools are present.
@@ -234,13 +252,17 @@ export class LLMAdapter {
    * the tool, and the tool-result messages. This prevents re-sending the full chat
    * history (and all prompt parts) after every tool call.
    */
-  private compactToolTurnMessages(messages: LLMMessage[]): LLMMessage[] {
+  compactToolTurnMessages(messages: LLMMessage[]): LLMMessage[] {
     const hasToolResult = messages.some(m => m.role === 'tool');
     if (!hasToolResult) return messages;
 
-    // Find the most recent assistant message that contains tool_calls
+    // Find the most recent assistant message that contains tool_calls or
+    // a tool execution summary (AgentBridge uses "Executed: tool1, tool2" strings)
     const lastAssistantToolCall = [...messages].reverse().find(
-      m => m.role === 'assistant' && Array.isArray((m as any).tool_calls) && (m as any).tool_calls.length > 0
+      m => m.role === 'assistant' && (
+        (Array.isArray((m as any).tool_calls) && (m as any).tool_calls.length > 0) ||
+        m.content.startsWith('Executed:')
+      )
     );
     const toolResults = messages.filter(m => m.role === 'tool');
 

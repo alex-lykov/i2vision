@@ -11,40 +11,29 @@
  * Ported from cliIntegration.ts call3DLlm — includes:
  *  - Message sanitization (strip XML/file_action format)
  *  - 5-strategy tool call extraction from text responses
- *  - Server error tracking with cooldown
+ *  - Exponential backoff retry for transient errors
  */
 
 import {LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse} from '../../types/provider-types';
 import {ErrorHandler} from '../../core/ErrorHandler';
 import {ErrorContext} from '../../core/types';
 import {extractToolCallFromText} from '../common/toolCalls';
-import {LLMAdapter, LLMAdapterConfig} from '../../agent/AgentBridge.LLMAdapter';
-import {CLI} from '../../cliIntegration';
-import {Diagnostics} from '../../agent/AgentBridge.Diagnostics';
 
 export class ThreeDLlmProvider implements LLMProvider {
   private baseUrl: string;
   private defaultModel: string;
   private errorHandler: ErrorHandler;
   private outputChannel?: any;
-  private serverErrorCount: number = 0;
-  private lastServerErrorTime: number = 0;
-  private readonly MAX_SERVER_ERRORS: number = 3;
-  private readonly SERVER_ERROR_COOLDOWN: number = 300000; // 5 minutes
   private readonly REQUEST_TIMEOUT_MS: number = 120000; // 2 min for full chat completion (streaming)
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000; // 1 second base delay
   private readonly MAX_RETRY_DELAY_MS: number = 10000; // 10 seconds max delay
-  private llmAdapter: LLMAdapter;
 
   constructor(baseUrl: string, defaultModel: string, errorHandler: ErrorHandler, outputChannel?: any) {
     this.baseUrl = baseUrl;
     this.defaultModel = defaultModel;
     this.errorHandler = errorHandler;
     this.outputChannel = outputChannel;
-    // Initialise LLMAdapter for prompt compaction. Passing null for CLI and Diagnostics because
-    // we only need the prepareMessages method which does not depend on them.
-    this.llmAdapter = new LLMAdapter(null as any, null as any);
   }
 
   getProviderName(): string {
@@ -180,15 +169,12 @@ export class ThreeDLlmProvider implements LLMProvider {
             errorMessage = '3D LLM API error: 404 Not Found - The FreeDeepseekAPI server is not running or the URL is incorrect.';
           } else if (response.status === 500) {
             errorMessage = '3D LLM API error: 500 Internal Server Error - The FreeDeepseekAPI server encountered an error.';
-            this.recordServerError();
           } else if (response.status === 0) {
             errorMessage = '3D LLM API error: Connection refused - Cannot connect to the FreeDeepseekAPI server.';
           } else if (errorText.includes('ECONNREFUSED')) {
             errorMessage = '3D LLM API error: Connection refused - Cannot connect to the FreeDeepseekAPI server.';
-            this.recordServerError();
           } else if (errorText.includes('ENOTFOUND') || errorText.includes('getaddrinfo')) {
             errorMessage = '3D LLM API error: Host not found - The FreeDeepseekAPI server URL is invalid.';
-            this.recordServerError();
           }
 
           throw new Error(errorMessage + (errorText ? ` - ${errorText}` : ''));
@@ -201,113 +187,6 @@ export class ThreeDLlmProvider implements LLMProvider {
 
         if (useStream && response.body) {
           return this.stream3DLlmResponseAsync(response, Date.now(), timeoutHandle) as any;
-        } else if (false) {
-          // Handle SSE streaming response
-          const reader = response.body!.getReader();
-          const decoder = new TextDecoder('utf-8');
-          let buffer = '';
-          let accumulatedText = '';
-          let promptTokens = 0;
-          let completionTokens = 0;
-          let reasoningTokens = 0;
-
-          // Index-based accumulator for SSE tool_call deltas (OpenAI streaming protocol)
-          const toolCallAccumulator = new Map<number, { id: string; name: string; argsStr: string }>();
-
-          while (true) {
-            let chunk;
-            try {
-              chunk = await reader.read();
-            } catch (error: any) {
-              clearTimeout(timeoutHandle);
-              if (error?.name === 'AbortError') {
-                throw this.timeoutError(timeoutMs);
-              }
-              throw error;
-            }
-            const { done, value } = chunk;
-            if (done) break;
-
-            const decoded = decoder.decode(value, { stream: true });
-            buffer += decoded;
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              if (!line.trim() || line === 'data: [DONE]') continue;
-
-              try {
-                const chunkStr = line.startsWith('data: ') ? line.slice(6) : line;
-                const chunk = JSON.parse(chunkStr);
-                const choice = chunk.choices?.[0];
-                const delta = choice?.delta || {};
-                const deltaContent = delta.content || '';
-                const deltaReasoning = delta.reasoning_content || '';
-
-                if (deltaContent) {
-                  accumulatedText += deltaContent;
-                }
-                if (deltaReasoning) {
-                  accumulatedReasoning += deltaReasoning;
-                }
-
-                // Track native tool_calls from SSE delta with index-based accumulation
-                if (choice?.delta?.tool_calls) {
-                  for (const tc of choice.delta.tool_calls) {
-                    const index = tc.index ?? 0;
-                    if (!toolCallAccumulator.has(index)) {
-                      toolCallAccumulator.set(index, { id: '', name: '', argsStr: '' });
-                    }
-                    const acc = toolCallAccumulator.get(index)!;
-                    if (tc.id) acc.id = tc.id;
-                    if (tc.function?.name) acc.name = tc.function.name;
-                    if (tc.function?.arguments) acc.argsStr += tc.function.arguments;
-                  }
-                }
-
-                // Track usage from SSE chunks (including reasoning_tokens)
-                if (chunk.usage?.prompt_tokens) {
-                  promptTokens = chunk.usage.prompt_tokens;
-                }
-                if (chunk.usage?.completion_tokens) {
-                  completionTokens = chunk.usage.completion_tokens;
-                }
-                if (chunk.usage?.completion_tokens_details?.reasoning_tokens) {
-                  reasoningTokens = chunk.usage.completion_tokens_details.reasoning_tokens;
-                }
-              } catch {
-                // Skip unparseable chunks
-              }
-            }
-          }
-
-          // Convert accumulated tool calls from the map to toolCallsData
-          for (const [, acc] of toolCallAccumulator) {
-            if (acc.name) {
-              let parsedArgs: any = {};
-              if (acc.argsStr) {
-                try { parsedArgs = JSON.parse(acc.argsStr); } catch { parsedArgs = acc.argsStr; }
-              }
-              toolCallsData.push({
-                id: acc.id || `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                type: 'function',
-                function: {
-                  name: acc.name,
-                  arguments: JSON.stringify(parsedArgs)
-                }
-              });
-            }
-          }
-
-          content = accumulatedText;
-          if (promptTokens > 0 || completionTokens > 0) {
-            usage = {
-              promptTokens: promptTokens,
-              completionTokens: completionTokens,
-              totalTokens: promptTokens + completionTokens + reasoningTokens,
-              reasoningTokens: reasoningTokens
-            };
-          }
         } else {
           // Handle non-streaming JSON response
           const data = await response.json();
@@ -1142,41 +1021,6 @@ export class ThreeDLlmProvider implements LLMProvider {
     } catch (error) {
       return [];
     }
-  }
-
-  private shouldRetryAfterServerError(): boolean {
-    const now = Date.now();
-    if (now - this.lastServerErrorTime > this.SERVER_ERROR_COOLDOWN) {
-      this.serverErrorCount = 0;
-      this.lastServerErrorTime = 0;
-    }
-    if (this.serverErrorCount >= this.MAX_SERVER_ERRORS) {
-      return false;
-    }
-    return true;
-  }
-
-  private recordServerError(): void {
-    const now = Date.now();
-    if (now - this.lastServerErrorTime > this.SERVER_ERROR_COOLDOWN) {
-      this.serverErrorCount = 0;
-    }
-    this.serverErrorCount++;
-    this.lastServerErrorTime = now;
-    console.log(`Server error recorded (count: ${this.serverErrorCount}/${this.MAX_SERVER_ERRORS})`);
-  }
-
-  private isServerConnectivityError(error: any): boolean {
-    if (!error || !error.message) return false;
-    const message = error.message.toLowerCase();
-    return message.includes('500 internal server error') ||
-           message.includes('connection refused') ||
-           message.includes('econnrefused') ||
-           message.includes('fetch failed') ||
-           message.includes('host not found') ||
-           message.includes('enotfound') ||
-           message.includes('getaddrinfo') ||
-           message.includes('network error');
   }
 
   private isRetryableError(error: any): boolean {

@@ -1685,28 +1685,31 @@ this.llmAdapter.lastKnownMessageChars = 0;
       
       // COMPLETION DETECTION: Check if text-only response is actually task completion (synthesis/summary)
       // This prevents penalizing the model for providing final answers after doing work
+      // STRICT patterns only — avoid false positives that cut sessions short
+      // Require EXPLICIT completion language, not just mentions of "result" or "found"
       const isCompletionResponse = !hasToolCalls && responseText && responseText.trim().length > 0 && (
-        // Summarization patterns
-        /\b(in summary|to summarize|summary|findings|analysis|conclusion|conclusions)\b/i.test(responseText) ||
-        // Recommendation patterns
-        /\b(recommend|recommendation|should|next steps|action items|to do)\b/i.test(responseText) ||
-        // Completion patterns
-        /\b(complete|completed|finished|done|accomplished|achieved)\b/i.test(responseText) ||
-        // Answer patterns
-        /\b(answer|response|result|here's what|here is what|i found|i've found|i found that|i've found that)\b/i.test(responseText) ||
-        // Report patterns (after doing edits/work)
-        /\b(i (updated|modified|changed|applied|edited|wrote|created|saved))\b/i.test(responseText)
+        // Explicit summary/conclusion with structural markers
+        /^(in summary|to summarize|## summary|### summary|## conclusion|### conclusion)/im.test(responseText) ||
+        // Explicit final answer markers
+        /^(final answer|here is (my |the )?(analysis|summary|report|answer))/im.test(responseText) ||
+        // Post-edit completion: "I have updated/modified/applied X" as opening statement
+        /^i have (updated|modified|applied|edited|created|saved|completed)/im.test(responseText) ||
+        // Task completion with "task" keyword
+        /\b(the task is (complete|done|finished)|task complete)/i.test(responseText) ||
+        // Analysis complete with explicit statement
+        /\b(my analysis is (complete|done|finished)|analysis complete)/i.test(responseText)
       );
-      
+
       // Check if model has done ANY work (exploration or action) in this session
       const completionExplorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
       const completionActionTools = ['write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit'];
       const explorationCount = this._toolCallHistory.filter(tc => completionExplorationTools.includes(tc.toolName)).length;
       const actionCount = this._toolCallHistory.filter(tc => completionActionTools.includes(tc.toolName)).length;
-      const hasDoneWork = (explorationCount + actionCount) >= 1;
-      
-      // If completion response after ANY work (exploration or action), treat as task complete
+      const hasDoneWork = (explorationCount + actionCount) >= 2;
+
+      // If completion response after sufficient work (2+ tool calls), treat as task complete
       // This prevents rapid violation loop: model does work → summarizes → gets nudged → summarizes → 502
+      // Require 2+ tool calls to avoid premature completion after a single exploration
       if (isCompletionResponse && hasDoneWork) {
         this.log(`Completion response detected (${explorationCount} explorations, ${actionCount} actions) - treating as task complete`);
         
@@ -1839,19 +1842,20 @@ this.llmAdapter.lastKnownMessageChars = 0;
           continue;
         }
       } else {
-        // Successful tool call — reset counters ONLY if it was a REAL action tool (write/edit/execute)
-        // Reading/exploring tools don't reset the text-only counter - model must still take action
-        const actionTools = ['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit'];
+        // Successful tool call — reset counters ONLY if it was a REAL action tool (write/edit/commit)
+        // run_terminal/run_build are NOT action tools — they can be used for exploration (dir, type, cat)
+        // Only file-mutating tools reset counters
+        const actionTools = ['apply_edits', 'write_file', 'git_commit'];
         const wasActionTool = streamingToolCalls.some(tc => actionTools.includes(tc.name));
-        
+
         if (wasActionTool) {
-          // Real action taken - reset all counters
+          // Real file-mutating action taken - reset all counters
           this._consecutiveTextResponsesWithoutToolCalls = 0;
           this._consecutiveTextOnlyCount = 0;
           this._actionModeViolations = 0;
           this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset text-only counters`);
         } else {
-          // Only exploration/reading tools - increment text-only count, don't reset violations
+          // Exploration/reading/build/terminal tools - don't reset violation counters
           this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - text-only counter NOT reset (model must still take action)`);
         }
       }

@@ -12,7 +12,7 @@ baseTemplate: |
   ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
 
   ### NEVER
-  - **Use relative paths** → **Absolute paths only**
+  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
   - **Commit** without being asked
   - **Run tests** unless explicitly asked
   - **Explore beyond 10 calls** without making an edit

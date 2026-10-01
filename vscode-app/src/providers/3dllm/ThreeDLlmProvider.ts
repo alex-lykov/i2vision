@@ -54,7 +54,7 @@ export class ThreeDLlmProvider implements LLMProvider {
   getCapabilities(): LLMProviderCapabilities {
     return {
       streaming: true,
-      nativeToolCalls: true,  // Proxy prompt-emulates tools; inject into system prompt
+      nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
       structuredMessages: true,
       sessionManagement: true, // proxy sessions via /v1/sessions
       contextCompaction: true, // POST /reset-session + compactMessages()

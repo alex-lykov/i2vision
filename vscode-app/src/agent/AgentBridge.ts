@@ -20,7 +20,7 @@ import {getProviderCapabilities} from '../types/provider-types';
 import {ProviderFactory} from '../providers/ProviderFactory';
 import {TerminalManager} from './TerminalManager';
 import {AgentSettingsManager} from './AgentSettings';
-import {AgentEvent, AgentState, AgentStateMachine, StateContext,} from './AgentStateMachine';
+import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
 import {
   buildTools,
   CustomToolPluginLoader,
@@ -242,14 +242,11 @@ export class AgentBridge {
   // DeepSeek misbehavior detection (text responses that look like tool calls)
   private _consecutiveTextResponsesWithoutToolCalls: number = 0;
   
-  // ACTION mode protocol violation tracking (text-only when tools required)
-  // STATELESS: persists across state transitions to prevent model escaping accountability
-  private _actionModeViolations: number = 0;
-  private static readonly MAX_ACTION_VIOLATIONS = 2; // Hard stop after 2 text-only in ACTION
+  // ACTION mode protocol violation tracking — now managed by state machine context
+  // (consecutiveActionViolations). This counter is removed; use stateMachine.context.consecutiveActionViolations.
   
-  // STATELESS text-only tracking: counts consecutive text-only responses regardless of state
-  // This prevents model from escaping accountability by transitioning states after one action
-  private _consecutiveTextOnlyCount: number = 0;
+  // Text-only tracking — now managed by state machine context (consecutiveTextOnly).
+  // This counter is removed; use stateMachine.context.consecutiveTextOnly.
   
   // Store original user input for misbehavior rebuild (don't use auto-generated tool-result messages)
   private _lastUserInput: string = '';
@@ -920,7 +917,6 @@ export class AgentBridge {
       this._hasCheckedRunningServers = false;
       this._consecutiveToolCallsWithoutResponse = 0;
       this._consecutiveTextResponsesWithoutToolCalls = 0;
-      this._consecutiveTextOnlyCount = 0; // Reset stateless text-only counter
       this._toolCallHistory = [];
       this._forceActionMode = false;
       this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
@@ -940,10 +936,8 @@ export class AgentBridge {
       this.stateMachine.reset();
       this._autoNudge = null;
       this._consecutiveToolCallsWithoutResponse = 0;
-      this._consecutiveTextOnlyCount = 0; // Reset stateless text-only counter on resumed conversation too
       this._toolCallHistory = [];
       this._forceActionMode = false; // Fresh start for new message — don't carry over mode
-      this._actionModeViolations = 0; // Reset ACTION mode violations
     }
 
     const toolCalls: ToolCall[] = [];
@@ -1726,10 +1720,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       );
 
       // Check if model has done ANY work (exploration or action) in this session
-      const completionExplorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
-      const completionActionTools = ['write_file', 'apply_edits', 'run_terminal', 'run_build', 'git_commit'];
-      const explorationCount = this._toolCallHistory.filter(tc => completionExplorationTools.includes(tc.toolName)).length;
-      const actionCount = this._toolCallHistory.filter(tc => completionActionTools.includes(tc.toolName)).length;
+      const explorationCount = this._toolCallHistory.filter(tc => EXPLORATION_TOOLS.includes(tc.toolName)).length;
+      const actionCount = this._toolCallHistory.filter(tc => [...ACTION_TOOLS, ...['run_terminal', 'run_build']].includes(tc.toolName)).length;
       const hasDoneWork = (explorationCount + actionCount) >= 2;
 
       // If completion response after sufficient work (2+ tool calls), treat as task complete
@@ -1747,15 +1739,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           yield doneChunk;
         }
         
+        const preCompleteState = this.stateMachine.state;
         this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
+        this.logStateTransition(preCompleteState, this.stateMachine.state, AgentEvent.TEXT_ONLY, 'Completion detected - task complete');
         return; // Task complete - exit loop
       }
       
       const responseEvent = this.stateMachine.classifyLLMResponse(responseText, hasToolCalls, this.stateMachine.context);
 
-      // Detect DeepSeek misbehavior: text-only responses that look like plans/tool calls
-      // but don't contain actual tool_calls array. Happens when proxy session history
-      // teaches DeepSeek to output its own "Calling:" text format.
+      // PRE-DISPATCH: Misbehavior detection (proxy format issue, not model behavior)
+      // DeepSeek sometimes outputs tool-call-like text patterns but no actual tool_calls array.
+      // This happens when proxy session history teaches DeepSeek to output its own "Calling:" format.
       if (!hasToolCalls) {
         const isMisbehavior = this.detectProxyMisbehavior(responseText);
         if (isMisbehavior) {
@@ -1777,8 +1771,6 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             }
 
             // Rebuild messages: keep system prompt + original user task, drop everything else.
-            // Using this._lastUserInput instead of messages.filter() because the messages array
-            // may contain auto-generated "Tool results received" entries, not the actual task.
             const systemPrompt = messages.find(m => m.role === 'system');
             messages = systemPrompt ? [systemPrompt] : [];
             if (this._lastUserInput) {
@@ -1787,7 +1779,6 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             this.log(`Rebuilt messages: ${messages.length} items (system + original user task)`);
             
             // Reset forceActionMode after context rebuild — the model starts fresh
-            // and should have a clean slate for exploration.
             this._forceActionMode = false;
           }
 
@@ -1795,136 +1786,134 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.stateMachine.dispatch(responseEvent);
           continue;
         }
-        
-        // STATELESS TEXT-ONLY TRACKING: Count ALL text-only responses regardless of state
-        // This prevents model from escaping accountability by transitioning states after taking one action
-        if (responseText && responseText.trim().length > 0) {
-          const currentState = this.stateMachine.state;
+
+        // PRE-DISPATCH: Unparseable tool call format detection
+        // DeepSeek outputting tool calls in wrong format (XML, markdown, etc.)
+        if (responseText.length > 0 && !responseText.startsWith('Error:')) {
+          const hasUnparseableToolPattern = /<(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder|invoke|file_action)[\s\S]*?<\/(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder|invoke|file_action)>/i.test(responseText) ||
+                                            /<file_action[\s\S]*?<\/file_action>/i.test(responseText) ||
+                                            /<invoke\s+name=/i.test(responseText) ||
+                                            /Calling:\s*\w+/i.test(responseText) ||
+                                            /<\|DSML\|invoke/i.test(responseText);
           
-          // Increment stateless counter for EVERY text-only response
-          this._consecutiveTextOnlyCount++;
-          this._consecutiveTextResponsesWithoutToolCalls++;
-          
-          // GLOBAL HARD STOP: If we've had 6+ total text-only responses, force stop
-          if (this._consecutiveTextResponsesWithoutToolCalls >= 6) {
-            const emergencyStop = '🛑 EMERGENCY STOP: You have provided 6+ text-only responses without taking any action.\n\nThe agent is terminating this task.';
-            messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
-            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-            this.log('EMERGENCY STOP: 6+ consecutive text-only responses - forcing termination', 'error');
-            continue;
-          }
-          
-          // REASONING state: Allow analysis (max 2 turns), but track toward global limit
-          if (currentState === AgentState.REASONING) {
-            this.log(`Reasoning phase: Allowing text analysis (turn ${this.stateMachine.context.consecutiveReasoning + 1}/2, stateless text-only count: ${this._consecutiveTextOnlyCount})`);
+          if (hasUnparseableToolPattern) {
+            this.log('Unparseable tool call format detected — nudging model to use JSON format');
+            const nudgeMessage = 'Tool call format is incorrect. Use ONLY JSON: {"name":"tool_name","arguments":{"key":"value"}}. Do NOT use XML tags, markdown code blocks, or "Calling:" format.';
+            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
             this.stateMachine.dispatch(responseEvent);
             continue;
           }
           
-          // PLANNING state: Allow 1 planning turn, then force action
-          if (currentState === AgentState.PLANNING) {
-            if (this.stateMachine.context.consecutivePlanning < 1) {
-              this.log(`Planning phase: Allowing plan formulation (turn ${this.stateMachine.context.consecutivePlanning + 1}/1, stateless count: ${this._consecutiveTextOnlyCount})`);
-              this.stateMachine.dispatch(responseEvent);
-              continue;
-            } else {
-              this.log(`Max planning turns reached - forcing ACTION phase (stateless count: ${this._consecutiveTextOnlyCount})`);
-            }
-          }
-          
-          // ACTION state or ANY state after action was taken: Track violations STATELESSLY
-          // Key fix: Violations persist across state transitions - model can't escape by transitioning to PLAN
-          if (currentState === AgentState.ACTION || this._consecutiveTextOnlyCount > 2) {
-            this._actionModeViolations++;
-            
-            this.log(`[PROTOCOL ERROR] Text-only violation #${this._actionModeViolations} (stateless count: ${this._consecutiveTextOnlyCount}): model ignoring action requirement`, 'error');
-            
-            if (this._actionModeViolations >= AgentBridge.MAX_ACTION_VIOLATIONS) {
-              // HARD STOP: After 2 violations, terminate session
-              const hardStopMessage = `❌ CRITICAL PROTOCOL ERROR: You have provided text-only responses ${AgentBridge.MAX_ACTION_VIOLATIONS} times after taking action.\n\nYou MUST use tools to mutate the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nText-only analysis is PROHIBITED after you've already taken action. You have sufficient information.\n\nSESSION TERMINATED.`;
-              
-              this.log(`[PROTOCOL ERROR] Hard stop triggered after ${this._actionModeViolations} violations`, 'error');
-              messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
-              this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-              continue;
-            }
-            
-            // First violation: Strong nudge
-            const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${this._actionModeViolations}/${AgentBridge.MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nThis is your ONLY warning. Next violation terminates the session.`;
-            
-            messages.push({ role: 'user', content: violationNudge, _isNudge: true });
-            this.log(`[PROTOCOL ERROR] Violation ${this._actionModeViolations} - nudge sent`, 'warn');
+          // Detect when LLM claims actions without tool calls (e.g., "I've saved", "I'll create")
+          const actionClaimsPattern = /(?:I'?ve|I have|I'll|I will|I am|I'm)\s+(?:saved|created|written|fixed|updated|modified|added|removed|deleted|implemented|built|compiled|tested|deployed)\b/i.test(responseText);
+          if (actionClaimsPattern) {
+            this.log('LLM claims actions without tool calls — forcing tool usage', 'warn');
+            const nudgeMessage = 'You claimed actions without using tools. Saying "I\'ve saved" or "I\'ll create" does NOTHING. You MUST call write_file, apply_edits, or run_terminal to actually perform actions. Text-only responses make no changes.';
+            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            this.stateMachine.dispatch(responseEvent);
             continue;
           }
-          
-          // Default: early text-only (before action phase) - gentle nudge
-          this.log(`Text-only response #${this._consecutiveTextOnlyCount}: model provided analysis without tool calls`);
-          
-          const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
-          
-          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-          continue;
         }
-      } else {
-        // Successful tool call — reset counters ONLY if it was a REAL action tool (write/edit/commit)
-        // run_terminal/run_build are NOT action tools — they can be used for exploration (dir, type, cat)
-        // Only file-mutating tools reset counters
-        const actionTools = ['apply_edits', 'write_file', 'git_commit'];
-        const wasActionTool = streamingToolCalls.some(tc => actionTools.includes(tc.name));
+      }
 
+      // DISPATCH FIRST: Let the state machine process the event and update context counters.
+      // The state machine is the sole decision-maker for intention switching.
+      // All counter tracking (consecutiveTextOnly, consecutiveActionViolations) happens in transitions.
+      const preDispatchState = this.stateMachine.state;
+      const dispatchResult = this.stateMachine.dispatch(responseEvent);
+      const currentState = dispatchResult.state;
+      const ctx = dispatchResult.context;
+      if (currentState !== preDispatchState) {
+        this.logStateTransition(preDispatchState, currentState, responseEvent, `consecutiveTextOnly=${ctx.consecutiveTextOnly}, consecutiveActionViolations=${ctx.consecutiveActionViolations}`);
+      }
+
+      // BRANCH ON RESULTING STATE
+
+      // Tool calls received — reset action violation counter if a real action tool was used.
+      // The state machine already reset consecutiveTextOnly via the TOOL_CALLS_RECEIVED transition.
+      // We additionally reset consecutiveActionViolations when file-mutating tools are called.
+      if (hasToolCalls) {
+        const wasActionTool = streamingToolCalls.some(tc => ACTION_TOOLS.includes(tc.name));
         if (wasActionTool) {
-          // Real file-mutating action taken - reset all counters
+          this.stateMachine.updateContext({ consecutiveActionViolations: 0 });
           this._consecutiveTextResponsesWithoutToolCalls = 0;
-          this._consecutiveTextOnlyCount = 0;
-          this._actionModeViolations = 0;
-          this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset text-only counters`);
+          this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset violation counters`);
         } else {
-          // Exploration/reading/build/terminal tools - don't reset violation counters
-          this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - text-only counter NOT reset (model must still take action)`);
+          this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - violation counters NOT reset (model must still take action)`);
         }
-      }
 
-      // Fallback: If tool call extraction failed but response contains tool-like patterns,
-      // nudge the model to use correct JSON format. This handles DeepSeek outputting
-      // tool calls in wrong format (XML, markdown, etc.) instead of native tool calling.
-      if (!hasToolCalls && responseText.length > 0 && !responseText.startsWith('Error:')) {
-        // Check if response contains tool patterns that we couldn't parse
-        const hasUnparseableToolPattern = /<(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder|invoke|file_action)[\s\S]*?<\/(?:explore|thinking|analysis|plan|reasoning|tool_call|system-reminder|invoke|file_action)>/i.test(responseText) ||
-                                          /<file_action[\s\S]*?<\/file_action>/i.test(responseText) ||
-                                          /<invoke\s+name=/i.test(responseText) ||
-                                          /Calling:\s*\w+/i.test(responseText) ||
-                                          /<\|DSML\|invoke/i.test(responseText);
-        
-        if (hasUnparseableToolPattern) {
-          this.log('Unparseable tool call format detected — nudging model to use JSON format');
-          const nudgeMessage = 'Tool call format is incorrect. Use ONLY JSON: {"name":"tool_name","arguments":{"key":"value"}}. Do NOT use XML tags, markdown code blocks, or "Calling:" format.';
-          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+        // Proceed to tool validation and execution
+        this.log(`Validating ${streamingToolCalls.length} tool calls against constraints...`);
+      } else {
+        // TEXT-ONLY RESPONSE: Branch on resulting state machine state.
+        // The state machine has already dispatched the event and updated counters.
+
+        // GLOBAL HARD STOP: Max consecutive text-only responses across ALL states
+        if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
+          const emergencyStop = `🛑 EMERGENCY STOP: You have provided ${MAX_CONSECUTIVE_TEXT_ONLY}+ text-only responses without taking any action.\n\nThe agent is terminating this task.`;
+          messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+          this.log(`EMERGENCY STOP: ${ctx.consecutiveTextOnly} consecutive text-only responses - forcing termination`, 'error');
           continue;
         }
-        
-        // Detect when LLM claims actions without tool calls (e.g., "I've saved", "I'll create")
-        const actionClaimsPattern = /(?:I'?ve|I have|I'll|I will|I am|I'm)\s+(?:saved|created|written|fixed|updated|modified|added|removed|deleted|implemented|built|compiled|tested|deployed)\b/i.test(responseText);
-        if (actionClaimsPattern) {
-          this.log('LLM claims actions without tool calls — forcing tool usage', 'warn');
-          const nudgeMessage = 'You claimed actions without using tools. Saying "I\'ve saved" or "I\'ll create" does NOTHING. You MUST call write_file, apply_edits, or run_terminal to actually perform actions. Text-only responses make no changes.';
-          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-          this.stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+
+        // COMPLETE state: Natural exit — task is done
+        if (currentState === AgentState.COMPLETE) {
+          if (options.streaming) {
+            if (!textAlreadyStreamed) {
+              for (const textChunk of textBuffer) {
+                yield { type: 'text', text: textChunk, timestamp: Date.now() };
+              }
+            }
+            const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+            if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+            yield doneChunk;
+          }
+          this._consecutiveToolCallsWithoutResponse = 0;
+          return;
+        }
+
+        // ACTION state: Text-only in ACTION state is a protocol violation
+        // The state machine's ACTION→ACTION on PLAN_ONLY transition already incremented
+        // consecutiveActionViolations and consecutiveTextOnly.
+        if (currentState === AgentState.ACTION && ctx.consecutiveActionViolations > 0) {
+          const violations = ctx.consecutiveActionViolations;
+          this.log(`[PROTOCOL ERROR] Text-only violation #${violations} (consecutiveTextOnly: ${ctx.consecutiveTextOnly}): model ignoring action requirement`, 'error');
+
+          if (violations >= MAX_ACTION_VIOLATIONS) {
+            // HARD STOP: After MAX_ACTION_VIOLATIONS, terminate session
+            const hardStopMessage = `❌ CRITICAL PROTOCOL ERROR: You have provided text-only responses ${MAX_ACTION_VIOLATIONS} times after taking action.\n\nYou MUST use tools to mutate the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nText-only analysis is PROHIBITED after you've already taken action. You have sufficient information.\n\nSESSION TERMINATED.`;
+            this.log(`[PROTOCOL ERROR] Hard stop triggered after ${violations} violations`, 'error');
+            messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            continue;
+          }
+
+          // First violation: Strong nudge
+          const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${violations}/${MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nThis is your ONLY warning. Next violation terminates the session.`;
+          messages.push({ role: 'user', content: violationNudge, _isNudge: true });
+          this.log(`[PROTOCOL ERROR] Violation ${violations} - nudge sent`, 'warn');
           continue;
         }
-      }
 
-      // NATURAL EXIT (no tool calls)
-      if (!hasToolCalls) {
-        const trimmedResponse = responseText.trim();
-        const isPlanOnly = responseEvent === AgentEvent.PLAN_ONLY;
+        // REASONING state: Allow analysis (max 2 turns, enforced by state machine)
+        if (currentState === AgentState.REASONING) {
+          this.log(`Reasoning phase: Allowing text analysis (turn ${ctx.consecutiveReasoning}/2, text-only count: ${ctx.consecutiveTextOnly})`);
+          continue;
+        }
 
-        if (isPlanOnly) {
+        // PLANNING state: Allow planning (max 1 turn, enforced by state machine)
+        if (currentState === AgentState.PLANNING) {
+          this.log(`Planning phase: Allowing plan formulation (turn ${ctx.consecutivePlanning}/1, text-only count: ${ctx.consecutiveTextOnly})`);
+          continue;
+        }
+
+        // PLAN_ONLY nudging: LLM described a plan but didn't call tools
+        if (responseEvent === AgentEvent.PLAN_ONLY) {
           const lastBuildError = messages.filter(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('BUILD FAILED')).pop();
-          
+          const trimmedResponse = responseText.trim();
           let nudgeMessage = `STOP describing plans. Use tool calling API NOW.`;
-          
+
           // TOOL CALL ENFORCEMENT: Detect when LLM mentions specific tools but doesn't call them
           const toolMentionPatterns = [
             { pattern: /apply_edits\s*(?:on|to|for)/i, tool: 'apply_edits', message: 'You mentioned apply_edits but did not call it. CALL apply_edits NOW with the exact file path and edits.' },
@@ -1933,8 +1922,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             { pattern: /search_files\s*(?:for|with|using)/i, tool: 'search_files', message: 'You mentioned search_files but did not call it. CALL search_files NOW with the exact pattern.' },
             { pattern: /run_terminal\s*(?:with|using|command)/i, tool: 'run_terminal', message: 'You mentioned run_terminal but did not call it. CALL run_terminal NOW with the exact command.' }
           ];
-          
-          // Check if LLM mentioned a specific tool without calling it
+
           for (const { pattern, tool, message } of toolMentionPatterns) {
             if (pattern.test(trimmedResponse)) {
               nudgeMessage = message;
@@ -1942,7 +1930,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               break;
             }
           }
-          
+
           // Add specific file context if available
           if (lastBuildError) {
             const content = lastBuildError.content as string;
@@ -1952,43 +1940,27 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               nudgeMessage += `\n\nBuild failed. Use apply_edits to fix:\n${files.map(f => `- ${f}`).join('\n')}`;
             }
           }
-          if (lastBuildError) {
-            const content = lastBuildError.content as string;
-            const fileMatch = content.match(/FILES TO READ AND FIX:[\s\S]*?(?:COMPILER ERRORS|$)/);
-            if (fileMatch) {
-              const files = fileMatch[0].split('\n').filter(line => line.includes('.kt:') || line.includes('.java')).map(line => line.replace(/^\s*-\s*/, '').trim());
-              nudgeMessage += `\n\nBuild failed. Use apply_edits to fix:\n${files.map(f => `- ${f}`).join('\n')}`;
-            }
-          }
-          
+
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-          this.stateMachine.dispatch(responseEvent);
           continue;
-        } else {
         }
 
-        // Complete naturally
-        this.stateMachine.dispatch(responseEvent);
-        if (options.streaming) {
-          if (!textAlreadyStreamed) {
-            for (const textChunk of textBuffer) {
-              yield { type: 'text', text: textChunk, timestamp: Date.now() };
-            }
-          }
-          const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
-          if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
-          yield doneChunk;
-        }
-        
-        // Reset tool call counter when agent provides text response
-        this._consecutiveToolCallsWithoutResponse = 0;
-        return;
+        // Default: early text-only (before action phase) — gentle nudge
+        this.log(`Text-only response (consecutiveTextOnly: ${ctx.consecutiveTextOnly}): model provided analysis without tool calls`);
+        const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
+        messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+        continue;
       }
 
       // STATE: CONSTRAINTS - Validate tool calls
-      this.log(`Validating ${streamingToolCalls.length} tool calls against constraints...`);
+      // Dispatch TOOL_CALLS_RECEIVED again to transition from ACTION → CONSTRAINTS.
+      // The first dispatch (above) handled intention switching (REASONING/PLANNING → ACTION).
+      // This second dispatch moves into the constraint validation phase.
+      const preConstraintsState = this.stateMachine.state;
       this.stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
-      
+      if (this.stateMachine.state !== preConstraintsState) {
+        this.logStateTransition(preConstraintsState, this.stateMachine.state, AgentEvent.TOOL_CALLS_RECEIVED, 'Moving to constraint validation');
+      }
       const toolCallObjs = streamingToolCalls.map(tc => ({ toolName: tc.name, args: tc.arguments }));
       const validation = this.stateMachine.validateConstraints(toolCallObjs);
       
@@ -2418,8 +2390,8 @@ Example:
         const taskType = this.stateMachine.context.intentType;
         const isExplorationTask = taskType === 'explore' || taskType === 'default';
         
-        const explorationTools = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
-        const realActionTools = ['write_file', 'apply_edits', 'git_commit'];
+        const explorationTools = EXPLORATION_TOOLS;
+        const realActionTools = ACTION_TOOLS;
         const terminalActionTools = ['run_terminal', 'run_build'];
         
         const explorationCount = this._toolCallHistory.filter(tc => explorationTools.includes(tc.toolName)).length;
@@ -2427,9 +2399,10 @@ Example:
         const terminalActionCount = this._toolCallHistory.filter(tc => terminalActionTools.includes(tc.toolName)).length;
         const totalActionCount = realActionCount + terminalActionCount;
         
-        // ONLY force action mode for non-exploration tasks
-        if (!isExplorationTask && explorationCount >= 4 && totalActionCount === 0) {
-          this.log(`Pattern detected: ${explorationCount} exploration calls with no action (task=${taskType}) - forcing action mode`);
+        // Force action mode for non-exploration tasks at 4, for exploration tasks at 15
+        const explorationForceThreshold = isExplorationTask ? 15 : 4;
+        if (explorationCount >= explorationForceThreshold && totalActionCount === 0) {
+          this.log(`Pattern detected: ${explorationCount} exploration calls with no action (task=${taskType}, threshold=${explorationForceThreshold}) - forcing action mode`);
           this._autoNudge = `⚠️ STOP exploring. You've called ${explorationCount} exploration tools without taking any action. You have enough information. Either:
 1. Run a command (run_terminal, run_build)
 2. Apply edits (apply_edits, write_file)
@@ -2438,8 +2411,11 @@ Example:
 Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._consecutiveToolCallsWithoutResponse = 0;
           this._forceActionMode = true;
+        } else if (isExplorationTask && explorationCount >= 10 && totalActionCount === 0) {
+          // Warn exploration tasks at 10+ calls
+          this.log(`Exploration task (${taskType}) - ${explorationCount} exploration calls, nudging toward completion`);
+          this._autoNudge = `⚠️ You've explored ${explorationCount} times. Consider providing a FINAL ANSWER summarizing what you've learned, or take action if ready.`;
         } else if (isExplorationTask) {
-          // For exploration tasks, allow more exploration but still track
           this.log(`Exploration task detected (${taskType}) - allowing exploration (count=${explorationCount})`);
         } else if (realActionCount > 0 && this._forceActionMode) {
           this.log(`Force action mode: REAL action tool detected (${realActionTools.join('/')}) - resetting`);
@@ -2459,27 +2435,28 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
 
       // OPTIMIZATION #3: Conditional auto-nudges (only when stalling)
       // Track consecutive exploration calls to detect stalling
-      // SKIP counting for exploration-type tasks
+      // For exploration-type tasks, use a higher threshold (15) to allow more exploration
+      // while still preventing infinite loops and rate limiting.
       const currentTaskType = this.stateMachine.context.intentType;
       const isExplorationTask = currentTaskType === 'explore' || currentTaskType === 'default';
+      const explorationHardLimit = isExplorationTask ? 15 : 5;
+      const explorationNudgeThreshold = isExplorationTask ? 10 : 3;
       const nudgeExplorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
-      const currentCallIsAllExploration = currentIterationToolCalls.length > 0 && 
+      const currentCallIsAllExploration = currentIterationToolCalls.length > 0 &&
         currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
-      
-      if (currentCallIsAllExploration && !isExplorationTask) {
+
+      if (currentCallIsAllExploration) {
         this._consecutiveExplorations++;
-        this.log(`Consecutive exploration #${this._consecutiveExplorations} (task=${currentTaskType})`);
-      } else if (currentCallIsAllExploration && isExplorationTask) {
-        this.log(`Exploration task (${currentTaskType}) - not counting toward consecutive limit`);
+        this.log(`Consecutive exploration #${this._consecutiveExplorations} (task=${currentTaskType}, limit=${explorationHardLimit})`);
       } else {
         this._consecutiveExplorations = 0;
       }
-      
-      // CRITICAL: MAX 5 exploration calls - enforce prompt rule (ONLY for non-exploration tasks)
-      if (!isExplorationTask && this._consecutiveExplorations >= 5) {
+
+      // CRITICAL: enforce exploration hard limit (higher for exploration tasks)
+      if (this._consecutiveExplorations >= explorationHardLimit) {
         const hardStopMessage = `❌ CRITICAL: You've made ${this._consecutiveExplorations} consecutive exploration calls without taking action.
         
-This violates the MAX 5 exploration rule. You MUST take action NOW.
+This violates the exploration limit. You MUST take action NOW.
 
 STOP all exploration. Do NOT read, list, or search any more files.
 
@@ -2495,25 +2472,26 @@ Do NOT continue exploring. ACTION REQUIRED NOW.`;
         this._forceActionMode = true;
         this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
       }
-      // Strong nudge at 4 explorations (ONLY for non-exploration tasks)
-      else if (!isExplorationTask && this._consecutiveExplorations >= 4) {
+      // Strong nudge: at 4 for action tasks, at explorationNudgeThreshold-2 for exploration tasks
+      else if (this._consecutiveExplorations >= Math.max(4, explorationNudgeThreshold - 2)) {
         const strongNudge = `⚠️ WARNING: ${this._consecutiveExplorations} consecutive exploration calls. You're stalling.
         
 STOP exploring. You have enough information. Take ACTION now:
 - apply_edits, write_file (code changes)
 - run_terminal, run_build (execute commands)
 - git_commit (save changes)
+- Or provide a FINAL ANSWER summarizing what you've learned
 
 Do NOT read, list, or search any more files.`;
         
         messages.push({ role: 'user', content: strongNudge, _isNudge: true });
         this.log(`Strong nudge added after ${this._consecutiveExplorations} consecutive explorations`);
       }
-      // Gentle nudge at 3 explorations (ONLY for non-exploration tasks)
-      else if (!isExplorationTask && this._consecutiveExplorations >= 3) {
+      // Gentle nudge: at 3 for action tasks, at explorationNudgeThreshold-4 for exploration tasks
+      else if (this._consecutiveExplorations >= Math.max(3, explorationNudgeThreshold - 4)) {
         messages.push({ 
           role: 'user', 
-          content: 'You have explored enough. Take ACTION now: use apply_edits, write_file, run_build, or run_terminal.', 
+          content: 'You have explored enough. Take ACTION now or provide a FINAL ANSWER: use apply_edits, write_file, run_build, or run_terminal.', 
           _isNudge: true 
         });
         this.log(`Auto-nudge added after ${this._consecutiveExplorations} consecutive explorations`);

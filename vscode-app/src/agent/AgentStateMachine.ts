@@ -162,6 +162,21 @@ export enum AgentEvent {
   RETRY = 'RETRY',
 }
 
+/** Tools that mutate files — the only tools that reset text-only violation counters */
+export const ACTION_TOOLS = ['apply_edits', 'write_file', 'git_commit'];
+
+/** Exploration/reading tools — these do NOT reset violation counters */
+export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
+
+/** Terminal/build tools — can be used for exploration OR action, don't reset counters */
+export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
+
+/** Max text-only violations in ACTION state before hard stop */
+export const MAX_ACTION_VIOLATIONS = 2;
+
+/** Max total consecutive text-only responses before global hard stop */
+export const MAX_CONSECUTIVE_TEXT_ONLY = 6;
+
 export interface ToolCallRecord {
   toolName: string;
   args: Record<string, any>;
@@ -187,7 +202,13 @@ export interface StateContext {
 
   /** Number of consecutive plan-only responses */
   consecutivePlans: number;
-  
+
+  /** Number of consecutive text-only responses across ALL states (stateless tracking) */
+  consecutiveTextOnly: number;
+
+  /** Number of text-only violations while in ACTION state (reset on real action tool) */
+  consecutiveActionViolations: number;
+
   /** Number of build failures in a row */
   buildFailures: number;
   
@@ -283,6 +304,8 @@ export function createInitialContext(): StateContext {
     consecutiveReasoning: 0,
     consecutivePlanning: 0,
     consecutivePlans: 0,
+    consecutiveTextOnly: 0,
+    consecutiveActionViolations: 0,
     buildFailures: 0,
     failedEditAttempts: 0,
     pendingFixes: [],
@@ -487,6 +510,7 @@ export const TRANSITIONS: StateTransition[] = [
     description: 'Reasoning continues, tracking consecutive turns',
     action: (ctx) => ({ 
       consecutiveReasoning: ctx.consecutiveReasoning + 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
   
@@ -510,6 +534,7 @@ export const TRANSITIONS: StateTransition[] = [
     description: 'Tools received during reasoning, executing',
     action: (ctx) => ({ 
       consecutiveReasoning: 0,
+      consecutiveTextOnly: 0,
     }),
   },
   
@@ -531,34 +556,37 @@ export const TRANSITIONS: StateTransition[] = [
     from: AgentState.PLANNING, 
     to: AgentState.ACTION, 
     event: AgentEvent.TOOL_CALLS_RECEIVED,
-    description: 'Tools received, validating constraints',
-    action: (ctx) => ({ 
+    description: 'Tools received, moving to action',
+    action: (ctx) => ({
       consecutivePlanning: 0,
+      consecutiveTextOnly: 0,
     }),
   },
-  
+
   // PLANNING → PLANNING (LLM still planning, max 1 turn)
-  { 
-    from: AgentState.PLANNING, 
-    to: AgentState.PLANNING, 
+  {
+    from: AgentState.PLANNING,
+    to: AgentState.PLANNING,
     event: AgentEvent.PLAN_ONLY,
     guard: (ctx) => ctx.consecutivePlanning < 1,
     description: 'Planning continues',
-    action: (ctx) => ({ 
+    action: (ctx) => ({
       consecutivePlanning: ctx.consecutivePlanning + 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
-  
+
   // PLANNING → ACTION (max 1 planning turn reached, force action)
-  { 
-    from: AgentState.PLANNING, 
-    to: AgentState.ACTION, 
+  {
+    from: AgentState.PLANNING,
+    to: AgentState.ACTION,
     event: AgentEvent.PLAN_ONLY,
     guard: (ctx) => ctx.consecutivePlanning >= 1,
     description: 'Max planning turns reached, forcing action',
-    action: (ctx) => ({ 
+    action: (ctx) => ({
       consecutivePlanning: 0,
       inPlanLoop: true,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
   
@@ -571,18 +599,21 @@ export const TRANSITIONS: StateTransition[] = [
     action: (ctx) => ({
       consecutivePlans: 0,
       inPlanLoop: false,
+      consecutiveTextOnly: 0,
     }),
   },
-  
-  // ACTION → ACTION (LLM returned text instead of tools - nudge)
-  { 
-    from: AgentState.ACTION, 
-    to: AgentState.ACTION, 
+
+  // ACTION → ACTION (LLM returned plan-only text instead of tools - violation)
+  {
+    from: AgentState.ACTION,
+    to: AgentState.ACTION,
     event: AgentEvent.PLAN_ONLY,
-    description: 'Text-only in ACTION state, nudging to use tools',
-    action: (ctx) => ({ 
+    description: 'Plan-only in ACTION state, counting as violation',
+    action: (ctx) => ({
       consecutivePlans: ctx.consecutivePlans + 1,
       inPlanLoop: (ctx.consecutivePlans + 1) >= 2,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+      consecutiveActionViolations: ctx.consecutiveActionViolations + 1,
     }),
   },
   
@@ -861,6 +892,80 @@ export const TRANSITIONS: StateTransition[] = [
       consecutiveEdits: ctx.consecutiveEdits + 1,
       failedEditAttempts: 0,
     }),
+  },
+
+  // VERIFY → ACTION (LLM returned more tool calls after verification)
+  {
+    from: AgentState.VERIFY,
+    to: AgentState.ACTION,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'More tool calls received after verification',
+    action: (ctx) => ({
+      consecutiveTextOnly: 0,
+    }),
+  },
+
+  // VERIFY → REASONING (LLM analyzing results)
+  {
+    from: AgentState.VERIFY,
+    to: AgentState.REASONING,
+    event: AgentEvent.REASONING,
+    description: 'Analyzing tool results',
+    action: (ctx) => ({
+      consecutiveReasoning: 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // VERIFY → PLANNING (LLM formulating next plan)
+  {
+    from: AgentState.VERIFY,
+    to: AgentState.PLANNING,
+    event: AgentEvent.PLAN_ONLY,
+    description: 'Planning next steps after verification',
+    action: (ctx) => ({
+      consecutivePlanning: 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // VERIFY → COMPLETE (LLM provided final answer)
+  {
+    from: AgentState.VERIFY,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Final answer after verification',
+  },
+
+  // PLAN → ACTION (LLM returned tool calls from legacy PLAN state)
+  {
+    from: AgentState.PLAN,
+    to: AgentState.ACTION,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tool calls received from plan state',
+    action: (ctx) => ({
+      consecutiveTextOnly: 0,
+    }),
+  },
+
+  // PLAN → REASONING (LLM analyzing from legacy PLAN state)
+  {
+    from: AgentState.PLAN,
+    to: AgentState.REASONING,
+    event: AgentEvent.REASONING,
+    description: 'Analyzing from plan state',
+    action: (ctx) => ({
+      consecutiveReasoning: 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // PLAN → COMPLETE (LLM provided final answer from legacy PLAN state)
+  {
+    from: AgentState.PLAN,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Final answer from plan state',
   },
   
   // Any → PAUSED (requires confirmation)
@@ -1145,15 +1250,31 @@ export class AgentStateMachine {
     }
     
     const trimmed = text.trim();
-    
-    // Check for analysis/reasoning (long text, exploring problem)
-    const isReasoning = trimmed.length > 200 ||
-      /\b(analysis|analyze|examining|checking|looking at|investigating|understanding)\b/i.test(trimmed);
+    if (!trimmed) {
+      return AgentEvent.TEXT_ONLY;
+    }
+
+    // COMPLETION DETECTION: Check for explicit completion language BEFORE other classification.
+    // This prevents summaries from being misclassified as reasoning (they're often >200 chars).
+    // The caller is responsible for verifying sufficient work was done before treating as complete.
+    const isCompletion = /^(in summary|to summarize|## summary|### summary|## conclusion|### conclusion)/im.test(trimmed) ||
+      /^(final answer|here is (my |the )?(analysis|summary|report|answer))/im.test(trimmed) ||
+      /^i have (updated|modified|applied|edited|created|saved|completed)/im.test(trimmed) ||
+      /\b(the task is (complete|done|finished)|task complete)/i.test(trimmed) ||
+      /\b(my analysis is (complete|done|finished)|analysis complete)/i.test(trimmed);
+
+    if (isCompletion) {
+      return AgentEvent.TEXT_ONLY; // → COMPLETE in most states
+    }
+
+    // Check for analysis/reasoning (exploring problem)
+    // Fixed: removed the bare length>200 heuristic — it caught completion summaries as reasoning.
+    // Now requires explicit reasoning language OR very long text (>500 chars) with no completion markers.
+    const hasReasoningLanguage = /\b(analysis|analyze|examining|checking|looking at|investigating|understanding|let me|first,? i|i need to|i should)\b/i.test(trimmed);
+    const isReasoning = hasReasoningLanguage && trimmed.length > 100;
 
     // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING
-    // This prevents infinite analysis loops where the model keeps returning "reasoning" text
     if (context.consecutiveReasoning >= 2 && isReasoning) {
-      console.log(`[StateMachine] Force override: ${context.consecutiveReasoning} reasoning turns reached, forcing PLANNING phase`);
       return AgentEvent.PLAN_ONLY;
     }
 
@@ -1162,7 +1283,7 @@ export class AgentStateMachine {
     }
 
     // Check for plan-only (describing intent without calling tools)
-    const isPlanOnly = trimmed.length < 200 && (
+    const isPlanOnly = trimmed.length < 300 && (
       /^(I will|I'll|Let me|First,? I)/i.test(trimmed) ||
       trimmed.toLowerCase().includes('calling ') ||
       trimmed.toLowerCase().includes('going to') ||
@@ -1173,9 +1294,7 @@ export class AgentStateMachine {
 
     // FORCE OVERRIDE: If we've already had 1 planning turn, force ACTION
     if (context.consecutivePlanning >= 1 && isPlanOnly) {
-      console.log(`[StateMachine] Force override: ${context.consecutivePlanning} planning turns reached, forcing ACTION phase`);
-      // Return TEXT_ONLY to trigger the ACTION state's tool requirement logic
-      return AgentEvent.TEXT_ONLY;
+      return AgentEvent.TEXT_ONLY; // → triggers ACTION state's tool requirement
     }
     
     if (isPlanOnly) {

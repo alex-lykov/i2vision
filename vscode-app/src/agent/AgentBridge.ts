@@ -265,6 +265,10 @@ export class AgentBridge {
   private _toolExecutionRateLimit: number = 1000; // Min 1 second between tool executions
   private _lastToolExecutionTime: number = 0;
   
+  // LLM call rate limiting — enforces minimum interval between ALL LLM calls
+  // to prevent proxy rate limit (502) errors
+  private _lastLLMCallTime: number = 0;
+  
   // Track tool call history for pattern detection
   private _toolCallHistory: Array<{ toolName: string; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
   
@@ -911,6 +915,7 @@ export class AgentBridge {
       this._autoNudge = null;
       this._consecutiveExplorations = 0;  // Reset exploration counter
       this._consecutiveToolErrors = 0;    // Reset error counter
+      this._lastLLMCallTime = 0;          // Reset LLM rate limit timer
       this._lastUserInput = '';
       this._triedStrategies = new Set<string>();
       this._strategyRotationCount = 0;
@@ -2516,14 +2521,6 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         this.log('Force action mode nudge added - explicit tool restrictions');
       }
 
-      // OPTIMIZATION #4: Add delay between consecutive explorations to prevent rate limiting
-      // DeepSeek proxy has rate limits - add 2-second delay after 3+ consecutive explorations
-      if (this._consecutiveExplorations >= 3) {
-        const delayMs = 2000; // 2 seconds
-        this.log(`Rate limit prevention: delaying ${delayMs}ms after ${this._consecutiveExplorations} consecutive explorations`);
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-      }
-
       // STATE: VERIFY - Transition and check results
       this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
 
@@ -2575,8 +2572,26 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     return this.llmAdapter.trimMessagesToBudget(this.config.model.contextLength, messages, maxTokenPercentage);
   }
 
+  /**
+   * Enforces minimum interval between consecutive LLM calls to prevent proxy rate limiting.
+   * Uses proxy.rateLimitDelayMs from settings (default 3000ms). Set to 0 to disable.
+   */
+  private async enforceLLMCallInterval(): Promise<void> {
+    const delayMs = this.settingsManager?.getSettings().proxy?.rateLimitDelayMs ?? 3000;
+    if (delayMs <= 0 || this._lastLLMCallTime === 0) {
+      return;
+    }
+    const elapsed = Date.now() - this._lastLLMCallTime;
+    if (elapsed < delayMs) {
+      const wait = delayMs - elapsed;
+      this.log(`LLM rate limit: waiting ${wait}ms before next LLM call (elapsed: ${elapsed}ms, minimum: ${delayMs}ms)`);
+      await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
+
   private async callLLM(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse> {
-    return this.llmAdapter.callLLM({
+    await this.enforceLLMCallInterval();
+    const result = await this.llmAdapter.callLLM({
       modelId: this.config.model.id,
       provider: this.config.model.provider,
       contextLength: this.config.model.contextLength,
@@ -2597,6 +2612,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       modelProfiles: this.settingsManager.getSettings().modelProfiles,
       providerPromptRules: this.settingsManager.getSettings().providerPromptRules
     }, messages, tools);
+    this._lastLLMCallTime = Date.now();
+    return result;
   }
 
   /**
@@ -2605,7 +2622,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * identically for both streaming and non-streaming paths.
    */
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
-    return this.llmAdapter.callLLMStreaming({
+    await this.enforceLLMCallInterval();
+    const result = await this.llmAdapter.callLLMStreaming({
       modelId: this.config.model.id,
       provider: this.config.model.provider,
       contextLength: this.config.model.contextLength,
@@ -2623,6 +2641,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       modelProfiles: this.settingsManager.getSettings().modelProfiles,
       providerPromptRules: this.settingsManager.getSettings().providerPromptRules
     }, messages, tools);
+    this._lastLLMCallTime = Date.now();
+    return result;
   }
 
   private async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {

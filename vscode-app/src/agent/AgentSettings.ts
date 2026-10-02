@@ -91,6 +91,7 @@ export interface AgentSettings {
   // ===== 3D LLM PROXY =====
   proxy: {
     baseUrl: string;
+    rateLimitDelayMs: number;
   };
   
   // ===== ADVANCED =====
@@ -193,7 +194,8 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   },
 
   proxy: {
-    baseUrl: 'http://localhost:9655'
+    baseUrl: 'http://localhost:9655',
+    rateLimitDelayMs: 3000
   },
 
   advanced: {

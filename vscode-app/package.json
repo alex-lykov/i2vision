@@ -338,6 +338,11 @@
                     "default": "http://localhost:9655",
                     "description": "Base URL for 3D LLM (FreeDeepseekAPI) proxy"
                 },
+                "i2vision.3dLlmRateLimitDelayMs": {
+                    "type": "number",
+                    "default": 3000,
+                    "description": "Delay in milliseconds between consecutive exploration tool calls to prevent rate limiting (0 to disable)"
+                },
                 "i2vision.toolCards.perToolConfig": {
                     "type": [
                         "object",

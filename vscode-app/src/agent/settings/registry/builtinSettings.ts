@@ -329,13 +329,22 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 4, placeholder: 'http://localhost:9655' }
   },
   {
+    key: 'provider.3d-llm.rateLimitDelayMs',
+    section: 'Providers',
+    label: '3D LLM Rate Limit Delay (ms)',
+    description: 'Delay between consecutive exploration tool calls to prevent rate limiting (0 to disable)',
+    type: 'number',
+    defaultValue: 3000,
+    ui: { order: 5, placeholder: '3000' }
+  },
+  {
     key: 'mistral.apiKey',
     section: 'Providers',
     label: 'Mistral API Key',
     description: 'API key for Mistral AI',
     type: 'string',
     defaultValue: '',
-    ui: { order: 5, placeholder: 'Your Mistral API key' }
+    ui: { order: 6, placeholder: 'Your Mistral API key' }
   },
 
   // ===== ADVANCED =====

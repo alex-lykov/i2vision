@@ -24,6 +24,7 @@ import {PromptBuilder} from './prompt/PromptBuilder';
 import {PromptConfig} from './prompt/PromptConfig';
 import {defaultPromptParts} from './prompt/PromptAssembler';
 import {PromptContext} from './prompt/PromptPart';
+import {AgentState} from './AgentStateMachine';
 
 export interface LLMAdapterConfig {
   modelId: string;
@@ -69,16 +70,23 @@ export interface LLMAdapterConfig {
       promptRules?: string;
     };
   };
+
+  /** Current state machine phase — drives state-aware prompt section inclusion */
+  state?: AgentState;
 }
 
 export class LLMAdapter {
+  /** Tracks which prompt content has been injected to avoid re-injection */
   private _systemPromptInjected: boolean = false;
   private _toolProtocolInjected: boolean = false;
-  
+  /** Tracks injected part IDs by cache level for principled re-injection control */
+  private _injectedParts: Set<string> = new Set();
+
   /** Reset injection flags – called when a fresh conversation starts */
   resetPromptInjectionFlags(): void {
     this._systemPromptInjected = false;
     this._toolProtocolInjected = false;
+    this._injectedParts.clear();
   }
 
   private cli: CLI;
@@ -190,6 +198,7 @@ export class LLMAdapter {
       toolProtocol,
       toolRules,
       coreRules,
+      state: config.state,
       useSystemPrompt: true,
       isFirstMessage: messages.length <= 1,
       toolSetChanged: tools.length > 0,
@@ -217,12 +226,14 @@ export class LLMAdapter {
     const trimmedMessages = await this.trimMessagesToBudget(config.contextLength, out);
     // Debug: log injection flag status before possible injection
     if (this.diag) {
-      this.diag.log(`prepareMessages: systemInjected=${this._systemPromptInjected}, toolProtoInjected=${this._toolProtocolInjected}`);
+      this.diag.log(`prepareMessages: systemInjected=${this._systemPromptInjected}, toolProtoInjected=${this._toolProtocolInjected}, state=${config.state || 'none'}, injectedParts=[${Array.from(this._injectedParts).join(',')}]`);
       // Debug: log current message roles for visibility
       this.diag.log(`prepareMessages: current roles = ${trimmedMessages.map((m: LLMMessage)=>m.role).join(',')}`);
     }
 
     // Only inject if not already present (send once, not every turn)
+    // Stable parts (core-rules) are injected once and never re-injected
+    // Session parts (tool-rules, tool-protocol) are injected once and re-injected only if tool set changes
     if (systemText && !this._systemPromptInjected) {
       const existingSystem = trimmedMessages.findIndex(m => m.role === 'system');
       if (existingSystem >= 0) {
@@ -231,6 +242,7 @@ export class LLMAdapter {
         trimmedMessages.unshift({ role: 'system', content: systemText });
       }
       this._systemPromptInjected = true;
+      this._injectedParts.add('core-rules');
     }
 
     if (firstUserText && !this._toolProtocolInjected) {
@@ -241,6 +253,7 @@ export class LLMAdapter {
         trimmedMessages.push({ role: 'user', content: firstUserText });
       }
       this._toolProtocolInjected = true;
+      this._injectedParts.add('tool-protocol');
     }
 
     return this.compactToolTurnMessages(trimmedMessages);

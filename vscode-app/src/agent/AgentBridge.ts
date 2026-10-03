@@ -665,13 +665,20 @@ export class AgentBridge {
       toolFilter = this.stateMachine.getToolFilter();
     }
 
-    // Force action mode overrides state machine filter
+    // State-driven tool filtering: use the current state machine phase to select tools
+    const state = this.stateMachine.state;
+    const stateFilter = this.getToolFilterForState(state);
+    if (stateFilter) {
+      toolFilter = stateFilter;
+    }
+
+    // Force action mode overrides state machine filter (kept for session state compatibility)
     if (this._forceActionMode) {
       toolFilter = 'action_only';
     }
 
     // Get all tools from registry with layer filtering
-    this.log(`getTools() called: layer=${this.currentLayer || 'none'}, toolFilter=${toolFilter || 'all'}`);
+    this.log(`getTools() called: layer=${this.currentLayer || 'none'}, toolFilter=${toolFilter || 'all'}, state=${state}`);
     const allTools = this.toolRegistry.getLLMTools(this.currentLayer);
     this.log(`Tool registry returned ${allTools.length} tools`);
 
@@ -696,6 +703,30 @@ export class AgentBridge {
     }
 
     return allTools;
+  }
+
+  /**
+   * State-driven tool filter: returns a tool filter based on the current state machine phase.
+   * Returns undefined when the state doesn't require filtering (all tools available).
+   *
+   * - REASONING/PLANNING: 'read_only' — exploration phase, no mutations
+   * - ACTION: undefined — all tools available (model must choose action tools)
+   * - VERIFY: 'read_only' — validation phase, only read/build tools
+   * - INTENT/IDLE/COMPLETE/FAILED: undefined — transitional, all tools
+   */
+  private getToolFilterForState(state: AgentState): 'all' | 'fix_only' | 'read_only' | 'action_only' | undefined {
+    switch (state) {
+      case AgentState.REASONING:
+      case AgentState.PLANNING:
+      case AgentState.PLAN:
+        return 'read_only';
+      case AgentState.VERIFY:
+        return 'read_only';
+      // ACTION, CONSTRAINTS, SEQUENCE, EXECUTE, BELIEF_REVISION: all tools
+      // INTENT, IDLE, COMPLETE, FAILED, PAUSED: all tools (transitional)
+      default:
+        return undefined;
+    }
   }
 
   private extractReasoning(text: string): string {
@@ -2629,7 +2660,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       systemPromptRules: this.config.systemPromptRules,
       prompt: this.settingsManager.getSettings().prompt,
       modelProfiles: this.settingsManager.getSettings().modelProfiles,
-      providerPromptRules: this.settingsManager.getSettings().providerPromptRules
+      providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
+      state: this.stateMachine.state
     }, messages, tools);
     this._lastLLMCallTime = Date.now();
     return result;
@@ -2658,7 +2690,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       systemPromptRules: this.config.systemPromptRules,
       prompt: this.settingsManager.getSettings().prompt,
       modelProfiles: this.settingsManager.getSettings().modelProfiles,
-      providerPromptRules: this.settingsManager.getSettings().providerPromptRules
+      providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
+      state: this.stateMachine.state
     }, messages, tools);
     this._lastLLMCallTime = Date.now();
     return result;

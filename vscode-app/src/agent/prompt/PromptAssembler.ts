@@ -16,6 +16,7 @@ export const coreRulesPart: PromptPart = {
   id: 'core-rules',
   priority: 10,
   placement: 'system',
+  cache: 'stable',
   include(ctx: PromptContext): boolean {
     return !!ctx.coreRules && (ctx.useSystemPrompt || ctx.isFirstMessage);
   },
@@ -28,8 +29,12 @@ export const projectContextPart: PromptPart = {
   id: 'project-context',
   priority: 20,
   placement: 'context',
+  cache: 'stable',
   include(ctx: PromptContext): boolean {
-    return !!ctx.projectContext && (ctx.isFirstMessage || ctx.domainChanged);
+    // Include project context during exploration phases and on first message
+    const explorationStates = ['INTENT', 'REASONING', 'PLANNING', 'PLAN', 'IDLE'];
+    const isExplorationPhase = ctx.state ? explorationStates.includes(ctx.state) : true;
+    return !!ctx.projectContext && (ctx.isFirstMessage || ctx.domainChanged) && isExplorationPhase;
   },
   render(ctx: PromptContext): string {
     return ctx.projectContext!;
@@ -40,6 +45,7 @@ export const taskContextPart: PromptPart = {
   id: 'task-context',
   priority: 30,
   placement: 'context',
+  cache: 'dynamic',
   include(ctx: PromptContext): boolean {
     return !!ctx.taskContext && ctx.domainChanged;
   },
@@ -52,6 +58,7 @@ export const dynamicLearningPart: PromptPart = {
   id: 'dynamic-learning',
   priority: 40,
   placement: 'context',
+  cache: 'dynamic',
   include(ctx: PromptContext): boolean {
     return !!ctx.dynamicLearning && ctx.hasError;
   },
@@ -64,6 +71,7 @@ export const compressedContextPart: PromptPart = {
   id: 'compressed-context',
   priority: 50,
   placement: 'tool-result',
+  cache: 'dynamic',
   include(ctx: PromptContext): boolean {
     return !!ctx.compressedContext;
   },
@@ -76,6 +84,7 @@ export const toolProtocolPart: PromptPart = {
   id: 'tool-protocol',
   priority: 60,
   placement: 'context',
+  cache: 'session',
   include(ctx: PromptContext): boolean {
     return !!ctx.toolProtocol && (ctx.toolSetChanged || ctx.isFirstMessage);
   },
@@ -88,6 +97,7 @@ export const toolRulesPart: PromptPart = {
   id: 'tool-rules',
   priority: 55,
   placement: 'system',
+  cache: 'session',
   include(ctx: PromptContext): boolean {
     return !!ctx.toolRules && (ctx.useSystemPrompt || ctx.isFirstMessage || ctx.toolSetChanged);
   },

@@ -1759,11 +1759,28 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const isMisbehavior = this.detectProxyMisbehavior(responseText);
         if (isMisbehavior) {
           this._consecutiveTextResponsesWithoutToolCalls++;
-          this.log(`DeepSeek misbehavior detected (${this._consecutiveTextResponsesWithoutToolCalls}/2): text response contains plan/tool-like patterns`);
+          this.log(`DeepSeek misbehavior detected (${this._consecutiveTextResponsesWithoutToolCalls}/3): text response contains plan/tool-like patterns`);
+
+          // THIRD misbehavior: hard stop — the model is stuck in a loop
+          if (this._consecutiveTextResponsesWithoutToolCalls >= 3) {
+            this.log('HARD STOP: 3 misbehavior detections — model is stuck, terminating task', 'error');
+            yield { type: 'error', error: 'Model repeatedly produced text with tool-like patterns instead of actual tool calls. Task terminated.', timestamp: Date.now() };
+            return;
+          }
+
+          // SECOND misbehavior: nudge the model instead of resetting proxy session again.
+          // The first reset didn't help, so the problem is model behavior, not proxy history.
+          if (this._consecutiveTextResponsesWithoutToolCalls === 2) {
+            this.log('Second misbehavior — nudging model to use JSON tool call format');
+            const nudgeMessage = 'You are producing text that DESCRIBES tool calls but NOT making actual tool calls.\n\nYou MUST call tools using the JSON format: {"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT write "I will read" or "Let me check" — actually CALL the tool. Your text response made no changes to the workspace.';
+            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            this.stateMachine.dispatch(responseEvent);
+            continue;
+          }
 
           // FIRST misbehavior: reset proxy session and rebuild clean context.
           // Don't add a nudge — the corrupted proxy history is the problem.
-          if (this._consecutiveTextResponsesWithoutToolCalls >= 1) {
+          if (this._consecutiveTextResponsesWithoutToolCalls === 1) {
             this.log('Misbehavior detected — resetting proxy session and rebuilding clean context');
             if (this.sessionManager && this.sessionManager.name !== 'Null') {
               const resetOk = await this.sessionManager.resetSession(this.id);
@@ -1787,7 +1804,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             this._forceActionMode = false;
           }
 
-          this._consecutiveTextResponsesWithoutToolCalls = 0;
+          // Do NOT reset _consecutiveTextResponsesWithoutToolCalls here —
+          // it must persist so we can escalate if the reset didn't help.
           this.stateMachine.dispatch(responseEvent);
           continue;
         }
@@ -1838,10 +1856,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // The state machine already reset consecutiveTextOnly via the TOOL_CALLS_RECEIVED transition.
       // We additionally reset consecutiveActionViolations when file-mutating tools are called.
       if (hasToolCalls) {
+        // Model made actual tool calls — reset misbehavior counter
+        this._consecutiveTextResponsesWithoutToolCalls = 0;
         const wasActionTool = streamingToolCalls.some(tc => ACTION_TOOLS.includes(tc.name));
         if (wasActionTool) {
           this.stateMachine.updateContext({ consecutiveActionViolations: 0 });
-          this._consecutiveTextResponsesWithoutToolCalls = 0;
           this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset violation counters`);
         } else {
           this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - violation counters NOT reset (model must still take action)`);

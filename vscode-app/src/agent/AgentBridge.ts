@@ -1676,6 +1676,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
         streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments }));
+        // Populate textBuffer so text-only responses are yielded to the user
+        if (responseText && responseText.length > 0) {
+          textBuffer = [responseText];
+        }
         if (response.tokenUsage) {
           this._lastTokenUsage = response.tokenUsage;
           this.llmAdapter.lastKnownPromptTokens = response.tokenUsage.prompt;
@@ -1992,12 +1996,26 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
         // REASONING state: Allow analysis (max 2 turns, enforced by state machine)
         if (currentState === AgentState.REASONING) {
+          // Yield text to user if not already streamed (non-streaming path)
+          if (options.streaming && !textAlreadyStreamed) {
+            for (const textChunk of textBuffer) {
+              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+            }
+            textAlreadyStreamed = true;
+          }
           this.log(`Reasoning phase: Allowing text analysis (turn ${ctx.consecutiveReasoning}/2, text-only count: ${ctx.consecutiveTextOnly})`);
           continue;
         }
 
         // PLANNING state: Allow planning (max 1 turn, enforced by state machine)
         if (currentState === AgentState.PLANNING) {
+          // Yield text to user if not already streamed (non-streaming path)
+          if (options.streaming && !textAlreadyStreamed) {
+            for (const textChunk of textBuffer) {
+              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+            }
+            textAlreadyStreamed = true;
+          }
           this.log(`Planning phase: Allowing plan formulation (turn ${ctx.consecutivePlanning}/1, text-only count: ${ctx.consecutiveTextOnly})`);
           continue;
         }

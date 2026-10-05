@@ -51,6 +51,7 @@ import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
 import {getProviderProfile} from '../providers/ProviderProfile';
+import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
 export interface ContextProfile {
   eager: { currentFile?: boolean; projectMetadata?: boolean; gitStatus?: boolean; gitDiff?: boolean; relatedFiles?: boolean; directoryStructure?: boolean };
@@ -178,6 +179,10 @@ export class AgentBridge {
   
   // OPTIMIZATION #3: Track consecutive exploration calls to detect stalling
   private _consecutiveExplorations: number = 0;
+
+  // Cached project context block from AGENTS.md / .i2vision/goal.md
+  // Loaded once per workspace, reused across all LLM calls in the session
+  private _projectContextBlock: string | undefined;
   
   // Token usage tracking for context meter
   private _lastTokenUsage?: { prompt: number; completion: number; total: number };
@@ -1708,8 +1713,16 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // PRE-DISPATCH: Misbehavior detection (proxy format issue, not model behavior)
       // DeepSeek sometimes outputs tool-call-like text patterns but no actual tool_calls array.
       // This happens when proxy session history teaches DeepSeek to output its own "Calling:" format.
+      // Skip misbehavior detection for explore tasks with significant exploration work —
+      // the model may legitimately produce summary/analysis text instead of tool calls.
       if (!hasToolCalls) {
-        const isMisbehavior = this.detectProxyMisbehavior(responseText);
+        const currentIntent = this.stateMachine.context.intentType;
+        const isExploreIntent = currentIntent === 'explore' || currentIntent === 'default';
+        const totalExplorationCount = this._toolCallHistory.filter(tc => 
+          ['list_directory', 'read_file', 'search_files', 'get_file_context'].includes(tc.toolName)).length;
+        const isMisbehavior = !isExploreIntent || totalExplorationCount < 5
+          ? this.detectProxyMisbehavior(responseText)
+          : false;
         if (isMisbehavior) {
           this._consecutiveTextResponsesWithoutToolCalls++;
           this.log(`DeepSeek misbehavior detected (${this._consecutiveTextResponsesWithoutToolCalls}/3): text response contains plan/tool-like patterns`);
@@ -2430,8 +2443,10 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
       // while still preventing infinite loops and rate limiting.
       const currentTaskType = this.stateMachine.context.intentType;
       const isExplorationTask = currentTaskType === 'explore' || currentTaskType === 'default';
-      const explorationHardLimit = isExplorationTask ? 15 : 5;
-      const explorationNudgeThreshold = isExplorationTask ? 10 : 3;
+      // Explore tasks get a higher limit and nudges toward completion (not action).
+      // Action tasks get a lower limit and nudges toward taking action.
+      const explorationHardLimit = isExplorationTask ? 30 : 5;
+      const explorationNudgeThreshold = isExplorationTask ? 15 : 3;
       const nudgeExplorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
       const currentCallIsAllExploration = currentIterationToolCalls.length > 0 &&
         currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
@@ -2445,7 +2460,15 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
 
       // CRITICAL: enforce exploration hard limit (higher for exploration tasks)
       if (this._consecutiveExplorations >= explorationHardLimit) {
-        const hardStopMessage = `❌ CRITICAL: You've made ${this._consecutiveExplorations} consecutive exploration calls without taking action.
+        if (isExplorationTask) {
+          // Explore tasks: nudge toward completion, do NOT force action mode.
+          // The model was asked to explore — it should summarize findings, not write files.
+          const completionNudge = `You've made ${this._consecutiveExplorations} consecutive exploration calls. You have gathered enough information.\n\nProvide a FINAL ANSWER summarizing your findings. Do NOT make more exploration calls.`;
+          messages.push({ role: 'user', content: completionNudge, _isNudge: true });
+          this.log(`Exploration limit reached (${this._consecutiveExplorations}) — nudging toward completion (explore task)`);
+        } else {
+          // Action tasks: force action mode as before.
+          const hardStopMessage = `❌ CRITICAL: You've made ${this._consecutiveExplorations} consecutive exploration calls without taking action.
         
 This violates the exploration limit. You MUST take action NOW.
 
@@ -2459,13 +2482,21 @@ IMMEDIATELY use one of these:
 
 Do NOT continue exploring. ACTION REQUIRED NOW.`;
         
-        messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
-        this._forceActionMode = true;
-        this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
+          messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+          this._forceActionMode = true;
+          this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
+        }
       }
       // Strong nudge: at 4 for action tasks, at explorationNudgeThreshold-2 for exploration tasks
       else if (this._consecutiveExplorations >= Math.max(4, explorationNudgeThreshold - 2)) {
-        const strongNudge = `⚠️ WARNING: ${this._consecutiveExplorations} consecutive exploration calls. You're stalling.
+        if (isExplorationTask) {
+          messages.push({
+            role: 'user',
+            content: `You've made ${this._consecutiveExplorations} exploration calls. Consider wrapping up: provide a summary of your findings or take action if you have enough context.`,
+            _isNudge: true
+          });
+        } else {
+          const strongNudge = `⚠️ WARNING: ${this._consecutiveExplorations} consecutive exploration calls. You're stalling.
         
 STOP exploring. You have enough information. Take ACTION now:
 - apply_edits, write_file (code changes)
@@ -2475,7 +2506,8 @@ STOP exploring. You have enough information. Take ACTION now:
 
 Do NOT read, list, or search any more files.`;
         
-        messages.push({ role: 'user', content: strongNudge, _isNudge: true });
+          messages.push({ role: 'user', content: strongNudge, _isNudge: true });
+        }
         this.log(`Strong nudge added after ${this._consecutiveExplorations} consecutive explorations`);
       }
       // Gentle nudge: at 3 for action tasks, at explorationNudgeThreshold-4 for exploration tasks
@@ -2556,6 +2588,17 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
 
   private async trimMessagesToBudget(messages: LLMMessage[], maxTokenPercentage: number = 0.8): Promise<LLMMessage[]> {
     return this.llmAdapter.trimMessagesToBudget(this.config.model.contextLength, messages, maxTokenPercentage);
+  }
+
+  /**
+   * Get the project context block (from AGENTS.md / .i2vision/goal.md), cached for the session.
+   * Returns undefined if no project context files exist.
+   */
+  private getProjectContext(): string | undefined {
+    if (this._projectContextBlock === undefined) {
+      this._projectContextBlock = getProjectContextBlock(this.workspaceRoot) || '';
+    }
+    return this._projectContextBlock || undefined;
   }
 
   /**
@@ -2796,6 +2839,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         // Layered prompt parts from config and settings
         systemPromptTemplate: this.config.systemPromptTemplate,
         systemPromptRules: this.config.systemPromptRules,
+        projectContext: this.getProjectContext(),
         prompt: this.settingsManager.getSettings().prompt,
         modelProfiles: this.settingsManager.getSettings().modelProfiles,
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
@@ -2835,6 +2879,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         timeoutSeconds: this.config.llm.timeoutSeconds,
         systemPromptTemplate: this.config.systemPromptTemplate,
         systemPromptRules: this.config.systemPromptRules,
+        projectContext: this.getProjectContext(),
         prompt: this.settingsManager.getSettings().prompt,
         modelProfiles: this.settingsManager.getSettings().modelProfiles,
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,

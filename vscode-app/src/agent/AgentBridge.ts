@@ -271,9 +271,10 @@ export class AgentBridge {
   // Backoff multiplier for rate limiting: increases when 502/rate-limit errors occur,
   // decays back to 1x after successful calls. Caps at maxBackoff from settings.
   private _rateLimitBackoffMultiplier: number = 1;
-  // Retry counter for 502/rate-limit errors at the agent loop level.
-  // The provider's own retry (3 attempts) fires first; this handles the case
-  // where all provider retries are exhausted and the error reaches the agent loop.
+  // Retry counter for rate-limit (502/429) and transient network errors at the
+  // agent loop level. The provider's own retry (3 attempts) fires first; this
+  // handles the case where all provider retries are exhausted and the error
+  // reaches the agent loop.
   private _rateLimitRetries: number = 0;
   // LLM call counter for maxCallsBeforePause
   private _llmCallCount: number = 0;
@@ -1528,141 +1529,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             yield { type: 'text', text: streamBuffer.trim(), timestamp: Date.now() };
           }
 
-          if (streamingToolCalls.length === 0 && responseText.includes('tool_call:')) {
-            const toolCallPattern = /tool_call:\s*({[\s\S]*?})(?=\n|$|tool_call:)/g;
-            let match;
-            let parseIndex = 0;
-            while ((match = toolCallPattern.exec(responseText)) !== null) {
-              try {
-                let jsonStr = match[1].replace(/""/g, ',"').replace(/\\}/g, '}').replace(/\\{/g, '{').replace(/'/g, '"');
-                const toolCallObj = JSON.parse(jsonStr);
-                if (toolCallObj.tool) {
-                  streamingToolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: toolCallObj.args || {} });
-                  parseIndex++;
-                }
-              } catch (e: any) {}
-            }
-          }
-
-          // Fallback: parse our embedded JSON format {"name":"...","arguments":{...}}
+          // Fallback: parse tool calls from text when provider returned no native tool_calls
           if (streamingToolCalls.length === 0) {
-            // Strategy 1: Simple regex for flat JSON (quick)
-            const simpleJsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
-            let match;
-            while ((match = simpleJsonPattern.exec(responseText)) !== null) {
-              try {
-                const toolCallObj = JSON.parse(match[0]);
-                if (toolCallObj.name && typeof toolCallObj.name === 'string') {
-                  streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
-                }
-              } catch (e: any) {}
-            }
-            
-            // Strategy 2: Brace-balancing for nested JSON (handles complex arguments)
-            if (streamingToolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
-              const lines = responseText.split('\n');
-              for (let i = 0; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (line.startsWith('{') && line.includes('"name"')) {
-                  let braceCount = 0;
-                  let jsonStr = '';
-                  for (let j = i; j < lines.length; j++) {
-                    for (const char of lines[j]) {
-                      if (char === '{') braceCount++;
-                      if (char === '}') braceCount--;
-                      jsonStr += char;
-                      if (braceCount === 0 && jsonStr.includes('"arguments"')) {
-                        try {
-                          const toolCallObj = JSON.parse(jsonStr);
-                          if (toolCallObj.name && typeof toolCallObj.name === 'string') {
-                            streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
-                            this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
-                          }
-                        } catch (e: any) {
-                          this.log(`Failed to parse balanced JSON: ${e.message}`);
-                        }
-                        break;
-                      }
-                    }
-                    if (braceCount === 0) break;
-                  }
-                }
-              }
-            }
-          }
-
-          // Fallback: parse "Calling:" format that DeepSeek sometimes outputs
-          if (streamingToolCalls.length === 0) {
-            const callingPattern = /Calling:\s*(\w+)\s*\n?\s*```(?:json)?\s*\n?([\s\S]*?)```|Calling:\s*(\w+)\s*\n?\s*(\{[\s\S]*?\})/gi;
-            let match;
-            while ((match = callingPattern.exec(responseText)) !== null) {
-              try {
-                const toolName = match[1] || match[3];
-                const jsonStr = (match[2] || match[4]).trim();
-                const args = JSON.parse(jsonStr);
-                if (toolName) {
-                  streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolName, arguments: args || {} });
-                }
-              } catch (e: any) {}
-            }
-          }
-
-          // Fallback: parse DeepSeek native XML function-calling format
-          // (e.g. <｜｜DSML｜｜invoke name="read_file">...)
-          if (streamingToolCalls.length === 0) {
-            const dsmlPattern = /<\｜\｜DSML\｜\｜invoke\s+name="([^"]+)">([\s\S]*?)<\/\｜\｜DSML\｜\｜invoke>/g;
-            let match;
-            while ((match = dsmlPattern.exec(responseText)) !== null) {
-              try {
-                const toolName = match[1];
-                const paramBlock = match[2];
-                const args: Record<string, any> = {};
-                // Parse <｜｜DSML｜｜parameter name="..." ...>value</｜｜DSML｜｜parameter>
-                const paramPattern = /<\｜\｜DSML\｜\｜parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/\｜\｜DSML\｜\｜parameter>/g;
-                let pMatch;
-                while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
-                  const pName = pMatch[1];
-                  const pValue = pMatch[2].trim();
-                  // Try to parse as number/boolean, fallback to string
-                  if (pValue === 'true') args[pName] = true;
-                  else if (pValue === 'false') args[pName] = false;
-                  else if (/^-?\d+$/.test(pValue)) args[pName] = parseInt(pValue, 10);
-                  else args[pName] = pValue;
-                }
-                streamingToolCalls.push({ id: `call_${iteration}_${streamingToolCalls.length}`, name: toolName, arguments: args });
-                this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
-              } catch (e: any) {}
-            }
-          }
-
-          // Fallback: parse DeepSeek <Tool> format (e.g., <｜｜DSML｜｜0>\n<Tool>read_file\n<parameter name__="path">...)
-          if (streamingToolCalls.length === 0) {
-            const toolPattern = /<\｜\｜DSML\｜\|\d+>\s*<Tool>(\w+)\s*>([\s\S]*?)(?:<\/Tool>|$)/gi;
-            let tMatch;
-            while ((tMatch = toolPattern.exec(responseText)) !== null) {
-              try {
-                const toolName = tMatch[1].trim();
-                const paramBlock = tMatch[2] || '';
-                const args: any = {};
-                // Parse <parameter name__="key">value or <parameter name="key">value
-                const paramPattern = /<parameter\s+name__?\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)(?:<|$)/g;
-                let pMatch;
-                while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
-                  const key = pMatch[1].trim();
-                  const value = (pMatch[2] || '').trim();
-                  if (key && value) {
-                    args[key] = value;
-                  }
-                }
-                if (Object.keys(args).length > 0 || ['git_status', 'git_diff', 'list_directory'].includes(toolName)) {
-                  streamingToolCalls.push({
-                    id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                    name: toolName,
-                    arguments: args
-                  });
-                  this.log(`Parsed DSML <Tool> format: ${toolName}(${JSON.stringify(args)})`);
-                }
-              } catch (e: any) {}
+            const parsed = this.parseToolCallsFromText(responseText, iteration);
+            if (parsed.length > 0) {
+              streamingToolCalls = parsed;
             }
           }
 
@@ -1676,6 +1547,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
         streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments }));
+        // Fallback: parse tool calls from text when provider returned no native tool_calls
+        if (streamingToolCalls.length === 0 && responseText) {
+          const parsed = this.parseToolCallsFromText(responseText, iteration);
+          if (parsed.length > 0) {
+            streamingToolCalls = parsed;
+          }
+        }
         // Populate textBuffer so text-only responses are yielded to the user
         if (responseText && responseText.length > 0) {
           textBuffer = [responseText];
@@ -1697,16 +1575,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const isLLMError = responseText.startsWith('Error: LLM call failed') ||
                          responseText.startsWith('Error:');
       if (isLLMError && streamingToolCalls.length === 0) {
-        // Check if this is a rate-limit (502/429) error that we can retry
-        const isRateLimitError = /502|429|rate.limit|too many|частые/i.test(responseText);
+        // Check if this is a retryable error: rate-limit (502/429) or transient
+        // network error (fetch failed, connection refused, timeout, etc.)
+        const isRetryableError = /502|429|rate.limit|too many|частые|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(responseText);
         const { maxRetries, delayMs } = this.getRateLimitSettings();
-        if (isRateLimitError && this._rateLimitRetries < maxRetries) {
+        if (isRetryableError && this._rateLimitRetries < maxRetries) {
           this._rateLimitRetries++;
           this.increaseRateLimitBackoff();
           const waitMs = Math.round(delayMs * this._rateLimitBackoffMultiplier * 2);
-          this.log(`Rate limit 502 error — retrying (${this._rateLimitRetries}/${maxRetries}) after ${waitMs}ms backoff`);
+          this.log(`Retryable LLM error — retrying (${this._rateLimitRetries}/${maxRetries}) after ${waitMs}ms backoff: ${responseText.substring(0, 120)}`);
           if (options.streaming) {
-            yield { type: 'thinking', message: `Rate limited by proxy, waiting ${Math.round(waitMs / 1000)}s before retry...`, timestamp: Date.now() };
+            yield { type: 'thinking', message: `LLM error, waiting ${Math.round(waitMs / 1000)}s before retry (${this._rateLimitRetries}/${maxRetries})...`, timestamp: Date.now() };
           }
           await new Promise(resolve => setTimeout(resolve, waitMs));
           // Reset _lastLLMCallTime so enforceLLMCallInterval doesn't add another delay on top
@@ -1891,7 +1770,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                                             /<file_action[\s\S]*?<\/file_action>/i.test(responseText) ||
                                             /<invoke\s+name=/i.test(responseText) ||
                                             /Calling:\s*\w+/i.test(responseText) ||
-                                            /<\|DSML\|invoke/i.test(responseText);
+                                            /<\｜\｜DSML\｜\｜\s*invoke/i.test(responseText);
           
           if (hasUnparseableToolPattern) {
             this.log('Unparseable tool call format detected — nudging model to use JSON format');
@@ -2695,6 +2574,154 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
 
   /**
+   * Fallback tool-call parser — extracts tool calls from LLM text responses when
+   * the provider returns no native tool_calls. Used by both streaming and non-streaming
+   * paths. Tries multiple formats in order: tool_call: JSON, embedded JSON, Calling:,
+   * DSML <invoke>, DSML <Tool>.
+   * Returns parsed tool calls; modifies nothing.
+   */
+  private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
+    const toolCalls: LLMToolCall[] = [];
+
+    // Strategy 1: tool_call: JSON format
+    if (responseText.includes('tool_call:')) {
+      const toolCallPattern = /tool_call:\s*({[\s\S]*?})(?=\n|$|tool_call:)/g;
+      let match;
+      let parseIndex = 0;
+      while ((match = toolCallPattern.exec(responseText)) !== null) {
+        try {
+          let jsonStr = match[1].replace(/""/g, ',"').replace(/\\}/g, '}').replace(/\\{/g, '{').replace(/'/g, '"');
+          const toolCallObj = JSON.parse(jsonStr);
+          if (toolCallObj.tool) {
+            toolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: toolCallObj.args || {} });
+            parseIndex++;
+          }
+        } catch (e: any) {}
+      }
+    }
+
+    // Strategy 2: Embedded JSON {"name":"...","arguments":{...}}
+    if (toolCalls.length === 0) {
+      // Simple regex for flat JSON (quick)
+      const simpleJsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
+      let match;
+      while ((match = simpleJsonPattern.exec(responseText)) !== null) {
+        try {
+          const toolCallObj = JSON.parse(match[0]);
+          if (toolCallObj.name && typeof toolCallObj.name === 'string') {
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
+          }
+        } catch (e: any) {}
+      }
+
+      // Brace-balancing for nested JSON (handles complex arguments)
+      if (toolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
+        const lines = responseText.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (line.startsWith('{') && line.includes('"name"')) {
+            let braceCount = 0;
+            let jsonStr = '';
+            for (let j = i; j < lines.length; j++) {
+              for (const char of lines[j]) {
+                if (char === '{') braceCount++;
+                if (char === '}') braceCount--;
+                jsonStr += char;
+                if (braceCount === 0 && jsonStr.includes('"arguments"')) {
+                  try {
+                    const toolCallObj = JSON.parse(jsonStr);
+                    if (toolCallObj.name && typeof toolCallObj.name === 'string') {
+                      toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
+                      this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
+                    }
+                  } catch (e: any) {
+                    this.log(`Failed to parse balanced JSON: ${e.message}`);
+                  }
+                  break;
+                }
+              }
+              if (braceCount === 0) break;
+            }
+          }
+        }
+      }
+    }
+
+    // Strategy 3: "Calling:" format
+    if (toolCalls.length === 0) {
+      const callingPattern = /Calling:\s*(\w+)\s*\n?\s*```(?:json)?\s*\n?([\s\S]*?)```|Calling:\s*(\w+)\s*\n?\s*(\{[\s\S]*?\})/gi;
+      let match;
+      while ((match = callingPattern.exec(responseText)) !== null) {
+        try {
+          const toolName = match[1] || match[3];
+          const jsonStr = (match[2] || match[4]).trim();
+          const args = JSON.parse(jsonStr);
+          if (toolName) {
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args || {} });
+          }
+        } catch (e: any) {}
+      }
+    }
+
+    // Strategy 4: DSML <invoke> format (DeepSeek native XML function-calling)
+    if (toolCalls.length === 0) {
+      const dsmlPattern = /<\｜\｜DSML\｜\｜\s*invoke\s+name="([^"]+)">([\s\S]*?)<\/\｜\｜DSML\｜\｜\s*invoke>/g;
+      let match;
+      while ((match = dsmlPattern.exec(responseText)) !== null) {
+        try {
+          const toolName = match[1];
+          const paramBlock = match[2];
+          const args: Record<string, any> = {};
+          const paramPattern = /<\｜\｜DSML\｜\｜\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/\｜\｜DSML\｜\｜\s*parameter>/g;
+          let pMatch;
+          while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
+            const pName = pMatch[1];
+            const pValue = pMatch[2].trim();
+            if (pValue === 'true') args[pName] = true;
+            else if (pValue === 'false') args[pName] = false;
+            else if (/^-?\d+$/.test(pValue)) args[pName] = parseInt(pValue, 10);
+            else args[pName] = pValue;
+          }
+          toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args });
+          this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
+        } catch (e: any) {}
+      }
+    }
+
+    // Strategy 5: DSML <Tool> format
+    if (toolCalls.length === 0) {
+      const toolPattern = /<\｜\｜DSML\｜\｜\s*\d*>\s*<Tool>(\w+)\s*>([\s\S]*?)(?:<\/Tool>|$)/gi;
+      let tMatch;
+      while ((tMatch = toolPattern.exec(responseText)) !== null) {
+        try {
+          const toolName = tMatch[1].trim();
+          const paramBlock = tMatch[2] || '';
+          const args: any = {};
+          const paramPattern = /<parameter\s+name__?\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)(?:<|$)/g;
+          let pMatch;
+          while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
+            const key = pMatch[1].trim();
+            const value = (pMatch[2] || '').trim();
+            if (key && value) {
+              args[key] = value;
+            }
+          }
+          if (Object.keys(args).length > 0 || ['git_status', 'git_diff', 'list_directory'].includes(toolName)) {
+            toolCalls.push({
+              id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+              name: toolName,
+              arguments: args
+            });
+            this.log(`Parsed DSML <Tool> format: ${toolName}(${JSON.stringify(args)})`);
+          }
+        } catch (e: any) {}
+      }
+    }
+
+    return toolCalls;
+  }
+
+  /**
    * Enforces minimum interval between consecutive LLM calls to prevent proxy rate limiting.
    * Uses rateLimit.delayMs from settings multiplied by a backoff multiplier.
    * Also inserts a longer pause after rateLimit.maxCallsBeforePause consecutive calls.
@@ -2779,7 +2806,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this.decayRateLimitBackoff();
       return result;
     } catch (error: any) {
-      if (error?.message && /502|503|429|rate.limit/i.test(error.message)) {
+      if (error?.message && /502|503|429|rate.limit|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(error.message)) {
         this.increaseRateLimitBackoff();
       }
       throw error;
@@ -2818,7 +2845,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this.decayRateLimitBackoff();
       return result;
     } catch (error: any) {
-      if (error?.message && /502|503|429|rate.limit/i.test(error.message)) {
+      if (error?.message && /502|503|429|rate.limit|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(error.message)) {
         this.increaseRateLimitBackoff();
       }
       throw error;

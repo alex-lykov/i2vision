@@ -427,6 +427,7 @@ export class ThreeDLlmProvider implements LLMProvider {
       content = content.replace(/<\/?invoke\b[^>]*>/gi, '');
       content = content.replace(/<\/?parameter\b[^>]*>/gi, '');
       content = content.replace(/<\/?DSML\b[^>]*>/gi, '');
+    content = content.replace(/<\/?\｜\｜DSML\｜\｜\s*(?:invoke|parameter|calls|Tool)\b[^>]*>/gi, '');
       // Remove markdown code blocks containing tool calls
       content = content.replace(/```(?:json)?\s*\n?\s*\{\s*"name"[\s\S]*?```/g, '');
       // Remove "Calling:" patterns

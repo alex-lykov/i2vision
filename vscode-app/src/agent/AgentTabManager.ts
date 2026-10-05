@@ -489,6 +489,24 @@ export class AgentTabManager {
         const durationMs = Date.now() - startTime;
         this.sendToWebview({ command: 'assistant_response', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, durationMs, timestamp: Date.now() });
         this.log('Complete: ' + tabState.accumulatedToolCalls.length + ' tools, ' + (Date.now() - tabState.lastActivityAt) + 'ms');
+      } else if (hasAgentError && !this.cancelTokenSource?.token.isCancellationRequested) {
+        // Add the error as an assistant message to history so the user sees it on resume.
+        // The text-only message will be filtered out when injecting into LLM context
+        // (no toolCalls), so it won't confuse the model.
+        const errorContent = responseText || 'Agent encountered an error.';
+        const assistantMessage: ChatMessage = { role: 'assistant', content: `⚠️ ${errorContent}`, timestamp: Date.now() };
+        tabState.history.push(assistantMessage);
+        // Save session state even on error so resumed conversations preserve context
+        try {
+          tabState.sessionState = this.currentAgentBridge.getSessionState();
+          this.saveActiveTab();
+          if (settings.agent.autoSaveConversation && this.historyManager) {
+            await this.historyManager.save(this.activeTabId!, tabState.history, tabState.layer, tabState.sessionState);
+          }
+          this.log('Saved session state after agent error for resume continuity');
+        } catch (saveErr) {
+          this.log('Failed to save session state after error: ' + (saveErr as Error).message);
+        }
       }
     } catch (error: any) {
       if (error.name !== 'CancellationError' && !this.cancelTokenSource?.token.isCancellationRequested) {

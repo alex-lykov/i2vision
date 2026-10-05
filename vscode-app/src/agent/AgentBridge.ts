@@ -268,6 +268,15 @@ export class AgentBridge {
   // LLM call rate limiting — enforces minimum interval between ALL LLM calls
   // to prevent proxy rate limit (502) errors
   private _lastLLMCallTime: number = 0;
+  // Backoff multiplier for rate limiting: increases when 502/rate-limit errors occur,
+  // decays back to 1x after successful calls. Caps at maxBackoff from settings.
+  private _rateLimitBackoffMultiplier: number = 1;
+  // Retry counter for 502/rate-limit errors at the agent loop level.
+  // The provider's own retry (3 attempts) fires first; this handles the case
+  // where all provider retries are exhausted and the error reaches the agent loop.
+  private _rateLimitRetries: number = 0;
+  // LLM call counter for maxCallsBeforePause
+  private _llmCallCount: number = 0;
   
   // Track tool call history for pattern detection
   private _toolCallHistory: Array<{ toolName: string; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
@@ -711,7 +720,7 @@ export class AgentBridge {
    *
    * - REASONING/PLANNING: 'read_only' — exploration phase, no mutations
    * - ACTION: undefined — all tools available (model must choose action tools)
-   * - VERIFY: 'read_only' — validation phase, only read/build tools
+   * - VERIFY: undefined — validation phase, model may need action tools to fix issues found
    * - INTENT/IDLE/COMPLETE/FAILED: undefined — transitional, all tools
    */
   private getToolFilterForState(state: AgentState): 'all' | 'fix_only' | 'read_only' | 'action_only' | undefined {
@@ -720,8 +729,8 @@ export class AgentBridge {
       case AgentState.PLANNING:
       case AgentState.PLAN:
         return 'read_only';
-      case AgentState.VERIFY:
-        return 'read_only';
+      // VERIFY: all tools — model may need to fix issues found during validation.
+      // The state machine transitions VERIFY→ACTION on TOOL_CALLS_RECEIVED.
       // ACTION, CONSTRAINTS, SEQUENCE, EXECUTE, BELIEF_REVISION: all tools
       // INTENT, IDLE, COMPLETE, FAILED, PAUSED: all tools (transitional)
       default:
@@ -855,8 +864,66 @@ export class AgentBridge {
     const loadedContext = contextProfile ? await this.loadEagerContext(contextProfile, this.config.templateVariables.currentFile) : undefined;
     let contextEnhancedPrompt = this.injectContextIntoPrompt(systemPrompt, loadedContext);
 
+    // Determine fresh vs resumed conversation BEFORE any state-dependent calls
+    const hasExistingHistory = history && history.length > 0;
+    const isFreshConversation = forceFreshSession || (!hasExistingHistory && !this._sessionState);
+
+    // Reset state machine and counters BEFORE getTools() so stale state from
+    // a previous (errored) session doesn't cause wrong tool filtering.
+    if (isFreshConversation) {
+      // Reset LLMAdapter injection flags so system prompt and tool protocol are not re‑injected
+      if (this.llmAdapter) this.llmAdapter.resetPromptInjectionFlags();
+      this.log('Fresh conversation - resetting all state');
+      this.stateMachine.reset();
+      this._autoReadFiles.clear();
+      this._lastSearchFiles = [];
+      this._lastSearchIteration = 0;
+      this.searchPatternCache.failedSearchCount = 0;
+      this.searchPatternCache.lastSearchPattern = null;
+      this._autoNudge = null;
+      this._consecutiveExplorations = 0;  // Reset exploration counter
+      this._consecutiveToolErrors = 0;    // Reset error counter
+      this._lastLLMCallTime = 0;          // Reset LLM rate limit timer
+      this._lastUserInput = '';
+      this._triedStrategies = new Set<string>();
+      this._strategyRotationCount = 0;
+      this._hasCheckedRunningServers = false;
+      this._consecutiveToolCallsWithoutResponse = 0;
+      this._consecutiveTextResponsesWithoutToolCalls = 0;
+      this._toolCallHistory = [];
+      this._forceActionMode = false;
+      this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff
+      this._rateLimitRetries = 0; // Reset rate limit retry counter
+      this._llmCallCount = 0; // Reset LLM call counter
+      this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
+      this.llmAdapter.lastKnownMessageCount = 0;
+      this.llmAdapter.lastKnownMessageChars = 0;
+      this._contextMeter.markSessionReset(); // Reset ContextMeter for fresh conversation
+
+      // CRITICAL: Reset proxy session on fresh conversation so stale history
+      // doesn't teach the model wrong formats (DSML XML, "Calling:", etc.)
+      if (this.sessionManager && this.sessionManager.name !== 'Null') {
+        this.log('Fresh conversation - resetting proxy session');
+        await this.sessionManager.resetSession(this.id);
+      }
+    } else {
+      this.log('Resumed conversation - preserving session state');
+      // Reset state machine and turn-specific counters, keep session-specific state
+      this.stateMachine.reset();
+      this._autoNudge = null;
+      this._consecutiveToolCallsWithoutResponse = 0;
+      this._consecutiveTextResponsesWithoutToolCalls = 0; // Reset misbehavior counter for new user turn
+      this._lastLLMCallTime = 0; // Reset rate limit timer for new user turn
+      this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff for new user turn
+      this._rateLimitRetries = 0; // Reset rate limit retry counter for new user turn
+      this._llmCallCount = 0; // Reset LLM call counter for new user turn
+      this._toolCallHistory = [];
+      this._forceActionMode = false; // Fresh start for new message — don't carry over mode
+    }
+
     // When the provider doesn't natively handle tool_calls, embed tool definitions
     // directly in the system prompt so the model knows how to call tools.
+    // State machine is now reset to IDLE, so all tools are available.
     const tools = this.getTools(contextProfile?.lazy, this.stateMachine.getToolFilter());
     const caps = this.llmAdapter.providerCapabilities;
     if (caps && !caps.nativeToolCalls && tools.length > 0) {
@@ -866,10 +933,7 @@ export class AgentBridge {
     // Build messages array with conversation history
     // OPTIMIZATION #1: Send system prompt only on first call of fresh session
     let messages: LLMMessage[] = [];
-    
-    const hasExistingHistory = history && history.length > 0;
-    const isFreshConversation = forceFreshSession || (!hasExistingHistory && !this._sessionState);
-    
+
     // Add system prompt ONLY if this is a fresh conversation
     if (isFreshConversation) {
       messages.push({ role: 'system', content: contextEnhancedPrompt });
@@ -877,7 +941,7 @@ export class AgentBridge {
     } else {
       this.log('System prompt skipped (continuing existing conversation)');
     }
-    
+
     // Inject conversation history if provided
     if (history && history.length > 0) {
       this.log(`Injecting ${history.length} historical messages into LLM context`);
@@ -906,7 +970,7 @@ export class AgentBridge {
         lastRole = msg.role;
       }
     }
-    
+
     // Add current user input
     messages.push({ role: 'user', content: userInput });
 
@@ -930,50 +994,6 @@ export class AgentBridge {
     if (typeof maxIterations !== 'number' || maxIterations < 0 || maxIterations > 100) {
       this.log(`[DEBUG] maxIterations ${maxIterations} is invalid, resetting to 20`);
       maxIterations = 20;
-    }
-    
-    // Reset state only if fresh conversation (already computed above)
-    if (isFreshConversation) {
-  // Reset LLMAdapter injection flags so system prompt and tool protocol are not re‑injected
-  if (this.llmAdapter) this.llmAdapter.resetPromptInjectionFlags();
-      this.log('Fresh conversation - resetting all state');
-      this.stateMachine.reset();
-      this._autoReadFiles.clear();
-      this._lastSearchFiles = [];
-      this._lastSearchIteration = 0;
-      this.searchPatternCache.failedSearchCount = 0;
-      this.searchPatternCache.lastSearchPattern = null;
-      this._autoNudge = null;
-      this._consecutiveExplorations = 0;  // Reset exploration counter
-      this._consecutiveToolErrors = 0;    // Reset error counter
-      this._lastLLMCallTime = 0;          // Reset LLM rate limit timer
-      this._lastUserInput = '';
-      this._triedStrategies = new Set<string>();
-      this._strategyRotationCount = 0;
-      this._hasCheckedRunningServers = false;
-      this._consecutiveToolCallsWithoutResponse = 0;
-      this._consecutiveTextResponsesWithoutToolCalls = 0;
-      this._toolCallHistory = [];
-      this._forceActionMode = false;
-      this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
-      this.llmAdapter.lastKnownMessageCount = 0;
-      this.llmAdapter.lastKnownMessageChars = 0;
-      this._contextMeter.markSessionReset(); // Reset ContextMeter for fresh conversation
-
-      // CRITICAL: Reset proxy session on fresh conversation so stale history
-      // doesn't teach the model wrong formats (DSML XML, "Calling:", etc.)
-      if (this.sessionManager && this.sessionManager.name !== 'Null') {
-        this.log('Fresh conversation - resetting proxy session');
-        await this.sessionManager.resetSession(this.id);
-      }
-    } else {
-      this.log('Resumed conversation - preserving session state');
-      // Only reset state machine, keep session-specific state
-      this.stateMachine.reset();
-      this._autoNudge = null;
-      this._consecutiveToolCallsWithoutResponse = 0;
-      this._toolCallHistory = [];
-      this._forceActionMode = false; // Fresh start for new message — don't carry over mode
     }
 
     const toolCalls: ToolCall[] = [];
@@ -1673,6 +1693,22 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const isLLMError = responseText.startsWith('Error: LLM call failed') ||
                          responseText.startsWith('Error:');
       if (isLLMError && streamingToolCalls.length === 0) {
+        // Check if this is a rate-limit (502/429) error that we can retry
+        const isRateLimitError = /502|429|rate.limit|too many|частые/i.test(responseText);
+        const { maxRetries, delayMs } = this.getRateLimitSettings();
+        if (isRateLimitError && this._rateLimitRetries < maxRetries) {
+          this._rateLimitRetries++;
+          this.increaseRateLimitBackoff();
+          const waitMs = Math.round(delayMs * this._rateLimitBackoffMultiplier * 2);
+          this.log(`Rate limit 502 error — retrying (${this._rateLimitRetries}/${maxRetries}) after ${waitMs}ms backoff`);
+          if (options.streaming) {
+            yield { type: 'thinking', message: `Rate limited by proxy, waiting ${Math.round(waitMs / 1000)}s before retry...`, timestamp: Date.now() };
+          }
+          await new Promise(resolve => setTimeout(resolve, waitMs));
+          // Reset _lastLLMCallTime so enforceLLMCallInterval doesn't add another delay on top
+          this._lastLLMCallTime = 0;
+          continue;
+        }
         this.log(`LLM communication error detected — yielding to user: ${responseText.substring(0, 200)}`);
         if (options.streaming) {
           yield { type: 'text', text: `❌ ${responseText}`, timestamp: Date.now() };
@@ -1681,7 +1717,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         }
         return;
       }
-      
+
+      // Successful LLM response — reset rate limit retry counter
+      this._rateLimitRetries = 0;
+
       // LEARNED HELPLESSNESS DETECTION: Check if model claims tools are broken
       // when tool results in conversation history show success.
       // Pattern: "terminal returned empty", "cannot read files", "all tools failing"
@@ -2623,48 +2662,110 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
 
   /**
+   * Get rate limit settings from the settings manager, with fallback defaults.
+   */
+  private getRateLimitSettings() {
+    const rl = this.settingsManager?.getSettings().rateLimit;
+    return {
+      delayMs: rl?.delayMs ?? 3000,
+      maxCallsBeforePause: rl?.maxCallsBeforePause ?? 10,
+      pauseMs: rl?.pauseMs ?? 10000,
+      maxRetries: rl?.maxRetries ?? 2,
+      backoffStep: rl?.backoffStep ?? 0.5,
+      maxBackoff: rl?.maxBackoff ?? 3.0
+    };
+  }
+
+  /**
    * Enforces minimum interval between consecutive LLM calls to prevent proxy rate limiting.
-   * Uses proxy.rateLimitDelayMs from settings (default 3000ms). Set to 0 to disable.
+   * Uses rateLimit.delayMs from settings multiplied by a backoff multiplier.
+   * Also inserts a longer pause after rateLimit.maxCallsBeforePause consecutive calls.
    */
   private async enforceLLMCallInterval(): Promise<void> {
-    const delayMs = this.settingsManager?.getSettings().proxy?.rateLimitDelayMs ?? 3000;
+    const { delayMs: baseDelayMs, maxCallsBeforePause, pauseMs } = this.getRateLimitSettings();
+    const delayMs = Math.round(baseDelayMs * this._rateLimitBackoffMultiplier);
+
+    // Pause after N consecutive LLM calls to let the proxy's rate limit window reset
+    if (maxCallsBeforePause > 0 && this._llmCallCount >= maxCallsBeforePause) {
+      this.log(`Rate limit pause: ${this._llmCallCount} calls reached, pausing ${pauseMs}ms`);
+      await new Promise(resolve => setTimeout(resolve, pauseMs));
+      this._llmCallCount = 0;
+      return;
+    }
+
     if (delayMs <= 0 || this._lastLLMCallTime === 0) {
       return;
     }
     const elapsed = Date.now() - this._lastLLMCallTime;
     if (elapsed < delayMs) {
       const wait = delayMs - elapsed;
-      this.log(`LLM rate limit: waiting ${wait}ms before next LLM call (elapsed: ${elapsed}ms, minimum: ${delayMs}ms)`);
+      this.log(`LLM rate limit: waiting ${wait}ms before next LLM call (elapsed: ${elapsed}ms, minimum: ${delayMs}ms${this._rateLimitBackoffMultiplier > 1 ? `, backoff: ${this._rateLimitBackoffMultiplier}x` : ''})`);
       await new Promise(resolve => setTimeout(resolve, wait));
+    }
+  }
+
+  /**
+   * Called when an LLM call fails with a rate-limit or server error (502/503/429).
+   * Increases the backoff multiplier to slow down subsequent calls.
+   */
+  private increaseRateLimitBackoff(): void {
+    const { backoffStep, maxBackoff } = this.getRateLimitSettings();
+    const prev = this._rateLimitBackoffMultiplier;
+    this._rateLimitBackoffMultiplier = Math.min(this._rateLimitBackoffMultiplier + backoffStep, maxBackoff);
+    if (this._rateLimitBackoffMultiplier !== prev) {
+      this.log(`Rate limit backoff increased: ${prev}x → ${this._rateLimitBackoffMultiplier}x`);
+    }
+  }
+
+  /**
+   * Called when an LLM call succeeds. Decays the backoff multiplier toward 1x.
+   */
+  private decayRateLimitBackoff(): void {
+    const { backoffStep } = this.getRateLimitSettings();
+    if (this._rateLimitBackoffMultiplier > 1) {
+      const prev = this._rateLimitBackoffMultiplier;
+      this._rateLimitBackoffMultiplier = Math.max(this._rateLimitBackoffMultiplier - backoffStep / 2, 1.0);
+      if (this._rateLimitBackoffMultiplier !== prev) {
+        this.log(`Rate limit backoff decayed: ${prev}x → ${this._rateLimitBackoffMultiplier}x`);
+      }
     }
   }
 
   private async callLLM(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse> {
     await this.enforceLLMCallInterval();
-    const result = await this.llmAdapter.callLLM({
-      modelId: this.config.model.id,
-      provider: this.config.model.provider,
-      contextLength: this.config.model.contextLength,
-      maxOutputTokens: this.config.model.maxOutputTokens,
-      temperature: this.config.model.temperature,
-      topP: this.config.model.topP,
-      thinkingEnabled: this.config.model.thinkingEnabled,
-      searchEnabled: this.config.model.searchEnabled,
-      providerProfile: getProviderProfile(this.config.model.provider),
-      // Per-chat stable session key so the proxy does not reuse sessions across chats.
-      user: this.id,
-      // Per-agent request timeout so a hung proxy surfaces instead of hanging forever.
-      timeoutSeconds: this.config.llm.timeoutSeconds,
-      // Layered prompt parts from config and settings
-      systemPromptTemplate: this.config.systemPromptTemplate,
-      systemPromptRules: this.config.systemPromptRules,
-      prompt: this.settingsManager.getSettings().prompt,
-      modelProfiles: this.settingsManager.getSettings().modelProfiles,
-      providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
-      state: this.stateMachine.state
-    }, messages, tools);
-    this._lastLLMCallTime = Date.now();
-    return result;
+    try {
+      const result = await this.llmAdapter.callLLM({
+        modelId: this.config.model.id,
+        provider: this.config.model.provider,
+        contextLength: this.config.model.contextLength,
+        maxOutputTokens: this.config.model.maxOutputTokens,
+        temperature: this.config.model.temperature,
+        topP: this.config.model.topP,
+        thinkingEnabled: this.config.model.thinkingEnabled,
+        searchEnabled: this.config.model.searchEnabled,
+        providerProfile: getProviderProfile(this.config.model.provider),
+        // Per-chat stable session key so the proxy does not reuse sessions across chats.
+        user: this.id,
+        // Per-agent request timeout so a hung proxy surfaces instead of hanging forever.
+        timeoutSeconds: this.config.llm.timeoutSeconds,
+        // Layered prompt parts from config and settings
+        systemPromptTemplate: this.config.systemPromptTemplate,
+        systemPromptRules: this.config.systemPromptRules,
+        prompt: this.settingsManager.getSettings().prompt,
+        modelProfiles: this.settingsManager.getSettings().modelProfiles,
+        providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
+        state: this.stateMachine.state
+      }, messages, tools);
+      this._lastLLMCallTime = Date.now();
+      this._llmCallCount++;
+      this.decayRateLimitBackoff();
+      return result;
+    } catch (error: any) {
+      if (error?.message && /502|503|429|rate.limit/i.test(error.message)) {
+        this.increaseRateLimitBackoff();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -2674,27 +2775,36 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    */
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
     await this.enforceLLMCallInterval();
-    const result = await this.llmAdapter.callLLMStreaming({
-      modelId: this.config.model.id,
-      provider: this.config.model.provider,
-      contextLength: this.config.model.contextLength,
-      maxOutputTokens: this.config.model.maxOutputTokens,
-      temperature: this.config.model.temperature,
-      topP: this.config.model.topP,
-      thinkingEnabled: this.config.model.thinkingEnabled,
-      searchEnabled: this.config.model.searchEnabled,
-      providerProfile: getProviderProfile(this.config.model.provider),
-      user: this.id,
-      timeoutSeconds: this.config.llm.timeoutSeconds,
-      systemPromptTemplate: this.config.systemPromptTemplate,
-      systemPromptRules: this.config.systemPromptRules,
-      prompt: this.settingsManager.getSettings().prompt,
-      modelProfiles: this.settingsManager.getSettings().modelProfiles,
-      providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
-      state: this.stateMachine.state
-    }, messages, tools);
-    this._lastLLMCallTime = Date.now();
-    return result;
+    try {
+      const result = await this.llmAdapter.callLLMStreaming({
+        modelId: this.config.model.id,
+        provider: this.config.model.provider,
+        contextLength: this.config.model.contextLength,
+        maxOutputTokens: this.config.model.maxOutputTokens,
+        temperature: this.config.model.temperature,
+        topP: this.config.model.topP,
+        thinkingEnabled: this.config.model.thinkingEnabled,
+        searchEnabled: this.config.model.searchEnabled,
+        providerProfile: getProviderProfile(this.config.model.provider),
+        user: this.id,
+        timeoutSeconds: this.config.llm.timeoutSeconds,
+        systemPromptTemplate: this.config.systemPromptTemplate,
+        systemPromptRules: this.config.systemPromptRules,
+        prompt: this.settingsManager.getSettings().prompt,
+        modelProfiles: this.settingsManager.getSettings().modelProfiles,
+        providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
+        state: this.stateMachine.state
+      }, messages, tools);
+      this._lastLLMCallTime = Date.now();
+      this._llmCallCount++;
+      this.decayRateLimitBackoff();
+      return result;
+    } catch (error: any) {
+      if (error?.message && /502|503|429|rate.limit/i.test(error.message)) {
+        this.increaseRateLimitBackoff();
+      }
+      throw error;
+    }
   }
 
   private async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {

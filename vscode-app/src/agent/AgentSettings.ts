@@ -91,7 +91,22 @@ export interface AgentSettings {
   // ===== 3D LLM PROXY =====
   proxy: {
     baseUrl: string;
-    rateLimitDelayMs: number;
+  };
+
+  // ===== RATE LIMITING =====
+  rateLimit: {
+    /** Minimum delay (ms) between consecutive LLM calls. 0 disables. */
+    delayMs: number;
+    /** Max LLM calls before inserting a pause. 0 = no limit. */
+    maxCallsBeforePause: number;
+    /** Pause duration (ms) when maxCallsBeforePause is reached. */
+    pauseMs: number;
+    /** Max retries on 502/429 rate-limit errors before stopping. */
+    maxRetries: number;
+    /** Multiplier increase per rate-limit error (e.g. 0.5 = +50%). */
+    backoffStep: number;
+    /** Maximum backoff multiplier cap. */
+    maxBackoff: number;
   };
   
   // ===== ADVANCED =====
@@ -194,8 +209,16 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   },
 
   proxy: {
-    baseUrl: 'http://localhost:9655',
-    rateLimitDelayMs: 3000
+    baseUrl: 'http://localhost:9655'
+  },
+
+  rateLimit: {
+    delayMs: 3000,
+    maxCallsBeforePause: 10,
+    pauseMs: 10000,
+    maxRetries: 2,
+    backoffStep: 0.5,
+    maxBackoff: 3.0
   },
 
   advanced: {

@@ -338,10 +338,47 @@
                     "default": "http://localhost:9655",
                     "description": "Base URL for 3D LLM (FreeDeepseekAPI) proxy"
                 },
-                "i2vision.3dLlmRateLimitDelayMs": {
+                "i2vision.rateLimitDelayMs": {
                     "type": "number",
                     "default": 3000,
-                    "description": "Delay in milliseconds between consecutive exploration tool calls to prevent rate limiting (0 to disable)"
+                    "minimum": 0,
+                    "maximum": 30000,
+                    "description": "Minimum delay (ms) between consecutive LLM calls to prevent proxy rate limiting (0 to disable)"
+                },
+                "i2vision.rateLimitMaxCallsBeforePause": {
+                    "type": "number",
+                    "default": 10,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Max LLM calls before inserting a longer pause (0 = no pause)"
+                },
+                "i2vision.rateLimitPauseMs": {
+                    "type": "number",
+                    "default": 10000,
+                    "minimum": 1000,
+                    "maximum": 120000,
+                    "description": "Pause duration (ms) when max calls before pause is reached"
+                },
+                "i2vision.rateLimitMaxRetries": {
+                    "type": "number",
+                    "default": 2,
+                    "minimum": 0,
+                    "maximum": 10,
+                    "description": "Max retries on 502/429 rate-limit errors before stopping the agent"
+                },
+                "i2vision.rateLimitBackoffStep": {
+                    "type": "number",
+                    "default": 0.5,
+                    "minimum": 0.1,
+                    "maximum": 2.0,
+                    "description": "Multiplier increase per rate-limit error (0.5 = +50% per error)"
+                },
+                "i2vision.rateLimitMaxBackoff": {
+                    "type": "number",
+                    "default": 3.0,
+                    "minimum": 1.0,
+                    "maximum": 10.0,
+                    "description": "Maximum backoff multiplier cap"
                 },
                 "i2vision.toolCards.perToolConfig": {
                     "type": [

@@ -329,15 +329,6 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 4, placeholder: 'http://localhost:9655' }
   },
   {
-    key: 'provider.3d-llm.rateLimitDelayMs',
-    section: 'Providers',
-    label: '3D LLM Rate Limit Delay (ms)',
-    description: 'Delay between consecutive exploration tool calls to prevent rate limiting (0 to disable)',
-    type: 'number',
-    defaultValue: 3000,
-    ui: { order: 5, placeholder: '3000' }
-  },
-  {
     key: 'mistral.apiKey',
     section: 'Providers',
     label: 'Mistral API Key',
@@ -345,6 +336,78 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     type: 'string',
     defaultValue: '',
     ui: { order: 6, placeholder: 'Your Mistral API key' }
+  },
+
+  // ===== RATE LIMITING =====
+  {
+    key: 'rateLimit.delayMs',
+    section: 'Rate Limiting',
+    label: 'LLM Call Delay (ms)',
+    description: 'Minimum delay between consecutive LLM calls to prevent proxy rate limiting (0 to disable)',
+    type: 'number',
+    defaultValue: 3000,
+    min: 0,
+    max: 30000,
+    step: 500,
+    ui: { order: 1 }
+  },
+  {
+    key: 'rateLimit.maxCallsBeforePause',
+    section: 'Rate Limiting',
+    label: 'Max Calls Before Pause',
+    description: 'Max LLM calls before inserting a longer pause (0 = no pause)',
+    type: 'number',
+    defaultValue: 10,
+    min: 0,
+    max: 100,
+    ui: { order: 2 }
+  },
+  {
+    key: 'rateLimit.pauseMs',
+    section: 'Rate Limiting',
+    label: 'Pause Duration (ms)',
+    description: 'Pause duration when max calls before pause is reached',
+    type: 'number',
+    defaultValue: 10000,
+    min: 1000,
+    max: 120000,
+    step: 1000,
+    ui: { order: 3 }
+  },
+  {
+    key: 'rateLimit.maxRetries',
+    section: 'Rate Limiting',
+    label: 'Max Retries on 502',
+    description: 'Max retries on 502/429 rate-limit errors before stopping the agent',
+    type: 'number',
+    defaultValue: 2,
+    min: 0,
+    max: 10,
+    ui: { order: 4 }
+  },
+  {
+    key: 'rateLimit.backoffStep',
+    section: 'Rate Limiting',
+    label: 'Backoff Step',
+    description: 'Multiplier increase per rate-limit error (0.5 = +50% per error)',
+    type: 'number',
+    defaultValue: 0.5,
+    min: 0.1,
+    max: 2.0,
+    step: 0.1,
+    ui: { order: 5 }
+  },
+  {
+    key: 'rateLimit.maxBackoff',
+    section: 'Rate Limiting',
+    label: 'Max Backoff Multiplier',
+    description: 'Maximum backoff multiplier cap',
+    type: 'number',
+    defaultValue: 3.0,
+    min: 1.0,
+    max: 10.0,
+    step: 0.5,
+    ui: { order: 6 }
   },
 
   // ===== ADVANCED =====

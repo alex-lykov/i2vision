@@ -20,10 +20,9 @@ import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegration';
 import {LLMProviderCapabilities} from '../types/provider-types';
 import {getToolRules, ProviderProfile} from '../providers/ProviderProfile';
 import {Diagnostics} from './AgentBridge.Diagnostics';
-import {PromptBuilder} from './prompt/PromptBuilder';
 import {PromptConfig} from './prompt/PromptConfig';
-import {defaultPromptParts} from './prompt/PromptAssembler';
-import {PromptContext} from './prompt/PromptPart';
+import {assemblePrompt, defaultPromptParts} from './prompt/PromptAssembler';
+import {PromptContext, AssembledPrompt} from './prompt/PromptPart';
 import {AgentState} from './AgentStateMachine';
 
 export interface LLMAdapterConfig {
@@ -206,20 +205,30 @@ export class LLMAdapter {
       hasError: false,
     };
     // Build PromptConfig based on user settings
+    // state-guidance is handled separately (dynamic, injected every call)
+    const stableParts = defaultPromptParts.filter(p => p.id !== 'state-guidance');
     const promptConfig: PromptConfig = {
-      parts: defaultPromptParts.filter(p => {
+      parts: stableParts.filter(p => {
         if (p.id === 'core-rules') return config.prompt?.coreRulesEnabled ?? true;
         if (p.id === 'project-context') return config.prompt?.projectContextEnabled ?? true;
         if (p.id === 'tool-protocol') return config.prompt?.toolProtocolEnabled ?? true;
         return true;
       })
     };
-    const builder = new PromptBuilder(promptConfig);
 
-    const builtPrompt = builder.build(ctx);
-    const sections = builtPrompt.split('\n\n');
-    const systemText = sections[0] || undefined;
-    const firstUserText = sections.slice(1).join('\n\n') || undefined;
+    // Use assemblePrompt directly to get separate buckets — this lets us
+    // inject stable, session, and dynamic parts with appropriate re-injection logic.
+    const assembled: AssembledPrompt = assemblePrompt(ctx, promptConfig.parts);
+    const systemText = assembled.system;
+    // Combine context and firstUser buckets (they both go into the first user message)
+    const contextText = [assembled.firstUser, assembled.context]
+      .filter((s): s is string => !!s && s.trim().length > 0)
+      .join('\n\n') || undefined;
+    // Render state-guidance separately (dynamic, injected every call into system message)
+    const stateGuidancePart = defaultPromptParts.find(p => p.id === 'state-guidance');
+    const stateGuidanceText = stateGuidancePart && stateGuidancePart.include(ctx)
+      ? stateGuidancePart.render(ctx)
+      : undefined;
     // Copy original messages array for manipulation
     // Trim messages to stay within context length before building prompt
     const out: LLMMessage[] = [...messages];
@@ -229,11 +238,10 @@ export class LLMAdapter {
       this.diag.log(`prepareMessages: systemInjected=${this._systemPromptInjected}, toolProtoInjected=${this._toolProtocolInjected}, state=${config.state || 'none'}, injectedParts=[${Array.from(this._injectedParts).join(',')}]`);
       // Debug: log current message roles for visibility
       this.diag.log(`prepareMessages: current roles = ${trimmedMessages.map((m: LLMMessage)=>m.role).join(',')}`);
+      this.diag.log(`prepareMessages: projectContext=${projectContext ? projectContext.substring(0, 80) + '...' : 'undefined'}, isFirstMessage=${messages.length <= 1}, contextText=${contextText ? contextText.substring(0, 80) + '...' : 'undefined'}, stateGuidance=${stateGuidanceText ? stateGuidanceText.substring(0, 60) + '...' : 'none'}, includedParts=[${assembled.includedParts.join(',')}]`);
     }
 
-    // Only inject if not already present (send once, not every turn)
-    // Stable parts (core-rules) are injected once and never re-injected
-    // Session parts (tool-rules, tool-protocol) are injected once and re-injected only if tool set changes
+    // Inject system-level parts (core-rules, tool-rules) — stable/session cache, once
     if (systemText && !this._systemPromptInjected) {
       const existingSystem = trimmedMessages.findIndex(m => m.role === 'system');
       if (existingSystem >= 0) {
@@ -243,17 +251,45 @@ export class LLMAdapter {
       }
       this._systemPromptInjected = true;
       this._injectedParts.add('core-rules');
+      this._injectedParts.add('tool-rules');
     }
 
-    if (firstUserText && !this._toolProtocolInjected) {
+    // Inject context-level parts (project-context, tool-protocol) — stable/session cache, once
+    if (contextText && !this._toolProtocolInjected) {
       const firstUserIdx = trimmedMessages.findIndex(m => m.role === 'user');
       if (firstUserIdx >= 0) {
-        trimmedMessages[firstUserIdx] = { ...trimmedMessages[firstUserIdx], content: `${firstUserText}\n\n${trimmedMessages[firstUserIdx].content}` };
+        trimmedMessages[firstUserIdx] = { ...trimmedMessages[firstUserIdx], content: `${contextText}\n\n${trimmedMessages[firstUserIdx].content}` };
       } else {
-        trimmedMessages.push({ role: 'user', content: firstUserText });
+        trimmedMessages.push({ role: 'user', content: contextText });
       }
       this._toolProtocolInjected = true;
       this._injectedParts.add('tool-protocol');
+      this._injectedParts.add('project-context');
+    }
+
+    // Inject state-guidance (dynamic) — every call, appended to system message.
+    // Replace any previous state-guidance section to avoid accumulation.
+    if (stateGuidanceText) {
+      const systemIdx = trimmedMessages.findIndex(m => m.role === 'system');
+      if (systemIdx >= 0) {
+        let systemContent = trimmedMessages[systemIdx].content;
+        // Remove previous state-guidance section if present
+        const guidanceMarker = '## CURRENT PHASE:';
+        const markerIdx = systemContent.indexOf(guidanceMarker);
+        if (markerIdx >= 0) {
+          // Find the end: either the next ## section header at line start, or end of string
+          const afterMarker = systemContent.slice(markerIdx);
+          const nextHeaderMatch = afterMarker.match(/\n## [A-Z]/);
+          if (nextHeaderMatch && nextHeaderMatch.index !== undefined) {
+            systemContent = systemContent.slice(0, markerIdx) + systemContent.slice(markerIdx + nextHeaderMatch.index);
+          } else {
+            systemContent = systemContent.slice(0, markerIdx);
+          }
+          systemContent = systemContent.trimEnd();
+        }
+        trimmedMessages[systemIdx] = { ...trimmedMessages[systemIdx], content: `${systemContent}\n\n${stateGuidanceText}` };
+      }
+      this._injectedParts.add('state-guidance');
     }
 
     return this.compactToolTurnMessages(trimmedMessages);

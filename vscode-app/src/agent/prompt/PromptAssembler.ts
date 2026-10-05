@@ -6,6 +6,7 @@
  */
 
 import {AssembledPrompt, PromptContext, PromptPart, PromptPlacement} from './PromptPart';
+import {AgentState} from '../AgentStateMachine';
 
 function joinNonEmpty(parts: string[]): string | undefined {
   const filtered = parts.filter(p => p && p.trim().length > 0);
@@ -106,7 +107,44 @@ export const toolRulesPart: PromptPart = {
   },
 };
 
+/**
+ * State-aware guidance: provides short, phase-specific instructions that change
+ * with the agent's current state machine phase. This is a dynamic part (re-injected
+ * every call) so the model always knows what phase it's in and what's expected.
+ *
+ * Uses 'system' placement so it can be appended to the system message on every call
+ * without interfering with the context-level parts (project-context, tool-protocol).
+ */
+export const stateGuidancePart: PromptPart = {
+  id: 'state-guidance',
+  priority: 5,
+  placement: 'system',
+  cache: 'dynamic',
+  include(ctx: PromptContext): boolean {
+    return !!ctx.state && ctx.state !== AgentState.IDLE && ctx.state !== AgentState.COMPLETE;
+  },
+  render(ctx: PromptContext): string {
+    const state = ctx.state!;
+    const guidance: Record<string, string> = {
+      [AgentState.INTENT]: '## CURRENT PHASE: INTENT\nAnalyze the user\'s request and determine the task type. Respond concisely.',
+      [AgentState.REASONING]: '## CURRENT PHASE: REASONING\nYou are analyzing the problem. Use read-only tools to explore the codebase. After at most 2 turns, you MUST either call tools or describe your plan. Do NOT keep producing text-only responses.',
+      [AgentState.PLANNING]: '## CURRENT PHASE: PLANNING\nFormulate a concrete action plan. Call tools to execute it. Do NOT produce more than 1 turn of planning text.',
+      [AgentState.ACTION]: '## CURRENT PHASE: ACTION\nExecute the planned actions by calling tools. Do NOT respond with text only — you must call at least one tool.',
+      [AgentState.PLAN]: '## CURRENT PHASE: PLAN\nReview and finalize your plan, then call tools to execute it.',
+      [AgentState.CONSTRAINTS]: '## CURRENT PHASE: CONSTRAINTS\nValidating tool call constraints before execution.',
+      [AgentState.SEQUENCE]: '## CURRENT PHASE: SEQUENCE\nOptimizing tool execution sequence.',
+      [AgentState.EXECUTE]: '## CURRENT PHASE: EXECUTE\nExecuting tool calls.',
+      [AgentState.VERIFY]: '## CURRENT PHASE: VERIFY\nVerify the results of your actions. If the task is complete, provide a summary. If more work is needed, call additional tools.',
+      [AgentState.BELIEF_REVISION]: '## CURRENT PHASE: BELIEF REVISION\nReassess your approach based on tool results and adjust your plan.',
+      [AgentState.FAILED]: '## CURRENT PHASE: FAILED\nThe task has failed. Provide an explanation of what went wrong.',
+      [AgentState.PAUSED]: '## CURRENT PHASE: PAUSED\nThe task is paused.',
+    };
+    return guidance[state] || '';
+  },
+};
+
 export const defaultPromptParts: PromptPart[] = [
+  stateGuidancePart,
   coreRulesPart,
   projectContextPart,
   taskContextPart,

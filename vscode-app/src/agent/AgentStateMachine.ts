@@ -538,16 +538,17 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-  // REASONING → PLANNING (max 2 reasoning turns reached, force planning)
-  { 
-    from: AgentState.REASONING, 
-    to: AgentState.PLANNING, 
-    event: AgentEvent.PLAN_ONLY,
-    guard: (ctx) => ctx.consecutiveReasoning >= 2,
-    description: 'Max reasoning turns reached, forcing planning phase',
-    action: (ctx) => ({ 
-      consecutiveReasoning: 0,
-      consecutivePlanning: 1,
+  // REASONING → REASONING (text-only during reasoning, track as another reasoning turn)
+  // This prevents the infinite loop where TEXT_ONLY had no transition from REASONING,
+  // freezing all counters and leaving the agent stuck forever.
+  {
+    from: AgentState.REASONING,
+    to: AgentState.REASONING,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Text-only during reasoning, tracking as reasoning turn',
+    action: (ctx) => ({
+      consecutiveReasoning: ctx.consecutiveReasoning + 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
   
@@ -1274,7 +1275,11 @@ export class AgentStateMachine {
     const isReasoning = hasReasoningLanguage && trimmed.length > 100;
 
     // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING
-    if (context.consecutiveReasoning >= 2 && isReasoning) {
+    // regardless of whether the text matches reasoning language patterns.
+    // Previously required isReasoning to be true, which let short/non-reasoning text
+    // fall through to TEXT_ONLY — and with no REASONING+TEXT_ONLY transition, the agent
+    // looped forever with frozen counters.
+    if (context.consecutiveReasoning >= 2) {
       return AgentEvent.PLAN_ONLY;
     }
 

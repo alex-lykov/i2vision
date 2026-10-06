@@ -180,7 +180,7 @@ export class LLMAdapter {
       : (modelProfile?.coreRulesText || promptCfg?.coreRulesText || (config.systemPromptRules?.rules || []).join('\n') || config.systemPromptTemplate || '');
     const projectContext = promptCfg?.projectContextEnabled === false
       ? undefined
-      : (modelProfile?.projectContextText || config.projectContext || promptCfg?.projectContextText);
+      : ([config.projectContext, modelProfile?.projectContextText || promptCfg?.projectContextText].filter(Boolean).join('\n\n') || undefined);
     const toolProtocolEnabled = modelProfile?.toolProtocolEnabled ?? promptCfg?.toolProtocolEnabled;
     const toolProtocol = toolProtocolEnabled === false
       ? ''

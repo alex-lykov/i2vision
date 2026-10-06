@@ -288,6 +288,9 @@ export class LLMAdapter {
           systemContent = systemContent.trimEnd();
         }
         trimmedMessages[systemIdx] = { ...trimmedMessages[systemIdx], content: `${systemContent}\n\n${stateGuidanceText}` };
+      } else {
+        // No system message exists — create one with just the state guidance
+        trimmedMessages.unshift({ role: 'system', content: stateGuidanceText });
       }
       this._injectedParts.add('state-guidance');
     }

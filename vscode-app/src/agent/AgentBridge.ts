@@ -1765,6 +1765,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               messages.push({ role: 'user', content: this._lastUserInput });
             }
             this.log(`Rebuilt messages: ${messages.length} items (system + original user task)`);
+
+            // Reset LLMAdapter injection flags so prompt parts (core-rules, tool-protocol,
+            // project-context) are re-injected into the rebuilt messages.
+            if (this.llmAdapter) this.llmAdapter.resetPromptInjectionFlags();
             
             // Reset forceActionMode after context rebuild — the model starts fresh
             this._forceActionMode = false;

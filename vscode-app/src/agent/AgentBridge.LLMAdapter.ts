@@ -255,7 +255,7 @@ export class LLMAdapter {
     }
 
     // Inject context-level parts (project-context, tool-protocol) — stable/session cache, once
-    if (contextText && !this._toolProtocolInjected) {
+    if (contextText && !this._injectedParts.has('project-context')) {
       const firstUserIdx = trimmedMessages.findIndex(m => m.role === 'user');
       if (firstUserIdx >= 0) {
         trimmedMessages[firstUserIdx] = { ...trimmedMessages[firstUserIdx], content: `${contextText}\n\n${trimmedMessages[firstUserIdx].content}` };

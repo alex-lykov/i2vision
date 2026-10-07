@@ -69,6 +69,31 @@ Keep every edit consistent with it.
 <goal.md contents>
 ```
 
+## Known gaps / TODO
+
+> Status: review of the current `ProjectContextProvider` + `AgentBridge`
+> prompt-assembly wiring (analysis only, no code changes yet).
+
+- [ ] **Truncation marker** — `loadProjectContext` caps reads at 16 KB
+  (`DEFAULT_MAX_BYTES`) and `tryReadFirst` silently drops the remainder.
+  When `agentsMd` (or `goal`) hits the cap, append an explicit
+  `[... truncated at 16KB ...]` marker so the model knows the context is
+  incomplete instead of treating a partial file as the whole truth.
+- [ ] **Cache invalidation** — `AgentBridge.getProjectContext()` caches the
+  rendered block (see `AgentBridge.ts` L183 / L~2606). Editing `AGENTS.md`,
+  `agents.md`, or `.i2vision/goal.md` mid-session keeps serving the stale
+  block. Register a `vscode.workspace.createFileSystemWatcher` for those
+  paths and bust the cache on change/create/delete.
+- [ ] **Deduplicate injection** — `projectContext` is injected at two call
+  sites (`AgentBridge.ts` L2854 and L2894). Confirm the two prompt templates
+  never run for the same turn; if they can, guard against double-injection.
+- [ ] **Authority ordering** — the block is labelled "always authoritative",
+  but positional precedence matters. Verify the PROJECT CONTEXT block is
+  emitted **after** phase/behavioural rules (and after the goal section) so
+  AGENTS.md genuinely wins on conflict. Document the final ordering here.
+- [ ] **Authority contract test** — add a check that a rule stated only in
+  `AGENTS.md` overrides a conflicting generic default in the provider YAML.
+
 ## Integration points
 
 ### 1. `ProviderPromptBuilder` (recommended, primary path)

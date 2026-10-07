@@ -1046,22 +1046,19 @@ export class AgentBridge {
         return false;
       });
       
-      // MESSAGE BLOAT PREVENTION: If we have too many messages, keep only the last N tool results
-      // This prevents rate limit issues from large message arrays
+      // MESSAGE BLOAT PREVENTION: If we have too many messages, keep only recent ones
+      // preserving turn interleaving (assistant↔tool-result pairs must stay together).
+      // Grouping by role destroys the association between an "Executed:" assistant message
+      // and its corresponding tool results, causing the model to see mismatched results.
       const MAX_MESSAGES = 12;
       if (messages.length > MAX_MESSAGES) {
         const systemMsg = messages.find(m => m.role === 'system');
-        const userMsgs = messages.filter(m => m.role === 'user' && !m._isNudge);
-        const assistantMsgs = messages.filter(m => m.role === 'assistant');
-        const toolMsgs = messages.filter(m => m.role === 'tool');
-        
-        // Keep system, last 2 user, last 2 assistant, last 4 tool results
-        const recentUserMsgs = userMsgs.slice(-2);
-        const recentAssistantMsgs = assistantMsgs.slice(-2);
-        const recentToolMsgs = toolMsgs.slice(-4);
-        
-        messages = [systemMsg, ...recentUserMsgs, ...recentAssistantMsgs, ...recentToolMsgs].filter(m => m !== undefined);
-        this.log(`Message bloat prevention: trimmed to ${messages.length} messages`);
+        const nonSystemMsgs = messages.filter(m => m.role !== 'system');
+        // Keep the last MAX_MESSAGES-1 non-system messages (preserving their order)
+        // plus the system message at the front.
+        const recentMsgs = nonSystemMsgs.slice(-(MAX_MESSAGES - 1));
+        messages = [systemMsg, ...recentMsgs].filter(m => m !== undefined);
+        this.log(`Message bloat prevention: trimmed to ${messages.length} messages (preserving turn order)`);
       }
       
       this.stateMachine.incrementIteration();
@@ -2067,6 +2064,9 @@ Do NOT call ${loopTool} again with similar arguments.`;
       // STATE: EXECUTE - Execute tools
       this.stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       const currentIterationToolCalls: ToolCall[] = [];
+      // Record the message array length before tool execution so we can insert
+      // the assistant "Executed:" message BEFORE the tool results (standard ordering).
+      const preToolExecutionLength = messages.length;
 
       for (const toolCall of streamingToolCalls) {
         const startTime = Date.now();
@@ -2380,7 +2380,14 @@ Example:
         assistantContent = 'No tool calls.';
       }
       
-      messages.push({ role: 'assistant', content: assistantContent || '' });
+      // Insert the assistant "Executed:" message BEFORE the tool results (at the
+      // position recorded before the tool execution loop started) to maintain the
+      // standard assistant→tool-result ordering that providers expect.
+      if (currentIterationToolCalls.length > 0) {
+        messages.splice(preToolExecutionLength, 0, { role: 'assistant', content: assistantContent || '' });
+      } else {
+        messages.push({ role: 'assistant', content: assistantContent || '' });
+      }
 
       // Record tool calls in history for pattern detection
       if (currentIterationToolCalls.length > 0) {

@@ -301,8 +301,13 @@ export class LLMAdapter {
   /**
    * When the conversation contains tool results, reduce the outgoing messages to the
    * minimal tool-response turn: system, first user, the assistant message that requested
-   * the tool, and the tool-result messages. This prevents re-sending the full chat
-   * history (and all prompt parts) after every tool call.
+   * the tool, and only the tool-result messages belonging to that same turn.
+   * This prevents re-sending the full chat history (and all prompt parts) after every tool call.
+   *
+   * CRITICAL: Only the tool results from the MOST RECENT tool-turn are kept.
+   * Older tool results from previous iterations are dropped to avoid mixing
+   * results from different assistant turns (which confuses the model about
+   * which results correspond to which tool calls).
    */
   compactToolTurnMessages(messages: LLMMessage[]): LLMMessage[] {
     const hasToolResult = messages.some(m => m.role === 'tool');
@@ -316,17 +321,26 @@ export class LLMAdapter {
         m.content.startsWith('Executed:')
       )
     );
-    const toolResults = messages.filter(m => m.role === 'tool');
+    if (!lastAssistantToolCall) return messages;
+
+    // Find the index of the last assistant tool-call message in the original array
+    const lastAssistantIdx = messages.findIndex(m => m === lastAssistantToolCall);
+
+    // Only keep tool results that come AFTER the last assistant tool-call message
+    // (these are the results from the current/most-recent tool turn)
+    const currentTurnToolResults = messages.filter(
+      (m, i) => m.role === 'tool' && i > lastAssistantIdx
+    );
+
+    // If no tool results after the last assistant, nothing to compact
+    if (currentTurnToolResults.length === 0) return messages;
 
     // Find the user message that triggered the assistant tool‑call request (the one just before the assistant)
     let precedingUser: LLMMessage | undefined;
-    if (lastAssistantToolCall) {
-      const idx = messages.findIndex(m => m === lastAssistantToolCall);
-      for (let i = idx - 1; i >= 0; i--) {
-        if (messages[i].role === 'user') {
-          precedingUser = messages[i];
-          break;
-        }
+    for (let i = lastAssistantIdx - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        precedingUser = messages[i];
+        break;
       }
     }
 
@@ -337,9 +351,9 @@ export class LLMAdapter {
     // Preserve the user message that led to the tool call
     if (precedingUser) compacted.push(precedingUser);
     // Preserve the assistant request that contains the tool_calls
-    if (lastAssistantToolCall) compacted.push(lastAssistantToolCall);
-    // Finally add the tool result messages
-    compacted.push(...toolResults);
+    compacted.push(lastAssistantToolCall);
+    // Add only the tool results from the current turn (after the last assistant message)
+    compacted.push(...currentTurnToolResults);
 
     return compacted;
   }

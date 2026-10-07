@@ -328,6 +328,7 @@ export class AgentBridge {
 
     this.workspaceRoot = workspaceRoot;
     this.extensionRoot = extensionRoot;
+    this.registerProjectContextWatcher();
     this.settingsManager = settingsManager!;
     this.configLoader = configLoader ?? new ProviderPromptConfigLoader(extensionRoot);
 
@@ -2611,6 +2612,27 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this._projectContextBlock = getProjectContextBlock(this.workspaceRoot) || '';
     }
     return this._projectContextBlock || undefined;
+  }
+
+  /**
+   * Watch the project-context files (AGENTS.md / agents.md / .i2vision/goal.md).
+   * When any of them is created, changed, or deleted mid-session, bust the
+   * cached project-context block so the next LLM call reads fresh content.
+   */
+  private registerProjectContextWatcher(): void {
+    const pattern = new vscode.RelativePattern(
+      vscode.Uri.file(this.workspaceRoot),
+      '{AGENTS.md,agents.md,.i2vision/goal.md}',
+    );
+    const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+    const invalidate = (uri: vscode.Uri) => {
+      this._projectContextBlock = undefined;
+      this.log('Project context invalidated (' + uri.fsPath + '); will reload on next turn');
+    };
+    watcher.onDidChange(invalidate);
+    watcher.onDidCreate(invalidate);
+    watcher.onDidDelete(invalidate);
+    this.disposables.push(watcher);
   }
 
   /**

@@ -2217,7 +2217,8 @@ Do NOT call ${loopTool} again with similar arguments.`;
         // OPTIMIZATION #2: Smart search strategy - narrow patterns after MANY_RESULTS
         // When search_files returns too many results, guide the agent to use more specific patterns
         if (toolCall.name === 'search_files' && toolResult?.error === 'MANY_RESULTS') {
-          const originalPattern = toolCall.arguments.pattern;
+          const originalPattern = toolCall.arguments?.pattern || toolCall.arguments?.query;
+          if (!originalPattern || typeof originalPattern !== 'string') continue;
           const pipeCount = (originalPattern.match(/\|/g) || []).length;
           
           if (pipeCount >= 1) {

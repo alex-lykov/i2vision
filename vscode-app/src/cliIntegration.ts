@@ -849,6 +849,10 @@ export class CLI {
   }
 
   async searchFiles(pattern: string, dirPath?: string): Promise<SearchResult[]> {
+    if (!pattern || typeof pattern !== 'string') {
+      this.log(`Searching: ${pattern} (invalid pattern, returning empty)`);
+      return [];
+    }
     this.log(`Searching: ${pattern}`);
     let searchDir = dirPath || this.workspaceRoot || process.cwd();
 

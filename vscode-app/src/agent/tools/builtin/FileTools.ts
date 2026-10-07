@@ -179,7 +179,13 @@ export const fileTools: ToolDefinition[] = [
       required: ['pattern']
     },
     async handler(args, ctx) {
-      const pattern = args.pattern;
+      const pattern = args.pattern || args.query;
+      if (!pattern || typeof pattern !== 'string') {
+        return {
+          result: 'Error: search_files requires a "pattern" parameter (string). Usage: search_files({"pattern":"regex_to_search","path":"optional_dir"})',
+          error: 'INVALID_ARGS'
+        };
+      }
       const searchPath = args.path ? ctx.resolvePath(args.path) : undefined;
       
       const results = await ctx.searchFiles(pattern, searchPath);

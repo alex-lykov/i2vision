@@ -80,6 +80,17 @@ export class LLMAdapter {
   private _toolProtocolInjected: boolean = false;
   /** Tracks injected part IDs by cache level for principled re-injection control */
   private _injectedParts: Set<string> = new Set();
+  /**
+   * Last context block injected into the first user message. Used to detect
+   * content changes (e.g. AGENTS.md edited mid-session) and to strip the
+   * previous copy before re-injecting, so refresh is idempotent (replace),
+   * never additive (duplicate).
+   */
+  private _lastInjectedContextText?: string;
+
+  /** Stable delimiters around the injected project-context block. */
+  private static readonly CONTEXT_BLOCK_BEGIN = '<!-- i2vision:project-context:begin -->';
+  private static readonly CONTEXT_BLOCK_END = '<!-- i2vision:project-context:end -->';
 
   /** Reset injection flags – called when a fresh conversation starts */
   resetPromptInjectionFlags(): void {

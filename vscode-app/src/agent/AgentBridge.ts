@@ -2760,7 +2760,21 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
             else args[pName] = pValue;
           }
           toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args });
-          this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
+          // Unwrap double-encoded args produced by the DSML parser:
+    // {"arguments":"{\"pattern\":\"x\"}"}  ->  {pattern:"x"}
+    // Without this, tool handlers see undefined params and the downstream
+    // error-serialization path can throw on .replace(undefined).
+    if (args && typeof args === 'object' && typeof (args as any).arguments === 'string') {
+      try {
+        const unwrapped = JSON.parse((args as any).arguments);
+        if (unwrapped && typeof unwrapped === 'object' && !Array.isArray(unwrapped)) {
+          args = unwrapped as any;
+        }
+      } catch {
+        // Not valid JSON — keep the original args untouched.
+      }
+    }
+    this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
         } catch (e: any) {}
       }
     }

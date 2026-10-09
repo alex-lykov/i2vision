@@ -689,7 +689,7 @@ export class AgentBridge {
     }
 
     // Force action mode overrides state machine filter (kept for session state compatibility)
-    if (this._forceActionMode) {
+    if (this._forceActionMode && stateFilter !== 'read_only') {
       toolFilter = 'action_only';
     }
 
@@ -1108,7 +1108,19 @@ export class AgentBridge {
         return;
       }
       
-      // Check for stuck states
+      // TERMINAL STATE CHECK: If the state machine is in a terminal state (FAILED),
+      // break out of the loop instead of continuing to call the LLM.
+      // Hard stops dispatch MAX_ITERATIONS → FAILED, but then `continue` keeps
+      // the loop running, causing repeated LLM calls that re-trigger the same
+      // detection logic in an infinite cycle.
+      if (this.stateMachine.state === AgentState.FAILED) {
+        this.log(`Agent stopped: State machine is in FAILED state after hard stop`, 'info');
+        if (options.streaming) {
+          yield { type: 'text', text: `❌ Task failed: session terminated due to repeated issues.`, timestamp: Date.now() };
+          yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+        }
+        return;
+      }
       if (this.stateMachine.isPlanLoopStuck()) {
         this.log('Plan loop detected - forcing tool usage');
         this._strategyRotationCount++;
@@ -1329,8 +1341,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // UNIFIED MESSAGE PREPARATION: Apply compactToolTurnMessages to reduce
       // conversation history to the minimal tool-response turn before ANY LLM call.
       // This ensures both streaming and non-streaming paths send the same compacted messages.
+      // Only compact when message count is growing large — compacting on every call
+      // destroys conversation context prematurely (11→3 messages loses all prior turns).
       const hasToolResults = messages.some(m => m.role === 'tool');
-      if (hasToolResults) {
+      const MSG_COMPACT_THRESHOLD = 16; // Only compact above this to preserve context
+      if (hasToolResults && messages.length > MSG_COMPACT_THRESHOLD) {
         const compacted = this.llmAdapter.compactToolTurnMessages(messages);
         if (compacted.length < messages.length) {
           this.log(`[MSG COMPACT] ${messages.length} → ${compacted.length} messages (tool turn compaction)`);
@@ -2774,7 +2789,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         try {
           const toolName = match[1];
           const paramBlock = match[2];
-          const args: Record<string, any> = {};
+          let args: Record<string, any> = {};
           const paramPattern = /<\｜\｜DSML\｜\｜\s*parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/\｜\｜DSML\｜\｜\s*parameter>/g;
           let pMatch;
           while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
@@ -3005,7 +3020,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
   
   /**
-   * Detect learned helplessness - when model claims tools are broken but history shows success
+   * Detect learned helplessness - when model claims tools are broken but the
+   * MOST RECENT tool results actually succeeded. Only triggers when the last
+   * tool results in the conversation are all successful — if any recent tool
+   * result contains an error, the model's failure claim may be legitimate.
    */
   private _detectLearnedHelplessness(responseText: string, messages: LLMMessage[]): boolean {
     const failurePatterns = [
@@ -3020,18 +3038,42 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     const hasFailureClaim = failurePatterns.some(pattern => pattern.test(responseText));
     if (!hasFailureClaim) return false;
     
-    // Check conversation history for successful tool results
-    const hasSuccessfulToolResult = messages.some(m => 
-      m.role === 'tool' && 
-      m.content && 
-      m.content.length > 0 && 
+    // Check the MOST RECENT tool results (trailing tool messages in the array).
+    // If any of them contain errors, the model's failure claim is legitimate.
+    const toolMessages = messages.filter(m => m.role === 'tool');
+    if (toolMessages.length === 0) return false;
+    
+    // Look at the last group of consecutive tool messages (the current turn's results)
+    const recentToolResults = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'tool') {
+        recentToolResults.unshift(messages[i]);
+      } else {
+        break;
+      }
+    }
+    
+    if (recentToolResults.length === 0) return false;
+    
+    // If ANY recent tool result has an error, the model may be legitimately
+    // reporting a failure — do NOT flag as learned helplessness.
+    const hasRecentError = recentToolResults.some(m =>
+      m.content.startsWith('Error:') ||
+      m.content.includes('failed') ||
+      m.content.includes('Command failed') ||
+      m.content.includes('exit code')
+    );
+    if (hasRecentError) return false;
+    
+    // All recent tool results are successful — model's failure claim is false.
+    const hasSuccessfulToolResult = recentToolResults.some(m =>
+      m.content && m.content.length > 0 &&
       !m.content.startsWith('Error:') &&
       !m.content.includes('empty') &&
       !m.content.includes('failed')
     );
     
-    // False claim if model says tools failed but history shows success
-    return hasFailureClaim && hasSuccessfulToolResult;
+    return hasSuccessfulToolResult;
   }
 
   /**

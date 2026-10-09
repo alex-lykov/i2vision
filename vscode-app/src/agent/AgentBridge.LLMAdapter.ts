@@ -306,7 +306,13 @@ export class LLMAdapter {
       this._injectedParts.add('state-guidance');
     }
 
-    return this.compactToolTurnMessages(trimmedMessages);
+    // Only compact when message count is large to preserve conversation context.
+    // Compacting on every call destroys intermediate turns (11→3 messages).
+    const MSG_COMPACT_THRESHOLD = 16;
+    if (trimmedMessages.length > MSG_COMPACT_THRESHOLD) {
+      return this.compactToolTurnMessages(trimmedMessages);
+    }
+    return trimmedMessages;
   }
 
   /**

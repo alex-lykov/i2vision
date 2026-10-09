@@ -134,7 +134,14 @@ export class ToolPipeline {
         resolvePath: (p: string) => this.host.resolvePath(p),
         runCommand: (cmd: string, timeout: number, cwd?: string) => {
           const { exec } = require('child_process');
-          const opts: any = { timeout: timeout > 0 ? timeout : undefined };
+          const opts: any = {
+            timeout: timeout > 0 ? timeout : undefined,
+            // Use PowerShell on Windows to match the && → ; rewriting done in
+            // TerminalTools.ts and to support $(), pipes, and other PowerShell syntax.
+            // Without this, exec defaults to cmd.exe where ; is not a command separator
+            // and $() is not supported, causing compound commands to fail with exit 255.
+            shell: process.platform === 'win32' ? 'powershell.exe' : undefined
+          };
           if (cwd) opts.cwd = cwd;
           return new Promise<any>((resolve, reject) => {
             const child = exec(cmd, opts, (error: any, stdout: string, stderr: string) => {

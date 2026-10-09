@@ -1758,7 +1758,33 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
             // Rebuild messages: keep system prompt + original user task, drop everything else.
             const systemPrompt = messages.find(m => m.role === 'system');
+
+            // Step D2: preserve a compact summary of actions already taken so the
+            // rebuilt context does not lose all progress (prevents the model from
+            // repeating the identical reads/searches after a reset).
+            const priorActions: string[] = [];
+            for (const m of messages) {
+              const anyM = m as any;
+              if (m.role === 'assistant' && Array.isArray(anyM.tool_calls)) {
+                for (const tc of anyM.tool_calls) {
+                  const name = tc?.function?.name ?? tc?.name ?? 'tool';
+                  priorActions.push('  - called ' + name);
+                }
+              } else if (m.role === 'tool') {
+                const c = typeof m.content === 'string' ? m.content : '';
+                const preview = c.slice(0, 120).replace(/\s+/g, ' ');
+                if (preview) priorActions.push('    -> ' + preview);
+              }
+            }
             messages = systemPrompt ? [systemPrompt] : [];
+            if (priorActions.length > 0) {
+              messages.push({
+                role: 'system',
+                content:
+                  'ACTIONS ALREADY TAKEN THIS SESSION (do NOT repeat these; continue from here):\n' +
+                  priorActions.slice(-12).join('\n'),
+              });
+            }
             if (this._lastUserInput) {
               messages.push({ role: 'user', content: this._lastUserInput });
             }

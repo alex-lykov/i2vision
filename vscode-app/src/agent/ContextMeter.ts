@@ -109,8 +109,8 @@ const DEFAULT_LIMITS: Record<string, ProviderLimits> = {
   },
   '3d-llm': {
     maxContextTokens: 64000,       // DeepSeek V3 context
-    maxMessages: 100,              // Auto-reset at 100 messages
-    sessionTtlMs: 2 * 60 * 60 * 1000, // 2 hours
+    maxMessages: Infinity,         // AgentBridge has its own message bloat prevention + compaction
+    sessionTtlMs: Infinity,        // Proxy manages its own session lifetime
     maxPromptChars: 80000,         // DEEPSEEK_MAX_PROMPT_CHARS
   },
 };

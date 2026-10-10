@@ -402,6 +402,7 @@ export class AgentBridge {
       config: self.config,
       get _forceActionMode() { return self._forceActionMode; },
       set _forceActionMode(v: boolean) { self._forceActionMode = v; },
+      getCurrentAgentState: () => self.stateMachine.state,
       get _hasCheckedRunningServers() { return self._hasCheckedRunningServers; },
       set _hasCheckedRunningServers(v: boolean) { self._hasCheckedRunningServers = v; },
       _readFileCount: self._readFileCount,
@@ -1257,11 +1258,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       if (tokenUsagePercent > 50) {
         this.log(`Token usage: ${estimatedTokens.toLocaleString()} / ${this.config.model.contextLength.toLocaleString()} (${tokenUsagePercent.toFixed(1)}%) [${meterSummary.status}]`);
       }
-      // Use ContextMeter.isNearLimit() when real token data exists, otherwise use estimate
-      const shouldTrim = meterSummary.tokens.used > 0
-        ? this._contextMeter.isNearLimit(80)
+      // Only trim based on TOKEN usage, not message count or TTL.
+      // isNearLimit() ORs all three metrics, which causes false "token warning"
+      // when message count or TTL exceeds 80% but tokens are at 1-2%.
+      const tokenNearLimit = meterSummary.tokens.used > 0
+        ? meterSummary.tokens.percentage >= 80
         : estimatedTokens > this.config.model.contextLength * 0.8;
-      if (shouldTrim) {
+      if (tokenNearLimit) {
         this.log(`Token warning: ${estimatedTokens} exceeds 80% of context window - summarizing old messages`);
         const trimmedMessages = await this.trimMessagesToBudget(messages, 0.75);
         if (trimmedMessages.length < messages.length) {
@@ -2347,28 +2350,28 @@ Reset your approach completely. If unsure, ask for clarification.`;
         // AUTO-EXPLORE: Track failed searches and guide agent to explore directories
         // SIMILAR SEARCH DETECTION: Detect variant patterns of previous searches
         if (toolCall.name === 'search_files') {
-          const searchPattern = toolCall.arguments.pattern;
-          
-          // Check for similar search patterns (variants of previous searches)
-          const similarPattern = this.findSimilarSearch(searchPattern);
-          if (similarPattern) {
-            const similarSearchMessage = `[AUTO] You've already searched for a similar pattern ("${similarPattern}"). The results won't change. Read the files you found instead of searching again with a slightly different pattern.`;
-            messages.push({
-              role: 'tool',
-              content: similarSearchMessage,
-              tool_call_id: `auto_similar_${Date.now()}`,
-              _isAuto: true
-            });
-            this.log(`Similar search detected: "${searchPattern}" is similar to previous "${similarPattern}"`);
-          }
-          
-          // Record this search pattern for future detection
-          this.recordSearchPattern(searchPattern);
-          
-          // Check if search returned no results
-          if (toolResult?.result && toolResult.result.includes('No files found')) {
-            this.searchPatternCache.failedSearchCount++;
-            this.searchPatternCache.lastSearchPattern = searchPattern;
+          const searchPattern = toolCall.arguments?.pattern || toolCall.arguments?.query;
+          if (searchPattern && typeof searchPattern === 'string') {
+            // Check for similar search patterns (variants of previous searches)
+            const similarPattern = this.findSimilarSearch(searchPattern);
+            if (similarPattern) {
+              const similarSearchMessage = `[AUTO] You've already searched for a similar pattern ("${similarPattern}"). The results won't change. Read the files you found instead of searching again with a slightly different pattern.`;
+              messages.push({
+                role: 'tool',
+                content: similarSearchMessage,
+                tool_call_id: `auto_similar_${Date.now()}`,
+                _isAuto: true
+              });
+              this.log(`Similar search detected: "${searchPattern}" is similar to previous "${similarPattern}"`);
+            }
+            
+            // Record this search pattern for future detection
+            this.recordSearchPattern(searchPattern);
+            
+            // Check if search returned no results
+            if (toolResult?.result && toolResult.result.includes('No files found')) {
+              this.searchPatternCache.failedSearchCount++;
+              this.searchPatternCache.lastSearchPattern = searchPattern;
             
             // First failed search - use domain knowledge to guide exploration
             if (this.searchPatternCache.failedSearchCount === 1) {
@@ -2410,6 +2413,7 @@ Example:
             this.searchPatternCache.failedSearchCount = 0;
             this.searchPatternCache.lastSearchPattern = null;
           }
+          } // end if (searchPattern valid)
         }
       }
 
@@ -2501,7 +2505,13 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
       // Action tasks get a lower limit and nudges toward taking action.
       const explorationHardLimit = isExplorationTask ? 30 : 5;
       const explorationNudgeThreshold = isExplorationTask ? 15 : 3;
-      const nudgeExplorationTools = ['list_directory', 'read_file', 'search_files', 'get_file_context', 'git_status', 'git_diff', 'git_log', 'git_branch'];
+      // Use the EXPLORATION_TOOLS constant from AgentStateMachine as the single
+      // source of truth. Git read-only tools (git_status, git_diff, git_log,
+      // git_branch) are also exploration — they read state without mutating.
+      // run_terminal is included because the model uses it for exploration
+      // (echo, dir, cat, type) — without it, run_terminal calls are invisible
+      // to the exploration counter, allowing infinite terminal stalling.
+      const nudgeExplorationTools = [...EXPLORATION_TOOLS, 'git_status', 'git_diff', 'git_log', 'git_branch', 'run_terminal'];
       const currentCallIsAllExploration = currentIterationToolCalls.length > 0 &&
         currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
 

@@ -162,14 +162,73 @@ export enum AgentEvent {
   RETRY = 'RETRY',
 }
 
-/** Tools that mutate files — the only tools that reset text-only violation counters */
-export const ACTION_TOOLS = ['apply_edits', 'write_file', 'git_commit'];
+/** Tools that mutate files or execute builds — the only tools that reset
+ * text-only violation counters. run_build is included because a successful
+ * build is a concrete action, not exploration. */
+export const ACTION_TOOLS = ['apply_edits', 'write_file', 'git_commit', 'run_build'];
 
 /** Exploration/reading tools — these do NOT reset violation counters */
 export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
 
-/** Terminal/build tools — can be used for exploration OR action, don't reset counters */
+/** Terminal tools — run_terminal can be used for exploration (echo, dir) or
+ * action (gradlew build). It neither resets nor increments the exploration
+ * counter; use run_build for a build that counts as action. */
 export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
+
+/**
+ * Declarative phase → allowed-tools whitelist.
+ *
+ * Single source of truth for what the agent may call in each state.
+ * Used by the tool pipeline to reject out-of-phase calls with a corrective message.
+ * An EMPTY array means "no tools allowed" (e.g. IDLE, COMPLETE, FAILED).
+ * A MISSING entry means "no enforcement" (backward-compatible default).
+ */
+export const PHASE_TOOLS: Partial<Record<AgentState, string[]>> = {
+  // No work permitted
+  [AgentState.IDLE]: [],
+  [AgentState.COMPLETE]: [],
+  [AgentState.FAILED]: [],
+  [AgentState.PAUSED]: [],
+
+  // Understanding intent — read-only exploration
+  [AgentState.INTENT]: [...EXPLORATION_TOOLS],
+
+  // REASONING: reading/analysis only (hard budget enforced elsewhere)
+  [AgentState.REASONING]: [...EXPLORATION_TOOLS],
+
+  // PLANNING / PLAN: exploration + read-only git/terminal inspection
+  [AgentState.PLANNING]: [...EXPLORATION_TOOLS, 'git_status', 'git_diff', 'git_log', 'git_branch', 'list_terminals', 'terminal_status'],
+  [AgentState.PLAN]: [...EXPLORATION_TOOLS, 'git_status', 'git_diff', 'git_log', 'git_branch', 'list_terminals', 'terminal_status'],
+
+  // CONSTRAINTS: validation reads only
+  [AgentState.CONSTRAINTS]: [...EXPLORATION_TOOLS],
+
+  // SEQUENCE / EXECUTE / ACTION: mutations + terminal allowed
+  [AgentState.SEQUENCE]: [...ACTION_TOOLS, ...TERMINAL_TOOLS, 'apply_edits', 'write_file', 'revert_file', 'revert_all', 'list_snapshots'],
+  [AgentState.EXECUTE]: [...ACTION_TOOLS, ...TERMINAL_TOOLS, 'apply_edits', 'write_file', 'revert_file', 'revert_all', 'list_snapshots'],
+  [AgentState.ACTION]: [...ACTION_TOOLS, ...TERMINAL_TOOLS, 'apply_edits', 'write_file', 'revert_file', 'revert_all', 'list_snapshots'],
+
+  // VERIFY: build/terminal + git inspection
+  [AgentState.VERIFY]: ['run_build', 'run_terminal', 'git_status', 'git_diff', 'read_file', 'get_file_context', 'list_terminals', 'terminal_status', 'search_files', 'list_directory'],
+
+  // BELIEF_REVISION: re-read observations
+  [AgentState.BELIEF_REVISION]: [...EXPLORATION_TOOLS, 'git_status', 'git_diff'],
+};
+
+/**
+ * Returns true if `toolName` is permitted in `state`.
+ * Returns true when no whitelist is declared for the state (opt-in enforcement).
+ */
+export function isToolAllowedInPhase(state: AgentState | string | undefined, toolName: string): boolean {
+  if (!state) {
+    return true;
+  }
+  const allowed = PHASE_TOOLS[state as AgentState];
+  if (!allowed) {
+    return true;
+  }
+  return allowed.includes(toolName);
+}
 
 /** Max text-only violations in ACTION state before hard stop */
 export const MAX_ACTION_VIOLATIONS = 2;

@@ -21,6 +21,7 @@ export class SearchCache {
    * Normalize search pattern by removing regex special characters and converting to lowercase
    */
   normalizeSearchPattern(pattern: string): string {
+    if (!pattern || typeof pattern !== 'string') return '';
     return pattern.replace(/[|.*+?^${}()|[\]\\]/g, '').toLowerCase();
   }
 

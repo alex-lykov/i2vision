@@ -921,6 +921,8 @@ export class AgentBridge {
       this._autoNudge = null;
       this._consecutiveToolCallsWithoutResponse = 0;
       this._consecutiveTextResponsesWithoutToolCalls = 0; // Reset misbehavior counter for new user turn
+      this._consecutiveExplorations = 0; // Reset exploration counter for new user turn
+      this._consecutiveToolErrors = 0; // Reset error counter for new user turn
       this._lastLLMCallTime = 0; // Reset rate limit timer for new user turn
       this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff for new user turn
       this._rateLimitRetries = 0; // Reset rate limit retry counter for new user turn

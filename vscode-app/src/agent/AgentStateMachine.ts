@@ -170,9 +170,9 @@ export const ACTION_TOOLS = ['apply_edits', 'write_file', 'git_commit', 'run_bui
 /** Exploration/reading tools — these do NOT reset violation counters */
 export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
 
-/** Terminal tools — run_terminal can be used for exploration (echo, dir) or
- * action (gradlew build). It neither resets nor increments the exploration
- * counter; use run_build for a build that counts as action. */
+/** Terminal tools — run_terminal counts as exploration (it's in
+ * NUDGE_EXPLORATION_TOOLS because the model uses it for echo/dir/cat),
+ * while run_build counts as action (it's in ACTION_TOOLS). */
 export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
 
 /** Git read-only tools — these inspect repository state without mutating it,

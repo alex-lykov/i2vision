@@ -156,14 +156,14 @@ export const editTools: ToolDefinition[] = [
             edits = parsed.edits;
             ctx.log(`[apply_edits] Parsed JSON string with edits.edits format`);
           } else {
-            // Try to handle old_string/new_string format
-            if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].old_string !== undefined) {
+            // Try to handle old_string/new_string or oldText/newText format
+            if (Array.isArray(parsed) && parsed.length > 0 && (parsed[0].old_string !== undefined || parsed[0].oldText !== undefined)) {
               edits = parsed.map((edit: any) => ({
-                search: edit.old_string,
-                replace: edit.new_string,
+                search: edit.old_string ?? edit.oldText,
+                replace: edit.new_string ?? edit.newText,
                 lineHint: edit.lineHint || edit.line_number
               }));
-              ctx.log(`[apply_edits] Converted old_string/new_string format to search/replace`);
+              ctx.log(`[apply_edits] Converted old_string/new_string or oldText/newText format to search/replace`);
             } else {
               return {
                 result: '',
@@ -261,6 +261,14 @@ Tip: Check if your tool call is properly formatted as an array or valid JSON str
           return {
             search: edit.old_string,
             replace: edit.new_string,
+            lineHint: edit.lineHint || edit.line_number
+          };
+        }
+        if (edit.oldText !== undefined && edit.newText !== undefined) {
+          // Convert oldText/newText format to search/replace
+          return {
+            search: edit.oldText,
+            replace: edit.newText,
             lineHint: edit.lineHint || edit.line_number
           };
         }

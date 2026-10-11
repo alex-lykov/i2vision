@@ -402,7 +402,6 @@ export class AgentBridge {
       config: self.config,
       get _forceActionMode() { return self._forceActionMode; },
       set _forceActionMode(v: boolean) { self._forceActionMode = v; },
-      getCurrentAgentState: () => self.stateMachine.state,
       get _hasCheckedRunningServers() { return self._hasCheckedRunningServers; },
       set _hasCheckedRunningServers(v: boolean) { self._hasCheckedRunningServers = v; },
       _readFileCount: self._readFileCount,

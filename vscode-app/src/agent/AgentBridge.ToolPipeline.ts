@@ -15,7 +15,6 @@ import { LLMToolCall } from '../cliIntegration';
 import { ToolContext } from './tools';
 import { ToolResultCompressor } from './ToolResultCompressor';
 import { SessionManagerBridge } from './AgentBridge.SessionManagerBridge';
-import { AgentState, isToolAllowedInPhase, PHASE_TOOLS } from './AgentStateMachine';
 
 // -- Shared state exposed by both AgentBridge and ToolPipeline -----------------
 
@@ -53,9 +52,6 @@ export interface ToolPipelineHost {
   _autoNudge: string | null;
   _fileSnapshots: Map<string, string>;
 
-  // Optional: current state-machine phase for hard phase/tool enforcement
-  getCurrentAgentState?: () => AgentState | string | undefined;
-
   // Callbacks
   log(message: string, level?: 'info' | 'warn' | 'error'): void;
   emitProgress(event: any): void;
@@ -92,19 +88,16 @@ export class ToolPipeline {
 
   async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
     try {
-      // Hard phase -> tool enforcement (declarative PHASE_TOOLS whitelist)
-      const phase = this.host.getCurrentAgentState?.();
-      if (phase && !isToolAllowedInPhase(phase, toolCall.name)) {
-        const allowed = PHASE_TOOLS[phase as AgentState] || [];
-        this.log(`PHASE FILTER BLOCKED: ${toolCall.name} not allowed in state ${phase}. Allowed: [${allowed.join(', ')}]`);
-        return {
-          result: '',
-          error: `TOOL NOT AVAILABLE IN PHASE "${phase}": "${toolCall.name}" is not permitted here. ` +
-                 (allowed.length > 0
-                   ? `Allowed tools in ${phase}: ${allowed.join(', ')}.`
-                   : `No tools are allowed in ${phase} - provide a final response instead.`),
-        };
-      }
+      // NOTE: Phase-based tool whitelisting (PHASE_TOOLS) was removed because it
+      // desynced from the tool list shown to the LLM. The LLM call reads
+      // this.stateMachine.state at call time (e.g. REASONING → read-only tools
+      // shown), but by the time tools execute the state has transitioned to
+      // EXECUTE (via SEQUENCE_READY dispatch), and PHASE_TOOLS['EXECUTE']
+      // hard-blocks the read tools the model was just shown.
+      //
+      // Tool restriction is handled by getToolFilterForState() (soft filter on
+      // the tool list shown to the LLM) and _forceActionMode (action-only
+      // escalation). Those are the single sources of truth.
 
       if (this.host._forceActionMode) {
         const allowedTools = ['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit'];

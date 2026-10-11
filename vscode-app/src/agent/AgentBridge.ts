@@ -869,7 +869,10 @@ export class AgentBridge {
     }
 
     const loadedContext = contextProfile ? await this.loadEagerContext(contextProfile, this.config.templateVariables.currentFile) : undefined;
-    let contextEnhancedPrompt = this.injectContextIntoPrompt(systemPrompt, loadedContext);
+    // Context injection is handled by PromptAssembler's project-context part,
+    // not here. loadedContext is kept for loadEagerContext side effects
+    // (populating contextProfile for tool selection).
+    let contextEnhancedPrompt = systemPrompt;
 
     // Determine fresh vs resumed conversation BEFORE any state-dependent calls
     const hasExistingHistory = history && history.length > 0;
@@ -2615,11 +2618,6 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         yield { type: 'iteration_complete', iteration, timestamp: Date.now() };
       }
     }
-  }
-
-  private injectContextIntoPrompt(prompt: string, context?: VslfcContext): string {
-    if (!context) return prompt;
-    return prompt;
   }
 
   /**

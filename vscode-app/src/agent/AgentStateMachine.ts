@@ -175,6 +175,19 @@ export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file',
  * counter; use run_build for a build that counts as action. */
 export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
 
+/** Git read-only tools — these inspect repository state without mutating it,
+ * so they count as exploration for stalling detection. */
+export const READ_ONLY_GIT_TOOLS = ['git_status', 'git_diff', 'git_log', 'git_branch'];
+
+/** Full set of tools treated as exploration when detecting stalls/nudging the
+ * model toward action. Single source of truth: composes EXPLORATION_TOOLS,
+ * READ_ONLY_GIT_TOOLS, and run_terminal (used for echo/dir/cat exploration). */
+export const NUDGE_EXPLORATION_TOOLS = [
+EXPLORATION_TOOLS,
+READ_ONLY_GIT_TOOLS,
+  'run_terminal',
+];
+
 /** Max text-only violations in ACTION state before hard stop */
 export const MAX_ACTION_VIOLATIONS = 2;
 

@@ -1,0 +1,122 @@
+# VSCode Extension (i2vision Agent) — Analysis & Improvement Plan
+
+## Scope analyzed
+- `vscode-app/.vscode/i2vision/agents/*.yaml` (vision, structure, logic, flow, code agents)
+- `vscode-app/.vision-ai/` (tools.yaml.example, example-plugin.js)
+- `vscode-app/.vscode/mcp.json`, `settings.json`, `launch.json`, `tasks.json`
+- `vscode-app/src/agent/` — 119 TypeScript files
+- `vscode-app/src/agent/tools/ROADMAP.md`
+- `vscode-app/src/agent/AgentBridge.ts` (header/imports)
+- `vscode-app/src/agent/AgentStateMachine.ts` (transition map)
+
+---
+
+## Current architecture
+
+### State machine (AgentStateMachine.ts)
+```
+IDLE ──USER_INPUT──→ INTENT ──INTENT_CLASSIFIED──→ PLAN
+PLAN ──TOOL_CALLS──→ CONSTRAINTS ──PLAN_VALIDATED──→ SEQUENCE ──SEQUENCE_READY──→ EXECUTE ──TOOLS_EXECUTED──→ VERIFY
+PLAN ──TEXT_ONLY──→ COMPLETE
+PLAN ──PLAN_ONLY──→ PLAN (nudge)
+CONSTRAINTS ──PLAN_INVALID──→ PLAN (violations)
+VERIFY ──BUILD_SUCCESS──→ COMPLETE
+VERIFY ──BUILD_FAILURE──→ PLAN (errors)
+VERIFY ──SERVER_STARTED──→ COMPLETE
+VERIFY ──EDIT_SUCCESS──→ PLAN
+VERIFY ──EDIT_FAILURE──→ PLAN (retry)
+Any ──LOOP_DETECTED / MAX_ITERATIONS / CANCELLED──→ FAILED
+```
+Guards: `MAX_ACTION_VIOLATIONS`, `MAX_CONSECUTIVE_TEXT_ONLY`, `ACTION_TOOLS`, `EXPLORATION_TOOLS`.
+
+### Tool layer
+`ToolRegistry` with 20 tools in 5 categories:
+- **File** (blue): list_directory, read_file, write_file, search_files, get_file_context, revert_file, revert_all, list_snapshots
+- **Git** (purple): git_status, git_diff, git_log, git_branch, git_commit
+- **Terminal** (green): run_terminal, kill_terminal, list_terminals, terminal_status, kill_port
+- **Edit** (yellow): apply_edits
+- **Build** (orange): run_build
+
+UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormatter`).
+
+---
+
+## Observed issues (ranked)
+
+| # | Issue | Severity |
+|---|-------|----------|
+| 1 | Stale `AgentBridge.ts.bak` artifact — drift risk | Low |
+| 2 | Phase enforcement is soft — no hard assertion preventing out-of-phase tool calls (e.g. `run_build` in REASONING/PLAN) | High |
+| 3 | Prompt section inclusion scattered across `AgentBridge.ts` (L26, L73, L684) — not centrally auditable | Medium |
+| 4 | `AgentBridge.LegacyTools.ts` coexists with registry — dual maintenance | Medium |
+| 5 | Exploration budget ("MAX 5") is prompt-only, not runtime-enforced | High |
+| 6 | Diagnostics don't emit per-turn phase trace (state → tools offered → chosen) | Low |
+| 7 | Possible duplicate tool exposure: `.vscode/mcp.json` vs `.vision-ai/tools.yaml` | Medium |
+| 8 | State-machine transition table hard-coded in comments — no schema validation | Low |
+
+---
+
+## Improvement plan (ordered, low-risk first)
+
+### Step 1 — Cleanup (safe) ✅ DONE
+- [x] Delete `vscode-app/src/agent/AgentBridge.ts.bak` (removed manually)
+- [x] Verified no other stale `.bak` artifacts referenced in `src/agent/`
+
+### Step 2 — Hard phase enforcement ✅ DONE
+- [x] Add `PHASE_TOOLS: Partial<Record<AgentState, string[]>>` map in `AgentStateMachine.ts` (L174+, after TERMINAL_TOOLS)
+- [x] Add helper `isToolAllowedInPhase(state, toolName)` in `AgentStateMachine.ts` (L218)
+- [x] Extend `ToolPipelineHost` with optional `getCurrentAgentState?: () => AgentState | string | undefined` (ToolPipeline.ts L57)
+- [x] Enforce in `AgentBridge.ToolPipeline.ts::executeTool()` — reject out-of-phase calls with corrective message (L96+)
+- [x] Wire `getCurrentAgentState: () => self.stateMachine.state` in `AgentBridge.ts::setHost()` (L405)
+- [x] Reused `ACTION_TOOLS` / `EXPLORATION_TOOLS` / `TERMINAL_TOOLS` as base sets
+- [x] Verified: `npx tsc --noEmit` → Build successful
+
+### Step 3 — Centralize prompt assembly ✅ ALREADY SATISFIED (no new file)
+> **Finding:** Phase-aware prompting already exists via `stateGuidancePart` in `src/agent/prompt/PromptAssembler.ts` (L118–147) — a dynamic `PromptPart` (priority 5, system placement, `cache: dynamic`) rendering per-`AgentState` guidance, re-injected on every LLM call via `prepareMessages()` (consumed in `AgentBridge.LLMAdapter.ts` L239–240; logs: `stateGuidance=## CURRENT PHASE: REASONING|VERIFY|ACTION`).
+> **Decision:** Do NOT create a parallel `PromptSections.ts` — that would itself become a dual-path problem. Extend `stateGuidancePart` instead when phase text needs enhancement.
+> **Coverage verified (final):** `stateGuidancePart.render()` guidance map covers 12/12 relevant states (INTENT, REASONING, PLANNING, ACTION, PLAN, CONSTRAINTS, SEQUENCE, EXECUTE, VERIFY, BELIEF_REVISION, FAILED, PAUSED). IDLE + COMPLETE intentionally excluded via `include()` guard (L124). Mechanism is complete — NO extension required. Step 3 closed.
+
+### Deferred — Unify legacy prompt path (dead-code cleanup, low priority)
+> **Target:** retire deprecated `src/providers/ProviderPromptConfig.ts` (`buildProviderPrompt`) in favor of async YAML-based `ProviderPromptBuilder`.
+> **Sole legacy consumer:** `LocalAgentProvider.createDefaultConfig(layer)` (L578, sync) → `buildProviderPrompt('ollama', {...})` (L582); import at L37.
+> **Call sites (already inside async `loadLayerConfig`):** L229, L237, L238 → `await this.createDefaultConfig(layer)`.
+> **Change set:** (1) `createDefaultConfig` → `async … : Promise<AgentConfig>`; (2) swap to `await ProviderPromptBuilder.build({ providerId:'ollama', templateVariables:{…} })`; (3) import from `'../providers/ProviderPromptBuilder'`; (4) drop unused L37 import; (5) then delete `ProviderPromptConfig.ts` after confirming no other importers.
+> **⚠️ RISK (behavioral):** async builder reads YAML at `resources/provider-prompts/{providerId}.yaml` — a DIFFERENT source than hardcoded `PROVIDER_PROMPT_CONFIGS`. Migration can change prompt CONTENT for all agents. Requires YAML-vs-hardcoded parity check before cutover.
+> **Status:** DEFERRED (low priority). User confirmed: `systemPromptTemplate` is forced to '' by `convertYamlToAgentConfig`, so NEITHER the YAML nor legacy `buildProviderPrompt` output reaches the LLM. Active prompt system = `PromptAssembler` (core-rules, tool-rules, tool-protocol, project-context, state-guidance). Step 4 is DEAD-CODE cleanup only, NOT behavioral. Defer.
+> **⚠️ CONTENT PARITY CHECK FAILED — divergence found:** `ollama.yaml` L15 says **"Use absolute paths → Relative paths only"**, whereas the legacy `ProviderPromptConfig.ts` (3dllm config) says **"Absolute paths only"**. These are OPPOSITE path conventions. Cutover would CHANGE agent path behavior for every auto-created config. Also YAML adds constraints ("Max 10 exploration calls", "No test file modification") not present in the legacy hardcoded template. This is NOT a safe mechanical swap — it is a real behavior change that must be intentional + tested.
+
+### Step 3 (original notes — superseded)
+- [ ] Introduce `buildPhasePrompt(state, ctx)` in a new `AgentBridge.PromptAssembler.ts`
+- [ ] Move all state-aware section inclusion (L26, L73, L684) into this single function
+- [ ] Unit-testable: state → expected sections
+
+### Step 4 — Runtime exploration budget
+- [ ] Add per-turn exploration counter in bridge
+- [ ] After N read-only calls in PLAN state, inject "STOP exploring, act now" system nudge (hard message, not advisory)
+
+### Step 5 — Diagnostics phase trace
+- [ ] From `AgentBridge.Diagnostics.ts`, emit per-turn: `state`, `toolsOffered[]`, `toolChosen`, `event`, `transition`
+- [ ] Log to output channel + optional JSON for regression analysis
+
+### Step 6 — Consolidate tools
+- [ ] Fold `AgentBridge.LegacyTools.ts` handlers into `ToolRegistry` and delete the legacy file
+- [ ] Deduplicate tools between `.vscode/mcp.json` and `.vision-ai/tools.yaml` (priority resolution)
+
+### Step 7 — Optional hardening
+- [ ] Make state-machine transition table data-driven (declarative schema) instead of comment-documented
+- [ ] Add schema validation at startup
+
+---
+
+## Progress log
+
+- [x] Initial analysis (files, state machine, tool layer)
+- [ ] Step 1 — Cleanup
+- [ ] Step 2 — Phase enforcement
+- [ ] Step 3 — Prompt assembler
+- [ ] Step 4 — Exploration budget
+- [ ] Step 5 — Diagnostics trace
+- [ ] Step 6 — Consolidate tools
+- [ ] Step 7 — Hardening
+
+_Last updated: analysis phase complete, ready for Step 1._

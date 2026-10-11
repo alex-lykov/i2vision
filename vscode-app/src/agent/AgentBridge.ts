@@ -20,7 +20,7 @@ import {getProviderCapabilities} from '../types/provider-types';
 import {ProviderFactory} from '../providers/ProviderFactory';
 import {TerminalManager} from './TerminalManager';
 import {AgentSettingsManager} from './AgentSettings';
-import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
+import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, NUDGE_EXPLORATION_TOOLS, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
 import {
   buildTools,
   CustomToolPluginLoader,
@@ -2512,7 +2512,7 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
       // run_terminal is included because the model uses it for exploration
       // (echo, dir, cat, type) — without it, run_terminal calls are invisible
       // to the exploration counter, allowing infinite terminal stalling.
-      const nudgeExplorationTools = [...EXPLORATION_TOOLS, 'git_status', 'git_diff', 'git_log', 'git_branch', 'run_terminal'];
+      const nudgeExplorationTools = NUDGE_EXPLORATION_TOOLS;
       const currentCallIsAllExploration = currentIterationToolCalls.length > 0 &&
         currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
 

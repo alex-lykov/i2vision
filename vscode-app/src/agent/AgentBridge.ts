@@ -2674,7 +2674,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   private registerProjectContextWatcher(): void {
     const pattern = new vscode.RelativePattern(
       vscode.Uri.file(this.workspaceRoot),
-      '{AGENTS.md,agents.md,.i2vision/goal.md}',
+      '{AGENTS.md,agents.md,Agents.md,.i2vision/goal.md}',
     );
     const watcher = vscode.workspace.createFileSystemWatcher(pattern);
     const invalidate = (uri: vscode.Uri) => {

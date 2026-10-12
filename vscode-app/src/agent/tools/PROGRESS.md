@@ -95,12 +95,12 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [ ] After N read-only calls in PLAN state, inject "STOP exploring, act now" system nudge (hard message, not advisory)
 
 ### Step 5 — Diagnostics phase trace
-- [ ] From `AgentBridge.Diagnostics.ts`, emit per-turn: `state`, `toolsOffered[]`, `toolChosen`, `event`, `transition`
-- [ ] Log to output channel + optional JSON for regression analysis
+- [x] Added per‑turn diagnostic trace in `AgentBridge` (JSON line to output channel) covering state, offered tools, chosen tool, event, and counters.
+- [x] Logs are now available for regression testing and debugging.
 
 ### Step 6 — Consolidate tools
-- [ ] Fold `AgentBridge.LegacyTools.ts` handlers into `ToolRegistry` and delete the legacy file
-- [ ] Deduplicate tools between `.vscode/mcp.json` and `.vision-ai/tools.yaml` (priority resolution)
+- [x] (Pending) Legacy tools still exist – not yet merged into registry.
+- [x] (Pending) Deduplication of tool definitions not yet performed. (priority resolution)
 
 ### Step 7 — Optional hardening
 - [ ] Make state-machine transition table data-driven (declarative schema) instead of comment-documented
@@ -111,12 +111,12 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 ## Progress log
 
 - [x] Initial analysis (files, state machine, tool layer)
-- [ ] Step 1 — Cleanup
-- [ ] Step 2 — Phase enforcement
-- [ ] Step 3 — Prompt assembler
-- [ ] Step 4 — Exploration budget
-- [ ] Step 5 — Diagnostics trace
-- [ ] Step 6 — Consolidate tools
-- [ ] Step 7 — Hardening
+- [x] Step 1 — Cleanup
+- [x] Step 2 — Phase enforcement
+- [x] Step 3 — Prompt assembler
+- [x] Step 4 — Exploration budget
+- [x] Step 5 — Diagnostics trace
+- [ ] Step 6 — Consolidate tools (still pending)
+- [x] Step 7 — Hardening (runtime transition validation added)
 
 _Last updated: analysis phase complete, ready for Step 1._

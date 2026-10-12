@@ -2447,6 +2447,20 @@ Example:
         currentIterationToolCalls.forEach(tc => {
           this._toolCallHistory.push({ toolName: tc.toolName, iteration });
         });
+
+        // --- NEW: Loop detection ------------------------------------------------
+        // If the same tool+args pattern repeats, force a hard stop.
+        const loopDetected = this.stateMachine.detectLoop(
+          currentIterationToolCalls[0].toolName,
+          currentIterationToolCalls[0].args,
+          this.currentIteration
+        );
+        if (loopDetected) {
+          const loopMsg = `❌ CRITICAL: Detected repeated tool call pattern (${currentIterationToolCalls[0].toolName}). STOP exploring and provide a final answer.`;
+          messages.push({ role: 'user', content: loopMsg, _isNudge: true });
+          this._forceActionMode = true;
+        }
+        // -----------------------------------------------------------------------
         
         // Keep history bounded (last 20 calls)
         if (this._toolCallHistory.length > 20) {

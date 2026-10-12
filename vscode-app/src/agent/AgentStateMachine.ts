@@ -1131,7 +1131,39 @@ export class AgentStateMachine {
   }> = [];
   
   constructor() {
+    // Validate transition table once at startup – catches typos early.
+    this._validateTransitions();
     this._context = createInitialContext();
+  }
+  
+  /** Validate the static TRANSITIONS array against a minimal schema. */
+  private _validateTransitions() {
+    const validStates = Object.values(AgentState);
+    const validEvents = Object.values(AgentEvent);
+    const seen = new Set<string>();
+    for (const t of TRANSITIONS) {
+      // Ensure from/to are valid enum values
+      if (!validStates.includes(t.from) || !validStates.includes(t.to)) {
+        throw new Error(`Invalid state in transition: ${t.from} → ${t.to}`);
+      }
+      // Ensure event is a valid enum value
+      if (!validEvents.includes(t.event)) {
+        throw new Error(`Invalid event in transition from ${t.from}: ${t.event}`);
+      }
+      const key = `${t.from}::${t.event}`;
+      if (seen.has(key)) {
+        throw new Error(`Duplicate transition for ${t.from} + ${t.event}`);
+      }
+      seen.add(key);
+    }
+    // Ensure every state (except terminal) has at least one outgoing transition
+    const nonTerminal = validStates.filter(s => s !== AgentState.COMPLETE && s !== AgentState.FAILED);
+    for (const s of nonTerminal) {
+      const has = TRANSITIONS.some(tr => tr.from === s);
+      if (!has) {
+        console.warn(`[StateMachine] Warning: state ${s} has no outgoing transitions`);
+      }
+    }
   }
   
   get state(): AgentState { return this._state; }

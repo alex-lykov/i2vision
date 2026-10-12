@@ -183,8 +183,8 @@ export const READ_ONLY_GIT_TOOLS = ['git_status', 'git_diff', 'git_log', 'git_br
  * model toward action. Single source of truth: composes EXPLORATION_TOOLS,
  * READ_ONLY_GIT_TOOLS, and run_terminal (used for echo/dir/cat exploration). */
 export const NUDGE_EXPLORATION_TOOLS = [
-EXPLORATION_TOOLS,
-READ_ONLY_GIT_TOOLS,
+  ...EXPLORATION_TOOLS,
+  ...READ_ONLY_GIT_TOOLS,
   'run_terminal',
 ];
 
@@ -246,6 +246,7 @@ export interface StateContext {
   
   /** Last search results (for loop detection) */
   lastSearchFiles: string[];
+  searchLoopCount: number;
   
   /** Whether we're in a plan-only loop */
   inPlanLoop: boolean;
@@ -330,6 +331,7 @@ export function createInitialContext(): StateContext {
     serverJustStarted: null,
     lastSearchPattern: null,
     lastSearchFiles: [],
+    searchLoopCount: 0,
     inPlanLoop: false,
     inBuildFixCycle: false,
     inSearchLoop: false,
@@ -429,6 +431,9 @@ function validateConstraints(toolCalls: Array<{ toolName: string; args: Record<s
       const pattern = args.pattern;
       if (ctx.lastSearchPattern === pattern && ctx.lastSearchFiles.length > 0) {
         warnings.push(`Search pattern "${pattern}" already used. Found ${ctx.lastSearchFiles.length} files previously.`);
+        ctx.searchLoopCount = (ctx.searchLoopCount ?? 0) + 1;
+      } else {
+        ctx.searchLoopCount = 0;
       }
     }
   }

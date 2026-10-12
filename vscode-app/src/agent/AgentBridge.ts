@@ -179,6 +179,8 @@ export class AgentBridge {
   
   // OPTIMIZATION #3: Track consecutive exploration calls to detect stalling
   private _consecutiveExplorations: number = 0;
+  // When true, next text‑only response after a completion nudge will be forced to COMPLETE
+  private _forceCompleteOnNextText: boolean = false;
 
   // Cached project context block from AGENTS.md / .i2vision/goal.md
   // Loaded once per workspace, reused across all LLM calls in the session
@@ -2483,6 +2485,10 @@ Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._autoNudge = `⚠️ You've explored ${explorationCount} times. Consider providing a FINAL ANSWER summarizing what you've learned, or take action if ready.`;
         } else if (isExplorationTask) {
           this.log(`Exploration task detected (${taskType}) - allowing exploration (count=${explorationCount})`);
+          // If only exploration tools were called and no real actions, move to REASONING so the model can decide next steps.
+          if (isExplorationTask && totalActionCount === 0) {
+            this.stateMachine.dispatch(AgentEvent.REASONING);
+          }
         } else if (realActionCount > 0 && this._forceActionMode) {
           this.log(`Force action mode: REAL action tool detected (${realActionTools.join('/')}) - resetting`);
           this._forceActionMode = false;
@@ -2609,6 +2615,12 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
 
       // STATE: VERIFY - Transition and check results
       this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+
+      // If a completion nudge was sent and the model responded with text‑only, force it to be treated as a final answer.
+      if (this._forceCompleteOnNextText && currentIterationToolCalls.length === 0) {
+        this._forceCompleteOnNextText = false;
+        this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
+      }
 
       if (options.streaming) {
         // Emit token usage after each LLM response, even when tool calls follow

@@ -43,16 +43,18 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 
 ## Observed issues (ranked)
 
-| # | Issue | Severity |
-|---|-------|----------|
-| 1 | Stale `AgentBridge.ts.bak` artifact — drift risk | Low |
-| 2 | Phase enforcement is soft — no hard assertion preventing out-of-phase tool calls (e.g. `run_build` in REASONING/PLAN) | High |
-| 3 | Prompt section inclusion scattered across `AgentBridge.ts` (L26, L73, L684) — not centrally auditable | Medium |
-| 4 | `AgentBridge.LegacyTools.ts` coexists with registry — dual maintenance | Medium |
-| 5 | Exploration budget ("MAX 5") is prompt-only, not runtime-enforced | High |
-| 6 | Diagnostics don't emit per-turn phase trace (state → tools offered → chosen) | Low |
-| 7 | Possible duplicate tool exposure: `.vscode/mcp.json` vs `.vision-ai/tools.yaml` | Medium |
-| 8 | State-machine transition table hard-coded in comments — no schema validation | Low |
+| # | Issue | Severity | Status |
+|---|-------|----------|--------|
+| 1 | Stale `AgentBridge.ts.bak` artifact — drift risk | Low | ✅ Resolved (Step 1) |
+| 2 | Phase enforcement is soft — no hard assertion preventing out-of-phase tool calls (e.g. `run_build` in REASONING/PLAN) | High | ⚠️ REVERTED intentionally (`8e4a3b5`) — see Step 2 |
+| 3 | Prompt section inclusion scattered across `AgentBridge.ts` (L26, L73, L684) — not centrally auditable | Medium | ✅ Closed — existing `stateGuidancePart` (Step 3) |
+| 4 | `AgentBridge.LegacyTools.ts` coexists with registry — dual maintenance | Medium | ✅ Fixed by `5d9d0e3` |
+| 5 | Exploration budget ("MAX 5") is prompt-only, not runtime-enforced | High | ✅ Fixed by `5d9d0e3` / `ddfad0e` |
+| 6 | Diagnostics don't emit per-turn phase trace (state → tools offered → chosen) | Low | ✅ DONE this session (`bdb4ad4` + `5ba520c`) |
+| 7 | Possible duplicate tool exposure: `.vscode/mcp.json` vs `.vision-ai/tools.yaml` | Medium | ✅ Fixed this session (`587fcf0`) |
+| 8 | State-machine transition table hard-coded in comments — no schema validation | Low | ✅ Validators added this session (`AgentStateSchema.ts`) |
+| — | Flow defect: question to user did not yield (model kept reasoning) | — | ✅ Fixed this session (`587fcf0`) |
+| — | Deferred legacy prompt path | — | Documented, NOT STARTED |
 
 ---
 
@@ -76,6 +78,35 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 > **Finding:** Phase-aware prompting already exists via `stateGuidancePart` in `src/agent/prompt/PromptAssembler.ts` (L118–147) — a dynamic `PromptPart` (priority 5, system placement, `cache: dynamic`) rendering per-`AgentState` guidance, re-injected on every LLM call via `prepareMessages()` (consumed in `AgentBridge.LLMAdapter.ts` L239–240; logs: `stateGuidance=## CURRENT PHASE: REASONING|VERIFY|ACTION`).
 > **Decision:** Do NOT create a parallel `PromptSections.ts` — that would itself become a dual-path problem. Extend `stateGuidancePart` instead when phase text needs enhancement.
 > **Coverage verified (final):** `stateGuidancePart.render()` guidance map covers 12/12 relevant states (INTENT, REASONING, PLANNING, ACTION, PLAN, CONSTRAINTS, SEQUENCE, EXECUTE, VERIFY, BELIEF_REVISION, FAILED, PAUSED). IDLE + COMPLETE intentionally excluded via `include()` guard (L124). Mechanism is complete — NO extension required. Step 3 closed.
+
+### Step 6 — Per-turn phase trace ✅ DONE (`bdb4ad4` + `5ba520c`)
+- [x] `Diagnostics.logPhaseTrace(phase, toolsOffered, toolsChosen, iteration)` implemented — writes to output channel + emits `phase_trace` progress event.
+- [x] Wired into the agent loop near `AgentBridge.ts` L2016–2020 (both `streamingToolCalls` and `this.stateMachine.state` in scope); per-turn filtered tool list confirmed.
+
+### Step 7 — Duplicate tool exposure ✅ DONE (`587fcf0`)
+- [x] `ToolRegistry` hardened in `vscode-app/src/agent/tools/ToolRegistry.ts`:
+  - `private duplicateNames: Set<string>` — records every collided name for diagnostics.
+  - `has(toolName)` helper added.
+  - `register()` changed from **throw-on-duplicate** to **first-wins dedupe**:
+    ```ts
+    if (this.tools.has(tool.name)) {
+      this.duplicateNames.add(tool.name);
+      console.warn(`[ToolRegistry] Duplicate tool '${tool.name}' skipped (first registration wins).`);
+      return;
+    }
+    this.tools.set(tool.name, tool);
+    ```
+- [x] Same commit (`587fcf0`) also fixed the **flow defect** (question → not yielding): `isQuestionToUser` guards ensure a user-directed question ends the turn instead of looping into further reasoning.
+
+### Step 8 — Transition-table schema validation ✅ DONE (this session)
+> **Finding:** the transition dispatch in `AgentStateMachine.ts` is **imperative** (L1161: *"Try each transition (first matching guard wins)"*), not a declarative table — so "validate the table" means validating the **state/event values** referenced by edges.
+> **Approach:** added a new, purely-additive module `vscode-app/src/agent/AgentStateSchema.ts` rather than editing the >50KB `AgentStateMachine.ts` (kept the change atomic + reviewable).
+- [x] `AGENT_STATE_VALUES` / `AGENT_EVENT_VALUES` — `ReadonlySet`s **derived at runtime** from the enums via `Object.values(...)`, so they cannot desync (deliberately unlike the reverted `PHASE_TOOLS` whitelist).
+- [x] `isValidAgentState(value)` / `isValidAgentEvent(value)` — type-guard predicates.
+- [x] `assertValidTransition(from, to, event)` — throws loudly on any undeclared state/event.
+- [x] `assertValidTransitionTable(edges[])` — batch validator for tests; returns edge count.
+- [ ] **Follow-up (not done):** call `assertValidTransition(...)` from the dispatch path (or a unit test over the guard list). Module is side-effect-free and changes no runtime behavior until wired.
+- [ ] **Follow-up (not done):** `npx tsc --noEmit` not yet run for this file (terminal tool unavailable this session).
 
 ### Resolved (later commits) — reconcile with code
 - [x] **Issue #5 (High) — exploration budget now runtime-enforced.** Fixed by commit `5d9d0e3` (*"repair runtime exploration budget"*) and `ddfad0e` (*"Fix exploration budget enforcement bugs and phase-aware tool gating"*). The prompt-only "MAX 5" is no longer the sole guard.

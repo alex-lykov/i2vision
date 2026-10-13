@@ -106,7 +106,8 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [x] `assertValidTransition(from, to, event)` — throws loudly on any undeclared state/event.
 - [x] `assertValidTransitionTable(edges[])` — batch validator for tests; returns edge count.
 - [ ] **Follow-up (not done):** call `assertValidTransition(...)` from the dispatch path (or a unit test over the guard list). Module is side-effect-free and changes no runtime behavior until wired.
-- [ ] **Follow-up (not done):** `npx tsc --noEmit` not yet run for this file (terminal tool unavailable this session).
+- [x] Verified: `node_modules\.bin\tsc.cmd --noEmit` → **EXITCODE=0** (no errors).
+- [x] Committed as `21cb132` (*"Add state/event schema validators (Issue #8) + close out PROGRESS.md"*).
 
 ### Resolved (later commits) — reconcile with code
 - [x] **Issue #5 (High) — exploration budget now runtime-enforced.** Fixed by commit `5d9d0e3` (*"repair runtime exploration budget"*) and `ddfad0e` (*"Fix exploration budget enforcement bugs and phase-aware tool gating"*). The prompt-only "MAX 5" is no longer the sole guard.

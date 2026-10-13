@@ -112,6 +112,7 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [x] Verified: `node_modules\.bin\tsc.cmd --noEmit` → **EXITCODE=0** (no errors).
 - [x] Committed as `21cb132` (*"Add state/event schema validators (Issue #8) + close out PROGRESS.md"*) and `20e9102`.
 - [x] **Wiring follow-up done this session:** `AgentStateMachine.validation.ts` calls the validators over the real `TRANSITIONS` table; ran green (`edges=53`).
+- [x] **Jest coverage added (`3cf2190`):** `src/core/__tests__/AgentStateSchema.test.ts` — 5 tests asserting the live `TRANSITIONS` table against the schema (`validateTransitions()` OK, every `from`/`to`/`event` declared, `assertValidTransitionTable` returns edge count). Ran green: `Tests: 5 passed, 5 total`. NOTE: placed under `src/core/__tests__/` (not `src/agent/__tests__/`) because `jest.config.js` `testPathIgnorePatterns` excludes the agent `__tests__` folder (Mocha `suite()`); `testMatch` only picks up `**/__tests__/**/*.test.ts`.
 
 ### Resolved (later commits) — reconcile with code
 - [x] **Issue #5 (High) — exploration budget now runtime-enforced.** Fixed by commit `5d9d0e3` (*"repair runtime exploration budget"*) and `ddfad0e` (*"Fix exploration budget enforcement bugs and phase-aware tool gating"*). The prompt-only "MAX 5" is no longer the sole guard.

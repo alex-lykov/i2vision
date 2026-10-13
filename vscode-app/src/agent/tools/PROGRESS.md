@@ -99,15 +99,19 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [x] Same commit (`587fcf0`) also fixed the **flow defect** (question → not yielding): `isQuestionToUser` guards ensure a user-directed question ends the turn instead of looping into further reasoning.
 
 ### Step 8 — Transition-table schema validation ✅ DONE (this session)
-> **Finding:** the transition dispatch in `AgentStateMachine.ts` is **imperative** (L1161: *"Try each transition (first matching guard wins)"*), not a declarative table — so "validate the table" means validating the **state/event values** referenced by edges.
-> **Approach:** added a new, purely-additive module `vscode-app/src/agent/AgentStateSchema.ts` rather than editing the >50KB `AgentStateMachine.ts` (kept the change atomic + reviewable).
+> **Finding (corrected):** `AgentStateMachine.ts` **does** have a declarative table — `export const TRANSITIONS: StateTransition[] = [` at **L506** (53 edges). An earlier note calling the dispatch "imperative" was wrong; L1161 is only the runtime dispatch loop that *consumes* `TRANSITIONS`. So "validate the table" = validate the **state/event values** on every edge of `TRANSITIONS`.
+> **Approach:** two new modules (avoided editing the >50KB `AgentStateMachine.ts`, which `apply_edits` refuses):
+>   - `AgentStateSchema.ts` — reusable validators.
+>   - `AgentStateMachine.validation.ts` — binds the validators to the **real** `TRANSITIONS` table (`validateTransitions()`).
 - [x] `AGENT_STATE_VALUES` / `AGENT_EVENT_VALUES` — `ReadonlySet`s **derived at runtime** from the enums via `Object.values(...)`, so they cannot desync (deliberately unlike the reverted `PHASE_TOOLS` whitelist).
 - [x] `isValidAgentState(value)` / `isValidAgentEvent(value)` — type-guard predicates.
 - [x] `assertValidTransition(from, to, event)` — throws loudly on any undeclared state/event.
 - [x] `assertValidTransitionTable(edges[])` — batch validator for tests; returns edge count.
-- [ ] **Follow-up (not done):** call `assertValidTransition(...)` from the dispatch path (or a unit test over the guard list). Module is side-effect-free and changes no runtime behavior until wired.
+- [x] **Wired (`AgentStateMachine.validation.ts`):** `validateTransitions(strict?)` iterates the live `TRANSITIONS` table and calls `assertValidTransition(...)` on every edge; throws on the first undeclared state/event; returns `{ edges, sourceStates, warnings }`.
+- [x] **Executed against real table:** `node -e "...validateTransitions(false)"` → **`VALIDATION OK: edges=53 sourceStates=13, warnings=[]`** (EXITCODE=0). Emitted via a throwaway `--outDir tmp/validation-check` (cleaned up after).
 - [x] Verified: `node_modules\.bin\tsc.cmd --noEmit` → **EXITCODE=0** (no errors).
-- [x] Committed as `21cb132` (*"Add state/event schema validators (Issue #8) + close out PROGRESS.md"*).
+- [x] Committed as `21cb132` (*"Add state/event schema validators (Issue #8) + close out PROGRESS.md"*) and `20e9102`.
+- [x] **Wiring follow-up done this session:** `AgentStateMachine.validation.ts` calls the validators over the real `TRANSITIONS` table; ran green (`edges=53`).
 
 ### Resolved (later commits) — reconcile with code
 - [x] **Issue #5 (High) — exploration budget now runtime-enforced.** Fixed by commit `5d9d0e3` (*"repair runtime exploration budget"*) and `ddfad0e` (*"Fix exploration budget enforcement bugs and phase-aware tool gating"*). The prompt-only "MAX 5" is no longer the sole guard.

@@ -599,11 +599,11 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
 
-  // PLANNING → ACTION (max 1 planning turn reached, force action)
+  // PLANNING → ACTION (max 1 planning turn reached, force action via TEXT_ONLY)
   {
     from: AgentState.PLANNING,
     to: AgentState.ACTION,
-    event: AgentEvent.PLAN_ONLY,
+    event: AgentEvent.TEXT_ONLY,
     guard: (ctx) => ctx.consecutivePlanning >= 1,
     description: 'Max planning turns reached, forcing action',
     action: (ctx) => ({
@@ -648,45 +648,10 @@ export const TRANSITIONS: StateTransition[] = [
     description: 'Final answer provided, task complete',
   },
   
-  // INTENT → PLAN (backward compat for simple tasks)
-  { 
-    from: AgentState.INTENT, 
-    to: AgentState.PLANNING, 
-    event: AgentEvent.INTENT_CLASSIFIED,
-    guard: (ctx) => ctx.intentType === 'explore',
-    description: 'Explore intent skips reasoning',
-  },
+
   
-  // PLAN → CONSTRAINTS (LLM returned tool calls)
-  { 
-    from: AgentState.PLANNING, 
-    to: AgentState.CONSTRAINTS, 
-    event: AgentEvent.TOOL_CALLS_RECEIVED,
-    description: 'Tool calls received, validating constraints',
-    action: (ctx) => ({
-      consecutivePlans: 0, // Reset plan counter on valid tool calls
-    }),
-  },
   
-  // PLAN → COMPLETE (LLM answered naturally, no tools needed)
-  { 
-    from: AgentState.PLANNING, 
-    to: AgentState.COMPLETE, 
-    event: AgentEvent.TEXT_ONLY,
-    description: 'Natural language response, task complete',
-  },
   
-  // PLAN → PLAN (LLM described plans instead of calling tools)
-  { 
-    from: AgentState.PLANNING, 
-    to: AgentState.PLANNING, 
-    event: AgentEvent.PLAN_ONLY,
-    description: 'Plan-only response, nudging to use tools',
-    action: (ctx) => ({ 
-      consecutivePlans: ctx.consecutivePlans + 1,
-      inPlanLoop: (ctx.consecutivePlans + 1) >= 2, // Check NEW value
-    }),
-  },
   
   // CONSTRAINTS → SEQUENCE (plan validated)
   { 
@@ -739,7 +704,7 @@ export const TRANSITIONS: StateTransition[] = [
   {
     from: AgentState.EXECUTE,
     to: AgentState.BELIEF_REVISION,
-    event: AgentEvent.TOOLS_EXECUTED,
+    event: AgentEvent.OBSERVATION_ANALYZED,
     description: 'Tools executed, analyzing observations for belief updates',
     action: (ctx) => ({
       inBeliefRevision: true,
@@ -808,28 +773,16 @@ export const TRANSITIONS: StateTransition[] = [
     to: AgentState.PLAN, 
     event: AgentEvent.BUILD_FAILURE,
     description: 'Build failed, planning fixes',
-    guard: (ctx) => !ctx.inEnvironmentalError, // Don't enter fix mode for environmental errors
     action: (ctx) => ({
       buildFailures: ctx.buildFailures + 1,
       consecutiveEdits: 0,
-      inBuildFixCycle: true,
+      inBuildFixCycle: !ctx.inEnvironmentalError,
+      inEnvironmentalError: ctx.inEnvironmentalError,
     }),
   },
   
   // VERIFY → PLAN (build failed due to file lock - don't enter fix mode)
-  { 
-    from: AgentState.VERIFY, 
-    to: AgentState.PLAN, 
-    event: AgentEvent.BUILD_FAILURE,
-    guard: (ctx) => ctx.inEnvironmentalError,
-    description: 'Build failed due to file lock - environmental issue',
-    action: (ctx) => ({
-      buildFailures: ctx.buildFailures + 1,
-      consecutiveEdits: 0,
-      inBuildFixCycle: false, // Don't enter code fix mode
-      inEnvironmentalError: true,
-    }),
-  },
+
   
   // PLAN → PLAN (build failure received while in plan state - increment counter)
   {
@@ -1140,7 +1093,9 @@ export class AgentStateMachine {
   private _validateTransitions() {
     const validStates = Object.values(AgentState);
     const validEvents = Object.values(AgentEvent);
-    const seen = new Set<string>();
+    // Allow multiple transitions for the same (from, event) pair if they are guarded.
+    // Only unguarded duplicates are ambiguous and should be rejected.
+    const unguardedCounts = new Map<string, number>();
     for (const t of TRANSITIONS) {
       // Ensure from/to are valid enum values
       if (!validStates.includes(t.from) || !validStates.includes(t.to)) {
@@ -1150,11 +1105,15 @@ export class AgentStateMachine {
       if (!validEvents.includes(t.event)) {
         throw new Error(`Invalid event in transition from ${t.from}: ${t.event}`);
       }
-      const key = `${t.from}::${t.event}`;
-      if (seen.has(key)) {
-        throw new Error(`Duplicate transition for ${t.from} + ${t.event}`);
+      // Track unguarded transitions for duplicate detection
+      if (!t.guard) {
+        const key = `${t.from}::${t.event}`;
+        const count = unguardedCounts.get(key) ?? 0;
+        if (count > 0) {
+          throw new Error(`Duplicate transition for ${t.from} + ${t.event}`);
+        }
+        unguardedCounts.set(key, count + 1);
       }
-      seen.add(key);
     }
     // Ensure every state (except terminal) has at least one outgoing transition
     const nonTerminal = validStates.filter(s => s !== AgentState.COMPLETE && s !== AgentState.FAILED);

@@ -1171,6 +1171,7 @@ export class AgentBridge {
 
       // STATE: PLAN - Get tools based on current state
       const tools = this.getTools(contextProfile?.lazy, this.stateMachine.getToolFilter());
+      const _offeredToolNames = tools.map(t => (t as any).function?.name ?? (t as any).name ?? '');
       
       // AUTO-FIX WORKFLOW (when in build-fix cycle with pending fixes)
       const smCtx = this.stateMachine.context;
@@ -2017,6 +2018,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       if (this.stateMachine.state !== preConstraintsState) {
         this.logStateTransition(preConstraintsState, this.stateMachine.state, AgentEvent.TOOL_CALLS_RECEIVED, 'Moving to constraint validation');
       }
+      // Phase trace (issue #6): phase -> tools offered -> tools chosen this turn
+      this.diag.logPhaseTrace(this.stateMachine.state, _offeredToolNames, streamingToolCalls.map(tc => tc.name), this.currentIteration);
       const toolCallObjs = streamingToolCalls.map(tc => ({ toolName: tc.name, args: tc.arguments }));
       const validation = this.stateMachine.validateConstraints(toolCallObjs);
       

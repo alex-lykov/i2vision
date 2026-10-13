@@ -1285,14 +1285,18 @@ export class AgentStateMachine {
     // Fixed: removed the bare length>200 heuristic — it caught completion summaries as reasoning.
     // Now requires explicit reasoning language OR very long text (>500 chars) with no completion markers.
     const hasReasoningLanguage = /\b(analysis|analyze|examining|checking|looking at|investigating|understanding|let me|first,? i|i need to|i should)\b/i.test(trimmed);
-    const isReasoning = hasReasoningLanguage && trimmed.length > 100;
+    // A response ending with a question mark is addressed TO the user (a request for
+    // clarification/confirmation), not internal reasoning. Exclude it here so the loop
+    // yields to the user instead of mis-classifying it as REASONING and continuing.
+    const isQuestionToUser = /\?\s*$/.test(trimmed);
+    const isReasoning = hasReasoningLanguage && trimmed.length > 100 && !isQuestionToUser;
 
     // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING
     // regardless of whether the text matches reasoning language patterns.
     // Previously required isReasoning to be true, which let short/non-reasoning text
     // fall through to TEXT_ONLY — and with no REASONING+TEXT_ONLY transition, the agent
     // looped forever with frozen counters.
-    if (context.consecutiveReasoning >= 2) {
+    if (context.consecutiveReasoning >= 2 && !isQuestionToUser) {
       return AgentEvent.PLAN_ONLY;
     }
 

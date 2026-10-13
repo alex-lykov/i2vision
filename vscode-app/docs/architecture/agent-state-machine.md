@@ -254,6 +254,16 @@ Executing tool calls from the LLM.
 
 ---
 
+### 7.1 Phase Enforcement Implementation
+
+The agent enforces phase constraints through two complementary mechanisms:
+
+- **Prompt‑time phase guidance** – The `stateGuidancePart` in `src/agent/prompt/PromptAssembler.ts` injects a concise system message (e.g., “## CURRENT PHASE: REASONING …”) based on the current `AgentState`. This ensures the LLM only receives tool suggestions appropriate for the current phase.
+
+- **Runtime tool filter** – `AgentBridge.getToolFilterForState(state)` returns a filter (`'read_only'` for REASONING/PLANNING/PLAN) that limits the visible tool set. `ToolPipeline.executeTool()` enforces a hard whitelist when `_forceActionMode` is set, rejecting out‑of‑phase tool calls with a clear error.
+
+These mechanisms replace the older `PHASE_TOOLS` map described in the PROGRESS.md plan, providing both a soft filter for the LLM and a hard runtime block for safety.
+
 ### 7. **VERIFY**
 Verifying build/test/server results.
 

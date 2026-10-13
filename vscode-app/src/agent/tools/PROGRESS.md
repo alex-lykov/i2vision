@@ -62,8 +62,9 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [x] Delete `vscode-app/src/agent/AgentBridge.ts.bak` (removed manually)
 - [x] Verified no other stale `.bak` artifacts referenced in `src/agent/`
 
-### Step 2 — Hard phase enforcement ✅ DONE
-- [x] Add `PHASE_TOOLS: Partial<Record<AgentState, string[]>>` map in `AgentStateMachine.ts` (L174+, after TERMINAL_TOOLS)
+### Step 2 — Hard phase enforcement ⚠️ REVERTED
+> **Reconciliation (git history):** the code below *was* implemented, then deliberately reverted by commit `8e4a3b5` — *"Remove PHASE_TOOLS hard enforcement that desynced from LLM tool list"*. The `PHASE_TOOLS` whitelist desynced from the tool list actually offered to the LLM, so a phase gate rejected tools the model legitimately saw. Current source contains a `// NOTE: Phase-based tool whitelisting (PHASE_TOOLS) was removed…` comment. Do **not** re-add without keeping the whitelist in sync with the LLM tool list.
+- [~] Add `PHASE_TOOLS: Partial<Record<AgentState, string[]>>` map in `AgentStateMachine.ts` (L174+, after TERMINAL_TOOLS)
 - [x] Add helper `isToolAllowedInPhase(state, toolName)` in `AgentStateMachine.ts` (L218)
 - [x] Extend `ToolPipelineHost` with optional `getCurrentAgentState?: () => AgentState | string | undefined` (ToolPipeline.ts L57)
 - [x] Enforce in `AgentBridge.ToolPipeline.ts::executeTool()` — reject out-of-phase calls with corrective message (L96+)
@@ -76,12 +77,20 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 > **Decision:** Do NOT create a parallel `PromptSections.ts` — that would itself become a dual-path problem. Extend `stateGuidancePart` instead when phase text needs enhancement.
 > **Coverage verified (final):** `stateGuidancePart.render()` guidance map covers 12/12 relevant states (INTENT, REASONING, PLANNING, ACTION, PLAN, CONSTRAINTS, SEQUENCE, EXECUTE, VERIFY, BELIEF_REVISION, FAILED, PAUSED). IDLE + COMPLETE intentionally excluded via `include()` guard (L124). Mechanism is complete — NO extension required. Step 3 closed.
 
+### Resolved (later commits) — reconcile with code
+- [x] **Issue #5 (High) — exploration budget now runtime-enforced.** Fixed by commit `5d9d0e3` (*"repair runtime exploration budget"*) and `ddfad0e` (*"Fix exploration budget enforcement bugs and phase-aware tool gating"*). The prompt-only "MAX 5" is no longer the sole guard.
+- [x] **Issue #4 (Medium) — tool-list duplication reduced.** Commit `5d9d0e3` (*"…unify tool lists"*) addresses the dual tool-list path.
+
+### Flow defect — question vs. reasoning (fixed this session)
+- [x] Classifier in `AgentStateMachine.ts` had no detection for questions addressed to the user; a closing "?" response (e.g. *"Want me to proceed with Step A…?"*) was mis-classified as `REASONING`, and the `consecutiveReasoning >= 2` force-override pushed it to `PLAN_ONLY` — so the loop never yielded. Fixed with `isQuestionToUser = /\?\s*$/` guards on both the reasoning check and the force-override. Verified: `npx tsc --noEmit` → Build successful.
+
 ### Deferred — Unify legacy prompt path (dead-code cleanup, low priority)
 > **Target:** retire deprecated `src/providers/ProviderPromptConfig.ts` (`buildProviderPrompt`) in favor of async YAML-based `ProviderPromptBuilder`.
 > **Sole legacy consumer:** `LocalAgentProvider.createDefaultConfig(layer)` (L578, sync) → `buildProviderPrompt('ollama', {...})` (L582); import at L37.
 > **Call sites (already inside async `loadLayerConfig`):** L229, L237, L238 → `await this.createDefaultConfig(layer)`.
 > **Change set:** (1) `createDefaultConfig` → `async … : Promise<AgentConfig>`; (2) swap to `await ProviderPromptBuilder.build({ providerId:'ollama', templateVariables:{…} })`; (3) import from `'../providers/ProviderPromptBuilder'`; (4) drop unused L37 import; (5) then delete `ProviderPromptConfig.ts` after confirming no other importers.
-> **⚠️ RISK (behavioral):** async builder reads YAML at `resources/provider-prompts/{providerId}.yaml` — a DIFFERENT source than hardcoded `PROVIDER_PROMPT_CONFIGS`. Migration can change prompt CONTENT for all agents. Requires YAML-vs-hardcoded parity check before cutover.
+> **⚠️ RISK (behavioral):** async builder reads YAML at `resources/provider-prompts/` at runtime; the sync path baked strings in at build time. If the YAML resource is missing/misconfigured in the packaged extension (`.vsix`), prompt construction fails at call time rather than at build time. Mitigation: (a) confirm the YAML ships in `package.json` `files`/bundler config; (b) add a fallback if `ProviderPromptBuilder.build` throws; (c) keep the change behind a single commit so it can be reverted atomically.
+> **Status:** NOT STARTED — deferred pending the above risk check.ts/{providerId}.yaml` — a DIFFERENT source than hardcoded `PROVIDER_PROMPT_CONFIGS`. Migration can change prompt CONTENT for all agents. Requires YAML-vs-hardcoded parity check before cutover.
 > **Status:** DEFERRED (low priority). User confirmed: `systemPromptTemplate` is forced to '' by `convertYamlToAgentConfig`, so NEITHER the YAML nor legacy `buildProviderPrompt` output reaches the LLM. Active prompt system = `PromptAssembler` (core-rules, tool-rules, tool-protocol, project-context, state-guidance). Step 4 is DEAD-CODE cleanup only, NOT behavioral. Defer.
 > **⚠️ CONTENT PARITY CHECK FAILED — divergence found:** `ollama.yaml` L15 says **"Use absolute paths → Relative paths only"**, whereas the legacy `ProviderPromptConfig.ts` (3dllm config) says **"Absolute paths only"**. These are OPPOSITE path conventions. Cutover would CHANGE agent path behavior for every auto-created config. Also YAML adds constraints ("Max 10 exploration calls", "No test file modification") not present in the legacy hardcoded template. This is NOT a safe mechanical swap — it is a real behavior change that must be intentional + tested.
 

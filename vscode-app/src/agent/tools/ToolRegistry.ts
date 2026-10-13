@@ -10,13 +10,29 @@ import { ToolDefinition, ToolResult, ToolContext, ToolCall, VslfcLayer } from '.
 export class ToolRegistry {
   private tools: Map<string, ToolDefinition> = new Map();
   private disabledTools: Set<string> = new Set();
+  /** Tool names that were registered more than once (first-wins dedupe) */
+  private duplicateNames: Set<string> = new Set();
+
+  /**
+   * Check if a tool name is already registered
+   */
+  has(toolName: string): boolean {
+    return this.tools.has(toolName);
+  }
 
   /**
    * Register a single tool
+   *
+   * Duplicate names are resolved first-wins to avoid crashing initialization when
+   * tool sources overlap (built-in tools vs. `.vision-ai/tools.yaml` custom tools
+   * vs. MCP-provided tools). The first registration wins; later duplicates are
+   * skipped with a warning and recorded for diagnostics.
    */
   register(tool: ToolDefinition): void {
     if (this.tools.has(tool.name)) {
-      throw new Error(`Tool '${tool.name}' is already registered`);
+      this.duplicateNames.add(tool.name);
+      console.warn(`[ToolRegistry] Duplicate tool '${tool.name}' skipped (first registration wins).`);
+      return;
     }
     this.tools.set(tool.name, tool);
   }

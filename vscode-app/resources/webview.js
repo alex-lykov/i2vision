@@ -457,6 +457,28 @@
         // RENDER RESPONSE CARD
         // =====================================================================
 
+        function copyCardContent(btn) {
+            const card = btn.closest('.agent-output-card');
+            if (!card) return;
+            const text = card.innerText || '';
+            const done = function() {
+                btn.classList.add('copied');
+                setTimeout(function() { btn.classList.remove('copied'); }, 1200);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done).catch(function() {});
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); done(); } catch (err) {}
+                document.body.removeChild(ta);
+            }
+        }
+
         function renderResponseCard(response) {
             console.log('[WebView] Rendering response card:', response);
             
@@ -538,6 +560,7 @@
                         <span class="model-name">${model}</span>
                     </div>
                     <div class="header-right">
+                        <button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5zm1.5 0V2h5V1.5a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 0-.5.5zM2.5 1a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5H4V3.5A1.5 1.5 0 0 1 5.5 2H11v-.5a.5.5 0 0 0-.5-.5h-8zM5.5 3a.5.5 0 0 0-.5.5v11a.5.5 0 0 0 .5.5h9a.5.5 0 0 0 .5-.5v-11a.5.5 0 0 0-.5-.5h-9z"/></svg></button>
                         <span class="status-badge status-${status}">${statusIcon}</span>
                     </div>
                 </div>
@@ -1042,6 +1065,7 @@
                                     <span class="model-name">${message.response.model || modelId}</span>
                                 </div>
                                 <div class="header-right">
+                                    <button class="copy-card-button" title="Copy" onclick="copyCardContent(this)">⧉</button>
                                     <span class="status-badge status-${message.response.error ? 'error' : 'success'}">${message.response.error ? '❌' : '✓'}</span>
                                 </div>
                             </div>

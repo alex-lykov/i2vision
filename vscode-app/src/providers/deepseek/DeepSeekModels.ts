@@ -1,78 +1,44 @@
-/*
- * Copyright (c) 2026. Oleksii Lykov.
- *
- * Licensed under the MIT License.
- * SPDX-License-Identifier: MIT
- */
-
-/**
- * DeepSeek model selection helpers.
- *
- * The proxy historically accepted legacy aliases plus ad-hoc `thinking`/`search`
- * booleans. This module centralises the mapping between the caller-facing
- * "real model + options" surface and the concrete model id sent upstream.
- */
-
-export type DeepSeekModelType = 'chat' | 'reasoner';
-
-/** Model used when the caller does not specify one. */
-export const DEEPSEEK_DEFAULT_MODEL_TYPE: DeepSeekModelType = 'chat';
-
-export interface DeepSeekModelSelection {
-  /** Base family: `chat` (V3) or `reasoner` (R1). */
-  type: DeepSeekModelType;
-  /** Chain-of-thought / reasoning enabled. */
-  thinking: boolean;
-  /** Web-search augmentation enabled. */
-  search: boolean;
-  /** Vision input enabled. */
-  vision: boolean;
-}
-
-/** Legacy aliases → canonical family. */
-const MODEL_ALIASES: Record<string, DeepSeekModelType> = {
-  'deepseek-chat': 'chat',
-  'deepseek-v3': 'chat',
-  'deepseek-reasoner': 'reasoner',
-  'deepseek-r1': 'reasoner',
+export const DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash';
+export const DEEPSEEK_DEFAULT_MODEL_TYPE = 'default';
+export interface DeepSeekModelSelection { model: string; modelType: string; thinking: boolean; search: boolean; vision: boolean; }
+export interface DeepSeekSelectionOptions { thinking?: boolean; search?: boolean; vision?: boolean; }
+const ALIAS_PRESETS: Record<string, DeepSeekSelectionOptions> = {
+  'deepseek-chat': { thinking: false, search: false },
+  'deepseek-default': { thinking: false, search: false },
+  'deepseek-v4-flash': { thinking: false, search: false },
+  'deepseek-v4.1-flash': { thinking: false, search: false },
+  'deepseek-v3': { thinking: false, search: false },
+  'deepseek-reasoner': { thinking: true, search: false },
+  'deepseek-r1': { thinking: true, search: false },
+  'deepseek-expert': { thinking: true, search: false },
+  'deepseek-v4-pro': { thinking: true, search: false },
+  'deepseek-chat-search': { thinking: false, search: true },
+  'deepseek-default-search': { thinking: false, search: true },
+  'deepseek-reasoner-search': { thinking: true, search: true },
+  'deepseek-r1-search': { thinking: true, search: true },
+  'deepseek-expert-search': { thinking: true, search: true },
+  'deepseek-vision': { vision: true },
 };
-
-/**
- * Resolve a caller-supplied model string + option bag into a canonical selection.
- * Unknown/empty models fall back to {@link DEEPSEEK_DEFAULT_MODEL_TYPE}.
- */
-export function resolveDeepSeekSelection(
-  model: string,
-  opts: { thinking?: boolean; search?: boolean; vision?: boolean } = {},
-): DeepSeekModelSelection {
+export function resolveDeepSeekSelection(model: string, opts: DeepSeekSelectionOptions = {}): DeepSeekModelSelection {
   const key = (model || '').trim().toLowerCase();
-  const aliasType = MODEL_ALIASES[key];
-  const baseType = aliasType ?? DEEPSEEK_DEFAULT_MODEL_TYPE;
-
-  // `reasoner` implies thinking unless explicitly disabled; a `thinking: true`
-  // flag promotes a `chat` request to the reasoner family.
-  const thinking = opts.thinking ?? (baseType === 'reasoner');
-  const type: DeepSeekModelType = thinking ? 'reasoner' : baseType;
-
+  const preset = ALIAS_PRESETS[key] ?? {};
   return {
-    type,
-    thinking,
-    search: opts.search ?? false,
-    vision: opts.vision ?? false,
+    model: DEEPSEEK_REAL_MODEL,
+    modelType: DEEPSEEK_DEFAULT_MODEL_TYPE,
+    thinking: opts.thinking ?? preset.thinking ?? false,
+    search: opts.search ?? preset.search ?? false,
+    vision: opts.vision ?? preset.vision ?? false,
   };
 }
-
-/**
- * Build the concrete model id to send upstream from a canonical selection.
- * Options that the proxy cannot express in the model id are carried separately.
- */
 export function buildDeepSeekModelId(selection: DeepSeekModelSelection): string {
-  return selection.thinking ? 'deepseek-reasoner' : 'deepseek-chat';
+  const suffix: string[] = [];
+  if (selection.thinking) suffix.push('reasoner');
+  if (selection.search) suffix.push('search');
+  return suffix.length ? 'deepseek-' + suffix.join('-') : 'deepseek-chat';
 }
-
-/** Human-readable summary for logs / diagnostics. */
 export function describeDeepSeekSelection(selection: DeepSeekModelSelection): string {
-  const parts: string[] = [selection.type];
+  const parts: string[] = [selection.model];
+  if (selection.thinking) parts.push('thinking');
   if (selection.search) parts.push('search');
   if (selection.vision) parts.push('vision');
   return parts.join('+');

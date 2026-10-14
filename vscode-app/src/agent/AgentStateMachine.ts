@@ -1291,6 +1291,15 @@ export class AgentStateMachine {
     // clarification/confirmation), not internal reasoning. Exclude it here so the loop
     // yields to the user instead of mis-classifying it as REASONING and continuing.
     const isQuestionToUser = detectUserDirectedQuestion(trimmed);
+
+    // USER-YIELD GATE: a response addressed to the user (question / hand-off) must
+    // STOP the loop and wait for input. Return TEXT_ONLY (-> COMPLETE) so the
+    // caller yields instead of auto-nudging the model forward. Must come before
+    // the reasoning fallthrough below.
+    if (isQuestionToUser) {
+      return AgentEvent.TEXT_ONLY;
+    }
+
     const isReasoning = hasReasoningLanguage && trimmed.length > 100 && !isQuestionToUser;
 
     // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING

@@ -43,6 +43,7 @@ import {Diagnostics} from './AgentBridge.Diagnostics';
 import {LLMAdapter} from './AgentBridge.LLMAdapter';
 import {SearchCache} from './SearchCache';
 import {ContextMeter} from './ContextMeter';
+import {detectUserDirectedQuestion} from './UserYieldDetector';
 import {SessionManagerBridge} from './AgentBridge.SessionManagerBridge';
 import {ToolPipeline} from './AgentBridge.ToolPipeline';
 import {CommandExecutor} from './AgentBridge.CommandExecutor';
@@ -2003,6 +2004,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
           continue;
+        }
+
+        // USER-YIELD GATE: model addressed the user (question / hand-off) — stop, don't nudge.
+        if (detectUserDirectedQuestion(textBuffer.join(''))) {
+          this.log('Model asked the user a question — yielding control (no auto-nudge)');
+          break;
         }
 
         // Default: early text-only (before action phase) — gentle nudge

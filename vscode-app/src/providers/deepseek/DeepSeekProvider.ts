@@ -128,8 +128,15 @@ export class DeepSeekProvider implements LLMProvider {
             try {
               const chunk = JSON.parse(payload);
               const delta = chunk.choices?.[0]?.delta;
-              if (delta?.content) content += delta.content;
-              if (delta?.reasoning_content) reasoning += delta.reasoning_content;
+              if (delta?.content) {
+                content += delta.content;
+                // Stream each delta so the agent loop can surface live text.
+                request.onToken?.(delta.content);
+              }
+              if (delta?.reasoning_content) {
+                reasoning += delta.reasoning_content;
+                request.onReasoning?.(delta.reasoning_content);
+              }
 
               if (chunk.usage?.prompt_tokens) promptTokens = chunk.usage.prompt_tokens;
               if (chunk.usage?.completion_tokens) completionTokens = chunk.usage.completion_tokens;
@@ -147,8 +154,15 @@ export class DeepSeekProvider implements LLMProvider {
             try {
               const chunk = JSON.parse(payload);
               const delta = chunk.choices?.[0]?.delta;
-              if (delta?.content) content += delta.content;
-              if (delta?.reasoning_content) reasoning += delta.reasoning_content;
+              if (delta?.content) {
+                content += delta.content;
+                // Stream each delta so the agent loop can surface live text.
+                request.onToken?.(delta.content);
+              }
+              if (delta?.reasoning_content) {
+                reasoning += delta.reasoning_content;
+                request.onReasoning?.(delta.reasoning_content);
+              }
               if (chunk.usage?.prompt_tokens) promptTokens = chunk.usage.prompt_tokens;
               if (chunk.usage?.completion_tokens) completionTokens = chunk.usage.completion_tokens;
             } catch (e) {

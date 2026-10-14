@@ -20,7 +20,7 @@ import {getProviderCapabilities} from '../types/provider-types';
 import {ProviderFactory} from '../providers/ProviderFactory';
 import {TerminalManager} from './TerminalManager';
 import {AgentSettingsManager} from './AgentSettings';
-import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, NUDGE_EXPLORATION_TOOLS, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
+import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, NUDGE_EXPLORATION_TOOLS, isExplorationToolCall, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
 import {
   buildTools,
   CustomToolPluginLoader,
@@ -2549,11 +2549,19 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
       // run_terminal is included because the model uses it for exploration
       // (echo, dir, cat, type) — without it, run_terminal calls are invisible
       // to the exploration counter, allowing infinite terminal stalling.
-      const nudgeExplorationTools = NUDGE_EXPLORATION_TOOLS;
       const currentCallIsAllExploration = currentIterationToolCalls.length > 0 &&
-        currentIterationToolCalls.every(tc => nudgeExplorationTools.includes(tc.toolName));
+        currentIterationToolCalls.every(tc => isExplorationToolCall(tc.toolName, tc.args));
+      const currentCallHasMutation = currentIterationToolCalls.length > 0 &&
+        currentIterationToolCalls.some(tc => !isExplorationToolCall(tc.toolName, tc.args));
 
-      if (currentCallIsAllExploration) {
+      if (currentCallHasMutation) {
+        // Real progress: clear the counter AND release the action-only latch.
+        this._consecutiveExplorations = 0;
+        if (this._forceActionMode) {
+          this._forceActionMode = false;
+          this.log('Mutation detected - clearing action-only mode latch');
+        }
+      } else if (currentCallIsAllExploration) {
         this._consecutiveExplorations++;
         this.log(`Consecutive exploration #${this._consecutiveExplorations} (task=${currentTaskType}, limit=${explorationHardLimit})`);
       } else {

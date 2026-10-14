@@ -181,14 +181,24 @@ export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
  * so they count as exploration for stalling detection. */
 export const READ_ONLY_GIT_TOOLS = ['git_status', 'git_diff', 'git_log', 'git_branch'];
 
-/** Full set of tools treated as exploration when detecting stalls/nudging the
- * model toward action. Single source of truth: composes EXPLORATION_TOOLS,
- * READ_ONLY_GIT_TOOLS, and run_terminal (used for echo/dir/cat exploration). */
+/** Full set of tools that are ALWAYS read-only / exploration regardless of args. */
 export const NUDGE_EXPLORATION_TOOLS = [
   ...EXPLORATION_TOOLS,
   ...READ_ONLY_GIT_TOOLS,
-  'run_terminal',
 ];
+
+/** run_terminal is exploration ONLY when it is a read-only shell command.
+ *  A mutating terminal call (scripted edit, build, git commit, file write)
+ *  is NOT exploration and must reset the stall counter. */
+const TERMINAL_MUTATION_RE = /(^|[\s;&|])(apply_edits|write_file|set-content|out-file|add-content|new-item|remove-item|copy-item|move-item|node\s+\S*patch|npm\s+run|tsc|gradlew|git\s+(commit|add|rm|mv|checkout|reset|stash)|>)/i;
+export function isExplorationToolCall(toolName: string, args?: Record<string, any>): boolean {
+  if (NUDGE_EXPLORATION_TOOLS.includes(toolName)) return true;
+  if (toolName === 'run_terminal') {
+    const cmd = String(args?.command ?? '');
+    return !TERMINAL_MUTATION_RE.test(cmd);
+  }
+  return false;
+}
 
 /** Max text-only violations in ACTION state before hard stop */
 export const MAX_ACTION_VIOLATIONS = 2;

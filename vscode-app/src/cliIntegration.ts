@@ -69,6 +69,8 @@ export interface LLMOptions {
   timeoutSeconds?: number;
   /** Session/conversation identifier used by session-aware providers (e.g. 3D LLM proxy). */
   user?: string;
+  onToken?: (token: string) => void;
+  onReasoning?: (token: string) => void;
 }
 
 export interface LLMToolCall {
@@ -649,6 +651,8 @@ export class CLI {
         search_enabled: options?.search_enabled,
         user: options?.user,
         timeoutSeconds: options?.timeoutSeconds,
+        onToken: options?.onToken,
+        onReasoning: options?.onReasoning,
         tools: tools
       });
 

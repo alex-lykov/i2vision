@@ -174,7 +174,9 @@ export class LLMAdapter {
       thinking_enabled: config.thinkingEnabled,
       search_enabled: config.searchEnabled,
       user: config.user,
-      timeoutSeconds: config.timeoutSeconds
+      timeoutSeconds: config.timeoutSeconds,
+      onToken: (config as any).onToken,
+      onReasoning: (config as any).onReasoning
     }, tools, true, config.provider);
   }
 

@@ -9,6 +9,7 @@
 // Renders the output of an agent action (tool call, reasoning, etc.) in the VSCode webview.
 
 import {AgentOutput, DiffCardData, DisplayConfig} from './AgentOutputCard.types';
+import {ICONS} from './AgentIcons';
 
 const escapeHtml = (str: string): string => {
   const div = document.createElement('div');
@@ -22,13 +23,13 @@ const escapeHtml = (str: string): string => {
 function getSectionIcon(type: string): string {
   switch (type) {
     case 'thinking':
-      return '';
+      return ICONS.thinking;
     case 'tool':
-      return '';
+      return ICONS.toolCalls;
     case 'apply':
       return '✏️';
     case 'diff':
-      return '';
+      return ICONS.codeBlocks;
     case 'error':
       return '❌';
     default:

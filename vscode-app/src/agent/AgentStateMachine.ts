@@ -23,6 +23,8 @@
  *   - Context mutations
  */
 
+import {detectUserDirectedQuestion} from './UserYieldDetector';
+
 export enum AgentState {
   /** Initial state, waiting for user input */
   IDLE = 'IDLE',
@@ -1288,7 +1290,7 @@ export class AgentStateMachine {
     // A response ending with a question mark is addressed TO the user (a request for
     // clarification/confirmation), not internal reasoning. Exclude it here so the loop
     // yields to the user instead of mis-classifying it as REASONING and continuing.
-    const isQuestionToUser = /\?\s*$/.test(trimmed);
+    const isQuestionToUser = detectUserDirectedQuestion(trimmed);
     const isReasoning = hasReasoningLanguage && trimmed.length > 100 && !isQuestionToUser;
 
     // FORCE OVERRIDE: If we've already had 2 reasoning turns, force transition to PLANNING

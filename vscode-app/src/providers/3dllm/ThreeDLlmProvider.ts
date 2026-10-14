@@ -18,6 +18,11 @@ import {LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse} from '../
 import {ErrorHandler} from '../../core/ErrorHandler';
 import {ErrorContext} from '../../core/types';
 import {extractToolCallFromText} from '../common/toolCalls';
+import {
+  resolveDeepSeekSelection,
+  buildDeepSeekModelId,
+  DeepSeekModelSelection,
+} from '../deepseek/DeepSeekModels';
 
 export class ThreeDLlmProvider implements LLMProvider {
   private baseUrl: string;
@@ -61,7 +66,15 @@ export class ThreeDLlmProvider implements LLMProvider {
   }
 
   async callAPI(request: LLMRequest): Promise<LLMResponse | AsyncGenerator<any>> {
-    const model = request.model || this.defaultModel;
+    // Refactor: speak in terms of REAL models + options instead of legacy aliases.
+    const rawModel = request.model || this.defaultModel;
+    const reqOpts = request as any;
+    const selection: DeepSeekModelSelection = resolveDeepSeekSelection(rawModel, {
+      thinking: reqOpts.thinking ?? reqOpts.thinking_enabled,
+      search: reqOpts.search ?? reqOpts.search_enabled,
+      vision: reqOpts.vision,
+    });
+    const model = buildDeepSeekModelId(selection);
     const callId = `call_${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
     this.log(`[3D LLM] callAPI START id=${callId} model=${model}`);
     const context: ErrorContext = {
@@ -117,16 +130,15 @@ export class ThreeDLlmProvider implements LLMProvider {
         // Forward thinking/search toggle if specified (supported by DeepSeek Web API proxy).
         // The FreeDeepseekAPI proxy expects `thinking` and `search` booleans, but
         // accept the legacy *_enabled aliases as well for backward compatibility.
+        // Send REAL model id + explicit option flags; the proxy maps
+        // {model, thinking, search, vision} to the unified DeepSeek Web mode.
+        body.model = model;
+        body.thinking = selection.thinking;
+        body.search = selection.search;
+        if (selection.vision) {
+          body.vision = true;
+        }
         const options = request as any;
-        const thinking = options.thinking ?? options.thinking_enabled;
-        if (thinking !== undefined) {
-          body.thinking = thinking;
-        }
-        const search = options.search ?? options.search_enabled;
-        if (search !== undefined) {
-          body.search = search;
-        }
-        // Forward user/session identifier. The 3D LLM proxy keys session reuse on
         // this value ("sticky per x-agent-session/user"): omitting it causes all
         // chats for a model to share the same sticky session.
         if (options.user) {
@@ -427,7 +439,7 @@ export class ThreeDLlmProvider implements LLMProvider {
       content = content.replace(/<\/?invoke\b[^>]*>/gi, '');
       content = content.replace(/<\/?parameter\b[^>]*>/gi, '');
       content = content.replace(/<\/?DSML\b[^>]*>/gi, '');
-    content = content.replace(/<\/?\｜\｜DSML\｜\｜\s*(?:invoke|parameter|calls|Tool)\b[^>]*>/gi, '');
+    content = content.replace(/<\/?\ï½œ\ï½œDSML\ï½œ\ï½œ\s*(?:invoke|parameter|calls|Tool)\b[^>]*>/gi, '');
       // Remove markdown code blocks containing tool calls
       content = content.replace(/```(?:json)?\s*\n?\s*\{\s*"name"[\s\S]*?```/g, '');
       // Remove "Calling:" patterns
@@ -1043,7 +1055,7 @@ export class ThreeDLlmProvider implements LLMProvider {
   private calculateRetryDelay(attempt: number): number {
     // Exponential backoff: baseDelay * 2^attempt + jitter
     const exponentialDelay = this.BASE_RETRY_DELAY_MS * Math.pow(2, attempt);
-    // Add jitter: ±20% randomization to prevent thundering herd
+    // Add jitter: Â±20% randomization to prevent thundering herd
     const jitter = (Math.random() - 0.5) * 0.4 * exponentialDelay;
     const delay = Math.min(exponentialDelay + jitter, this.MAX_RETRY_DELAY_MS);
     return Math.max(0, Math.round(delay));

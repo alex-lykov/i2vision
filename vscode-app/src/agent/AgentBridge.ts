@@ -835,6 +835,9 @@ export class AgentBridge {
       this.log('Forcing fresh session as requested (forceFreshSession=true)');
       try {
         const resetSuccess = await this.sessionManager.resetSession(this.id);
+    // Bust the cached AGENTS.md / .i2vision/goal.md block so a fresh session
+    // re-reads project context instead of serving a stale in-memory copy.
+    this._projectContextBlock = undefined;
         if (resetSuccess) {
           this.log('Fresh session initialized - old session context cleared');
         } else {

@@ -40,6 +40,11 @@
                 background: var(--vscode-scrollbarSlider-activeBackground);
             }
 
+            /* Copy icon-button: force inline SVG to render */
+            .copy-card-button { display:inline-flex; align-items:center; justify-content:center; padding:2px 4px; border:none; background:transparent; color:var(--vscode-descriptionForeground,#999); cursor:pointer; border-radius:3px; opacity:.6; line-height:1; }
+            .copy-card-button:hover { opacity:1; }
+            .copy-card-button svg { display:inline-block; width:14px; height:14px; fill:currentColor; stroke:currentColor; pointer-events:none; }
+
             /* Typography */
             h1, h2, h3, h4, h5, h6 {
                 color: var(--vscode-foreground);

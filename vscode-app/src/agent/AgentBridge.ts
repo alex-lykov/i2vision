@@ -1249,7 +1249,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         
       }
 
-      if (options.streaming) yield { type: 'thinking', message: `Processing...`, timestamp: Date.now() };
+      if (options.streaming && iteration > 0) yield { type: 'thinking', message: `Processing... (step ${iteration})`, timestamp: Date.now() };
 
       // INJECT PENDING MESSAGES (auto-context, auto-fix, etc.)
       const pendingMessages = this.sessionBridge.pendingMessages;

@@ -175,7 +175,7 @@ export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file',
 /** Terminal tools — run_terminal counts as exploration (it's in
  * NUDGE_EXPLORATION_TOOLS because the model uses it for echo/dir/cat),
  * while run_build counts as action (it's in ACTION_TOOLS). */
-export const TERMINAL_TOOLS = ['run_terminal', 'run_build'];
+export const TERMINAL_TOOLS = ['run_build'];
 
 /** Git read-only tools — these inspect repository state without mutating it,
  * so they count as exploration for stalling detection. */
@@ -737,6 +737,14 @@ export const TRANSITIONS: StateTransition[] = [
   },
 
   // BELIEF_REVISION → VERIFY (no contradictions, continue verification)
+  // BELIEF_REVISION → COMPLETE (task resolved after belief revision)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.OBSERVATION_ANALYZED,
+    guard: (ctx) => ctx.contradictionsDetected === 0 && !ctx.inBeliefRevision,
+    description: 'Belief revision concluded the task is complete',
+  },
   {
     from: AgentState.BELIEF_REVISION,
     to: AgentState.VERIFY,

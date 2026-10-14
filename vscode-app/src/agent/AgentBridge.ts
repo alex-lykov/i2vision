@@ -1943,6 +1943,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           continue;
         }
 
+        // USER-YIELD GATE (must precede REASONING/PLANNING short-circuits):
+        // model addressed the user (question / hand-off) — stop, don't nudge.
+        if (detectUserDirectedQuestion(textBuffer.join(''))) {
+          this.log('Model asked the user a question — yielding control (no auto-nudge)');
+          break;
+        }
+
         // REASONING state: Allow analysis (max 2 turns, enforced by state machine)
         if (currentState === AgentState.REASONING) {
           // Yield text to user if not already streamed (non-streaming path)
@@ -2004,12 +2011,6 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
           continue;
-        }
-
-        // USER-YIELD GATE: model addressed the user (question / hand-off) — stop, don't nudge.
-        if (detectUserDirectedQuestion(textBuffer.join(''))) {
-          this.log('Model asked the user a question — yielding control (no auto-nudge)');
-          break;
         }
 
         // Default: early text-only (before action phase) — gentle nudge

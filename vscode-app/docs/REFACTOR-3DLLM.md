@@ -43,7 +43,7 @@ two booleans.
 
 ## Design
 
-New module `src/providers/deepseek/DeepSeekModels.ts`:
+New module `src/providers/3dllm/DeepSeekModels.ts` (proxy-owned helper, not a separate provider):
 
 - `DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash'` — the single real model.
 - `DEEPSEEK_DEFAULT_MODEL_TYPE = 'default'` — upstream `model_type`.

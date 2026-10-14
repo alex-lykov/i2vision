@@ -22,7 +22,7 @@ import {
   resolveDeepSeekSelection,
   buildDeepSeekModelId,
   DeepSeekModelSelection,
-} from '../deepseek/DeepSeekModels';
+} from './DeepSeekModels';
 
 export class ThreeDLlmProvider implements LLMProvider {
   private baseUrl: string;

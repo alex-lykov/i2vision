@@ -461,6 +461,12 @@ export class LLMAdapter {
   private formatToolsCompact(tools: LLMTool[]): string {
     let text = '## AVAILABLE TOOLS (JSON format)\n';
     text += 'Output ONLY: {"name":"tool_name","arguments":{"param":"value"}}\n\n';
+    text += '## TOOL CALL FORMAT (STRICT)\n';
+    text += 'Emit exactly ONE JSON object per tool call. No prose, no code fences, no XML/DSML tags.\n';
+    text += 'CORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\n';
+    text += 'INCORRECT: never use DSML/XML tags around tool calls\n';
+    text += 'INCORRECT: {"name":"run_terminal","arguments":{}}  (never emit empty arguments)\n';
+    text += 'Every required argument MUST be present and non-empty; otherwise do not call the tool.\n\n';
     text += 'Tools:\n';
     
     for (const tool of tools) {

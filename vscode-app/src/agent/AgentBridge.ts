@@ -1761,7 +1761,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           // The first reset didn't help, so the problem is model behavior, not proxy history.
           if (this._consecutiveTextResponsesWithoutToolCalls === 2) {
             this.log('Second misbehavior — nudging model to use JSON tool call format');
-            const nudgeMessage = 'You are producing text that DESCRIBES tool calls but NOT making actual tool calls.\n\nYou MUST call tools using the JSON format: {"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT write "I will read" or "Let me check" — actually CALL the tool. Your text response made no changes to the workspace.';
+            const nudgeMessage = 'You are producing text that DESCRIBES tool calls but NOT making actual tool calls.\n\nYou MUST call tools using the JSON format: {"name":"tool_name","arguments":{"key":"value"}}\n\nCORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\nINCORRECT: never use DSML/XML tags around tool calls\nINCORRECT: {"name":"run_terminal","arguments":{}} (never emit empty arguments)\nEvery required argument MUST be present and non-empty.\n\nDo NOT write "I will read" or "Let me check" — actually CALL the tool. Your text response made no changes to the workspace.';
             messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
             this.stateMachine.dispatch(responseEvent);
             continue;
@@ -1840,7 +1840,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           
           if (hasUnparseableToolPattern) {
             this.log('Unparseable tool call format detected — nudging model to use JSON format');
-            const nudgeMessage = 'Tool call format is incorrect. Use ONLY JSON: {"name":"tool_name","arguments":{"key":"value"}}. Do NOT use XML tags, markdown code blocks, or "Calling:" format.';
+            const nudgeMessage = 'Tool call format is incorrect. Use ONLY JSON: {"name":"tool_name","arguments":{"key":"value"}}.\n\nCORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\nINCORRECT: never use XML/DSML tags around tool calls\nINCORRECT: {"name":"run_terminal","arguments":{}} (never emit empty arguments)\nEvery required argument MUST be present and non-empty.\n\nDo NOT use XML tags, markdown code blocks, or "Calling:" format.';
             messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
             this.stateMachine.dispatch(responseEvent);
             continue;

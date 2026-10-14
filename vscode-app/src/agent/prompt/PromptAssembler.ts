@@ -35,7 +35,7 @@ export const projectContextPart: PromptPart = {
     // Include project context during exploration phases and on first message
     const explorationStates = ['INTENT', 'REASONING', 'PLANNING', 'PLAN', 'IDLE'];
     const isExplorationPhase = ctx.state ? explorationStates.includes(ctx.state) : true;
-    return !!ctx.projectContext && (ctx.isFirstMessage || ctx.domainChanged) && isExplorationPhase;
+    return !!ctx.projectContext;
   },
   render(ctx: PromptContext): string {
     return ctx.projectContext!;

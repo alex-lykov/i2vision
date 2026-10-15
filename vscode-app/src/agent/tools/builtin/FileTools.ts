@@ -4,6 +4,10 @@ import { BinaryFileDetector } from '../../../tools/utils/BinaryFileDetector';
 /**
  * File system tools for reading, writing, and exploring files
  */
+const READ_FILE_DEFAULT_LINES = 200;
+const READ_FILE_MAX_LINES = 2000;
+const READ_FILE_MAX_CHARS = 16000;
+
 export const fileTools: ToolDefinition[] = [
   {
     name: 'list_directory',
@@ -96,8 +100,11 @@ export const fileTools: ToolDefinition[] = [
 
         // Apply offset/limit if specified
         const lines = content.split('\n');
+        const totalLines = lines.length;
         const startIdx = offset !== undefined ? Math.max(0, offset - 1) : 0;
-        const endIdx = limit !== undefined ? startIdx + limit : lines.length;
+        const requested = limit !== undefined && limit > 0 ? limit : READ_FILE_DEFAULT_LINES;
+        const cap = Math.min(requested, READ_FILE_MAX_LINES);
+        const endIdx = Math.min(startIdx + cap, totalLines);
         const sliced = lines.slice(startIdx, endIdx);
 
         // Add line numbers (1-based) for precise edit targeting
@@ -108,9 +115,31 @@ export const fileTools: ToolDefinition[] = [
           return `${String(lineNum).padStart(padWidth)} | ${line}`;
         });
 
-        content = numberedLines.join('\n');
+        let body = numberedLines.join('\n');
+
+        // Character-level cap: cut at the last newline within budget so a
+        // line is never split from its number.
+        let charTruncated = false;
+        if (body.length > READ_FILE_MAX_CHARS) {
+          const cut = body.lastIndexOf('\n', READ_FILE_MAX_CHARS);
+          body = body.slice(0, cut === -1 ? READ_FILE_MAX_CHARS : cut);
+          charTruncated = true;
+        }
         
-        return { result: content };
+        const shownEnd = charTruncated
+          ? startIdx + body.split('\n').length
+          : endIdx;
+
+        if (shownEnd >= totalLines && !charTruncated) {
+          return { result: body };
+        }
+
+        return {
+          result:
+            `${body}\n\n` +
+            `[... truncated: showing lines ${startIdx + 1}-${shownEnd} of ${totalLines} ` +
+            `(${totalLines - shownEnd} more). Call read_file with offset=${shownEnd + 1} to continue.]`
+        };
       } catch (error: any) {
         if (error.code === 'ENOENT') {
           return { result: 'FILE_NOT_FOUND' };

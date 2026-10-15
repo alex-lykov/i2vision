@@ -28,6 +28,7 @@
  */
 
 import * as vscode from 'vscode';
+import { getProviderProfile } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
@@ -237,20 +238,21 @@ export class LocalAgentProvider {
       ? this.mergeConfigs(this.defaultConfig || this.createDefaultConfig(layer), layerConfig)
       : (this.defaultConfig || this.createDefaultConfig(layer));
 
-    // Auto-fix stale 3D LLM default model from old hardcoded value
-    if (finalConfig.model.provider === '3d-llm' && finalConfig.model.id === 'deepseek-web-v3') {
-      finalConfig.model.id = 'deepseek-chat';
-      this.log(`Auto-fixed stale 3D LLM model: deepseek-web-v3 -> deepseek-chat`);
+    // Layer-B data driven: resolve stale model ids and the context window from
+    // the provider profile — no provider-name branching.
+    const profile = getProviderProfile(finalConfig.model.provider);
+
+    const alias = profile.staleModelAliases?.[finalConfig.model.id];
+    if (alias) {
+      this.log(`Auto-fixed stale model id: ${finalConfig.model.id} -> ${alias}`);
+      finalConfig.model.id = alias;
       await this.saveConfig(layerName, finalConfig);
     }
 
-    // Hardcode context length for 3D LLM provider since the proxy doesn't expose
-    // the actual model's context window over its API. All 3D LLM models are DeepSeek
-    // V3/R1 based with 64k context windows.
-    if (finalConfig.model.provider === '3d-llm') {
+    if (profile.maxContextLength && profile.maxContextLength !== finalConfig.model.contextLength) {
       const oldCtx = finalConfig.model.contextLength;
-      finalConfig.model.contextLength = 64000;
-      this.log(`3D LLM provider detected — contextLength overridden: ${oldCtx} -> 64000`);
+      finalConfig.model.contextLength = profile.maxContextLength;
+      this.log(`contextLength from provider profile: ${oldCtx} -> ${profile.maxContextLength}`);
     }
     
     this.configCache.set(cacheKey, finalConfig);

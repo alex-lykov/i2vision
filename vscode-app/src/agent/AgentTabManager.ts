@@ -10,6 +10,7 @@
  */
 
 import * as vscode from 'vscode';
+import { getProviderProfile } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
@@ -724,16 +725,8 @@ export class AgentTabManager {
       this.agentProvider.clearConfigCache();
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.provider = provider;
-      let defaultModel: string;
-      if (provider === 'deepseek') {
-        defaultModel = 'deepseek-chat';
-      } else if (provider === '3d-llm') {
-        defaultModel = 'deepseek-chat';
-      } else if (provider === 'mistral') {
-        defaultModel = 'mistral-tiny';
-      } else {
-        defaultModel = 'llama3.2:3b';
-      }
+      // Data-driven: read default model from the provider profile (no name branches).
+      const defaultModel = getProviderProfile(provider).defaultModel;
       agentConfig.model.id = defaultModel;
       await this.agentProvider.updateConfig(tabState.layer, { provider, model: defaultModel });
 

@@ -151,12 +151,20 @@ Reconstructed from `AgentBridge.*` decomposition and the `streaming-patch-notes.
 | GAP-7 | `Diagnostics` exists but is not a span/trace emitter → no structured trace tree | GAP | read `AgentBridge.Diagnostics.ts` | no latency/error attribution |
 | GAP-7b | No golden-set / eval harness for state machine | GAP | list `test` dirs | regressions undetected |
 
-### C8 — Safety & Control
+### C8 — Safety & Control  *(REVISED — verified against `docs/guides/agent-implementation.md`)*
 | ID | Finding | Class | Evidence | Impact |
 |----|---------|-------|----------|--------|
 | GAP-8 | No `AWAIT_HUMAN` / approval gate state | GAP | grep `approve|confirm|humanInLoop` | autonomous side-effects |
 | GAP-8b | No `CANCEL`/`ABORT` transition | GAP | grep `cancel|abort` | user cannot stop runaway |
-| GAP-8c | No cost/turn budget cap | GAP | grep `budget|maxSteps|maxTurns` | infinite tool loops |
+| ~~GAP-8c~~ | **REFUTED.** Turn budget DOES exist: *Max Iterations = configurable (default: 10)*, plus a Decision Nudge each turn and Loop Detection (nudge at 2x repeats, force-stop at 4x). | SOLID | `docs/guides/agent-implementation.md` §1 | runaway loop bounded |
+
+> **BELIEF REVISION:** GAP-8c was inferred from absence of grep hits and is **wrong**. The agent loop has an explicit iteration cap + loop detector. What remains missing is only a **cost/token** budget (C6/GAP-6), not a turn cap. The existing loop detector is *string-equality* based — it will not catch semantic loops (same intent, different tool args), which is the residual RISK.
+
+### C1 — VERIFIED DOC-VS-CODE DRIFT
+| ID | Finding | Class | Evidence | Impact |
+|----|---------|-------|----------|--------|
+| DRIFT-1 | Docs claim a *"modern agentic loop with reflection"* but enumerate only a single-pass `User → Agent → LLM → Tools → Results → LLM → Answer` pipeline. **No explicit `REFLECT`/`CRITIQUE` state is documented or implemented** — the word "reflection" refers to the LLM re-reading tool results, not a distinct self-critique phase. | DRIFT | `docs/guides/agent-implementation.md` §Overview vs §Architecture | doc overstates capability; GAP-4b stands |
+| DRIFT-2 | Documented tool set (`list_directory, read_file, write_file, search_files, run_command, get_file_context`) is the **legacy 6-tool contract** — matches `AgentBridge.LegacyTools.ts`, NOT a modern schema-validated registry. Confirms DRIFT-0 (dual contract). | DRIFT | `docs//agent-implementation.md` §2 vs `AgentBridge.LegacyTools.ts` | unvalidated args on legacy path (GAP-3) |
 
 ---
 

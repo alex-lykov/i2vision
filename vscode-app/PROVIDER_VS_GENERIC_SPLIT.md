@@ -123,18 +123,46 @@ class CostCapPolicy {
 
 ---
 
-## 6. Concrete refactor target
+## 6. Concrete refactor target — VERIFIED against source
 
-Current evidence from `AgentBridge.ts:19`:
+### 6.1 What the types already give us (`types/provider-types.ts`, read directly)
+
 ```ts
-import {getProviderCapabilities} from '../types/provider-types';
+// ALREADY EXISTS — verified:
+export interface LLMResponse {
+  text: string; model: string; provider: string;
+  reasoning?: string;
+  tool_calls?: {...}[];
+  usage?: { promptTokens: number; completionTokens: number; totalTokens?: number };  // :62–66
+  [key: string]: any;
+}
 ```
-Already a `ProviderCapabilities` concept exists. **Action:** verify it models `pricing|null` and `supportsCostAccounting`; if the FSM has any provider-name branch, move it into a Layer-C policy that reads this flag. The FSM constructor should receive a `ProviderProfile`, never a provider name.
 
-### Immediate checks
-1. `read_file vscode-app/src/types/provider-types.ts` — confirm `pricing`/capabilities fields.
-2. grep `provider.name ===` and `=== 'ollama'|'deepseek'` in `src/agent` — any hit is a Layer leak.
-3. Confirm `AgentStateMachine` constructor takes a profile object, not a provider string.
+**Findings:**
+- ✅ `LLMResponse.usage` already carries `promptTokens / completionTokens / totalTokens` (`:62–66`) — **token accounting data exists at the response level.** Token budget (Layer C) can be built with **zero provider changes.**
+- ✅ `LLMResponse.provider` (`:50`) is present but is a **string** — this is the *identity* that must **never** be branched on in the FSM (Layer-leak risk).
+- ❌ **No `pricing` / `costPer1k` field exists** in the read range of `provider-types.ts`. So **cost cap cannot be computed today** — Layer B must be extended with `pricing: {...} | null`.
+- ⚠ `LLMRequest` (`:32–45`) has `maxTokens` per-request — a per-call cap, **not** a session budget. Session budget is still missing.
+
+### 6.2 Gap closure status (revised)
+
+| Layer B flag | Exists today? | Evidence | Action |
+|--------------|---------------|----------|--------|
+| `usage` (token counts) | ✅ yes | `provider-types.ts:62–66` | wire a `TokenBudgetPolicy` (Layer C) |
+| `maxContextTokens` | ⚠ partial | `maxTokens` per-request only (`:40`) | add per-model window |
+| `pricing \| null` | ❌ no | absent from types | **must add** for cost cap |
+| `provider` (identity) | ✅ yes | `:50` | must NOT be branched on |
+| `tool_calls` format | ✅ yes | `:54–61` | normalize via Layer B `toolCallFormat` |
+
+### 6.3 Ordered action list (next step)
+
+1. **Add `pricing: {inputPer1k; outputPer1k} | null` to the provider profile type.** `null` = free (Ollama / free DeepSeek / 3d-llm).
+2. **Implement `TokenBudgetPolicy` first** — it needs no new data (`usage` already exists). Highest ROI, zero provider changes.
+3. **Implement `CostCapPolicy` second** — no-ops while `pricing === null`; activates only when a paid profile registers prices.
+4. **Grep gate:** `provider.name ===` / `provider === 'ollama'` in `src/agent` — any hit = Layer leak → move to a Layer-C policy reading a flag.
+5. **FSM constructor** must accept a `ProviderProfile` object, never a provider name string.
+
+> **Net:** token budget is *unblocked today* (data exists). Cost cap is *blocked on adding one nullable field*. Both stay as Layer-C policies — never as provider-name branches in `AgentStateMachine`.
 
 ---
 

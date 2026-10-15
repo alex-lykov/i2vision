@@ -1,90 +1,36 @@
-# Archived Documentation
+# Archive — Historical Documentation
 
-This directory contains historical documentation that is no longer current but is preserved for reference.
+This folder holds superseded/stale docs kept for reference.
 
-## Why Documents Are Archived
+## Pending relocations (root → here)
 
-Documents are moved here when they:
+These files still sit in `vscode-app/` root and should be moved here via `git mv`
+(no agent terminal was available at audit time):
 
-1. **Describe removed features** - Functionality that no longer exists
-2. **Contain outdated architecture** - Superseded by new implementations
-3. **Are module-specific** - Belong to other modules (e.g., i2vision-mcp)
-4. **Are historical plans** - Completed features with implementation notes
-5. **Are duplicates** - Consolidated into other documents
+| Root file | Reason | Status |
+|-----------|--------|--------|
+| `REFACTOR_PLAN.md` | Dated 2026-08-06; goal was to split `AgentBridge.ts`. **The split already happened** (`AgentBridge.CommandExecutor.ts`, `.LegacyTools.ts`, `.Diagnostics.ts`, … exist). | superseded |
+| `PROJECT_SUMMARY.md` | Generic summary; superseded by `docs/README.md` index. | verify then archive |
 
-## Archived Documents
+## Relocated to migrations (root → `docs/migrations/`)
 
-### MCP Server Documentation (Moved from guides/)
+| Root file | Target |
+|-----------|--------|
+| `SETTINGS_MVVM_MIGRATION_PLAN.md` | `docs/migrations/settings-mvvm.md` |
 
-These documents describe the Kotlin MCP server implementation, not the VSCode extension:
+## Relocated to architecture (root → `docs/architecture/`)
 
-- **presets.md** - Kotlin MCP server preset configuration
-- **custom-tools.md** - Kotlin MCP server tool registration
-- **mcp-integration.md** - MCP server implementation details
-- **mcp-tools.md** - MCP tool handler implementation
+| Root file | Target |
+|-----------|--------|
+| `PROVIDER_VS_GENERIC_SPLIT.md` | `docs/architecture/provider-vs-generic-split.md` (copied; root original awaiting `git mv`) |
+| `AGENT_STATE_MACHINE_GAP_ANALYSIS.md` | `docs/architecture/agent-state-machine-gap-analysis.md` |
 
-**Action**: These belong in the `i2vision-mcp` module documentation.
+## Commands (run from `vscode-app/`)
 
-### Historical Implementation Plans
-
-Completed features with historical implementation notes:
-
-- **deepseek-stream-fix-plan.md** - DeepSeek streaming fix (completed)
-- **fix_mode_implementation.md** - Fix mode feature (completed)
-- **progress-thinking-stream-render.md** - Thinking stream rendering (completed)
-- **refactor-plan.md** - Superseded by `implementation-plan-tool-call-aggregation.md`
-
-**Action**: Keep for historical reference if needed, otherwise delete.
-
-### Outdated Architecture
-
-Documents describing old architecture:
-
-- **SETTINGS_GUIDE.md** - Old SettingsPanel architecture (superseded by MVVM)
-  - See: `migrations/settings-mvvm.md` for migration guide
-  - See: `guides/settings-mvvm.md` for current architecture
-
-**Action**: Keep until MVVM migration is complete, then archive or delete.
-
-## Current Documentation
-
-For current documentation, see:
-
-- **[README.md](../README.md)** - Documentation index
-- **[Architecture](../architecture/)** - System architecture
-- **[Concepts](../concepts/)** - Key concepts
-- **[Guides](../guides/)** - User guides
-- **[Reference](../reference/)** - API reference
-- **[Migrations](../migrations/)** - Migration guides
-- **[Tests](../tests/)** - Testing documentation
-
-## Restoration
-
-If you need to restore an archived document:
-
-1. Verify the content is still relevant
-2. Update for current architecture
-3. Move back to appropriate directory
-4. Update links and references
-
-## Deprecation Policy
-
-Documents are deprecated when:
-
-- They describe functionality removed > 3 months ago
-- They conflict with current implementation
-- They cause confusion for users/developers
-
-Deprecated documents are:
-1. Moved to `archive/`
-2. Marked with deprecation notice at top
-3. Linked from this README
-4. Deleted after 6 months if no restoration request
-
-## Questions
-
-If you have questions about archived documents or believe something was archived in error, please:
-
-1. Check current documentation first
-2. Review the deprecation reason above
-3. Open an issue to discuss restoration
+```bash
+git mv REFACTOR_PLAN.md                      docs/archive/REFACTOR_PLAN.md
+git mv PROJECT_SUMMARY.md                    docs/archive/PROJECT_SUMMARY.md
+git mv AGENT_STATE_MACHINE_GAP_ANALYSIS.md   docs/architecture/agent-state-machine-gap-analysis.md
+git mv SETTINGS_MVVM_MIGRATION_PLAN.md       docs/migrations/settings-mvvm.md
+git rm --cached PROVIDER_VS_GENERIC_SPLIT.md # now duplicated in docs/architecture/
+```

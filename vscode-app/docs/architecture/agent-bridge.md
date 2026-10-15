@@ -112,6 +112,25 @@ executeToolRateLimited(toolCall: LLMToolCall): Promise<...>
 getToolExecutionStats(): ToolExecutionStats
 ```
 
+**Pre-flight guard (`toolGuard.ts`)** — before dispatch, `executeTool()` runs
+`guardToolCall(name, args)` from `src/agent/toolGuard.ts`. It short-circuits
+known-bad call shapes with an actionable error instead of an opaque failure:
+
+| Guard code | Trigger | Correct fallback |
+|---|---|---|
+| `SHELL_MULTILINE` | `run_terminal` command contains a newline | Drop a script via `write_file`, then one `run_terminal: node script.js` |
+| `SHELL_NESTED_QUOTES` | PowerShell `-Command` with nested quotes | Use a single `cmd /c` statement, or a script file |
+| `EDIT_EMPTY_MATCH` | `apply_edits` with empty/missing `search` text | Provide exact existing text; match file line endings (CRLF here) |
+
+Blocked calls are logged `TOOL GUARD BLOCKED: <name> [<code>]` and returned as
+`{ result: '', error: '⚠️ BLOCKED: <reason> — <fix>' }`.
+
+```typescript
+/* pre-flight guard added in AgentBridge.ToolPipeline.executeTool */
+const g = guardToolCall(toolCall.name, toolCall.arguments || {});
+if (!g.ok) return { result: '', error: g.message };
+```
+
 ### 6. CommandExecutor (`AgentBridge.CommandExecutor.ts`)
 
 **Purpose**: Command validation, build/terminal/Git execution

@@ -20,6 +20,30 @@ VSLFC Layer Filter
 LLM-visible Tools
 ```
 
+## Pre-flight Guard (`toolGuard.ts`)
+
+Before a tool call is dispatched, `AgentBridge.ToolPipeline.executeTool()` runs
+`guardToolCall(name, args)` from `src/agent/toolGuard.ts`. The guard is pure and
+side-effect free. It blocks known-bad call shapes at the source and returns an
+**actionable** error, so the next model turn gets the correct fallback instead of
+an opaque downstream failure.
+
+```typescript
+// AgentBridge.ToolPipeline.executeTool()
+const g = guardToolCall(toolCall.name, toolCall.arguments || {});
+if (!g.ok) return { result: '', error: g.message };
+```
+
+| Guard code | Trigger | Correct fallback |
+|---|---|---|
+| `SHELL_MULTILINE` | `run_terminal` command contains a newline | Drop a script via `write_file`, then one `run_terminal: node script.js` |
+| `SHELL_NESTED_QUOTES` | PowerShell `-Command` with nested quotes | Use a single `cmd /c` statement, or a script file |
+| `EDIT_EMPTY_MATCH` | `apply_edits` with empty/missing `search` text | Provide exact existing text; match file line endings (CRLF on this repo) |
+
+Blocked calls are logged as `TOOL GUARD BLOCKED: <name> [<code>]`. The guard
+complements (does not replace) the soft tool filter in
+`AgentBridge.getToolFilterForState()` and the `_forceActionMode` escalation.
+
 ## Tool Registry
 
 ### Registration

@@ -1,4 +1,4 @@
-/*
+/**
  * Layered prompt assembler.
  *
  * Keeps prompt construction split into small parts with explicit inclusion
@@ -35,7 +35,7 @@ export const projectContextPart: PromptPart = {
     // Include project context during exploration phases and on first message
     const explorationStates = ['INTENT', 'REASONING', 'PLANNING', 'PLAN', 'IDLE'];
     const isExplorationPhase = ctx.state ? explorationStates.includes(ctx.state) : true;
-    return !!ctx.projectContext && isExplorationPhase;
+    return !!ctx.projectContext;
   },
   render(ctx: PromptContext): string {
     return ctx.projectContext!;
@@ -132,11 +132,93 @@ export const stateGuidancePart: PromptPart = {
       [AgentState.ACTION]: '## CURRENT PHASE: ACTION\nExecute the planned actions by calling tools. Do NOT respond with text only — you must call at least one tool.',
       [AgentState.PLAN]: '## CURRENT PHASE: PLAN\nReview and finalize your plan, then call tools to execute it.',
       [AgentState.CONSTRAINTS]: '## CURRENT PHASE: CONSTRAINTS\nValidating tool call constraints before execution.',
-      [AgentState.SEQUENCE]: '## CURRENT PHASE: SEQUENCE\nOrder the validated tool calls and prepare for execution.',
-      [AgentState.EXECUTE]: '## CURRENT PHASE: EXECUTE\nExecute the tool calls now.',
+      [AgentState.SEQUENCE]: '## CURRENT PHASE: SEQUENCE\nOptimizing tool execution sequence.',
+      [AgentState.EXECUTE]: '## CURRENT PHASE: EXECUTE\nExecuting tool calls.',
       [AgentState.VERIFY]: '## CURRENT PHASE: VERIFY\nVerify the results of your actions. If the task is complete, provide a summary. If more work is needed, call additional tools.',
       [AgentState.BELIEF_REVISION]: '## CURRENT PHASE: BELIEF REVISION\nReassess your approach based on tool results and adjust your plan.',
+      [AgentState.FAILED]: '## CURRENT PHASE: FAILED\nThe task has failed. Provide an explanation of what went wrong.',
+      [AgentState.PAUSED]: '## CURRENT PHASE: PAUSED\nThe task is paused.',
     };
-    return guidance[state] || `## CURRENT PHASE: ${state}`;
+    return guidance[state] || '';
   },
 };
+
+export const defaultPromptParts: PromptPart[] = [
+  stateGuidancePart,
+  coreRulesPart,
+  projectContextPart,
+  taskContextPart,
+  dynamicLearningPart,
+  compressedContextPart,
+  toolRulesPart,
+  toolProtocolPart,
+];
+
+function getTarget(part: PromptPart, placement: PromptPlacement): string[] | undefined {
+  switch (placement) {
+    case 'system':
+      return ['system'];
+    case 'first-user':
+      return ['firstUser'];
+    case 'context':
+      return ['context'];
+    case 'tool-result':
+      return ['toolResult'];
+    default:
+      return undefined;
+  }
+}
+
+export function assemblePrompt(
+  ctx: PromptContext,
+  parts: PromptPart[] = defaultPromptParts,
+): AssembledPrompt {
+  const sorted = [...parts].sort((a, b) => a.priority - b.priority);
+  const buckets: Record<string, string[]> = {
+    system: [],
+    firstUser: [],
+    context: [],
+    toolResult: [],
+  };
+  const includedParts: string[] = [];
+  const skippedParts: string[] = [];
+
+  for (const part of sorted) {
+    if (!part.include(ctx)) {
+      skippedParts.push(part.id);
+      continue;
+    }
+
+    const text = part.render(ctx);
+    if (!text || text.trim().length === 0) {
+      skippedParts.push(part.id);
+      continue;
+    }
+
+    const placement: PromptPlacement = part.placement === 'first-user' && ctx.useSystemPrompt
+      ? 'first-user'
+      : part.placement === 'system' && !ctx.useSystemPrompt
+        ? 'first-user'
+        : part.placement;
+
+    const bucket = getTarget(part, placement);
+    if (!bucket) {
+      skippedParts.push(part.id);
+      continue;
+    }
+
+    for (const key of bucket) {
+      buckets[key].push(text);
+    }
+    includedParts.push(part.id);
+  }
+
+  return {
+    system: joinNonEmpty(buckets.system),
+    firstUser: joinNonEmpty(buckets.firstUser),
+    context: joinNonEmpty(buckets.context),
+    toolResult: joinNonEmpty(buckets.toolResult),
+    includedParts,
+    skippedParts,
+  };
+}

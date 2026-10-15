@@ -1,6 +1,22 @@
 # i2-vision Agent Settings — MVVM Migration Plan
 
-## Status: IN PROGRESS
+## Status: IN PROGRESS — dual render path (legacy + MVVM) active
+
+> **Known regression (2026-10):** the settings UI shows duplicated options
+> (e.g. "Enable Streaming"). Root cause: two independent render sources emit
+> the same setting keys:
+>   - **Legacy:** `src/agent/SettingsPanel.ts` — hard-coded webview HTML
+>     (imports only `./AgentSettings`; renders `<div>Enable Streaming</div>`
+>     with `id="streaming.enabled"`).
+>   - **MVVM:** `src/agent/settings/registry/builtinSettings.ts` — descriptor
+>     `{ key: 'streaming.enabled', label: 'Enable Streaming', ... }`.
+>
+> Both define `streaming.enabled` (and other keys). Until the legacy panel is
+> retired in favor of the descriptor-driven renderer (single source of truth),
+> the UI renders the option twice.
+> **Fix direction:** delete the hard-coded Streaming/Terminal/etc. sections
+> from `SettingsPanel.ts` and render exclusively from `BUILTIN_SETTING_DESCRIPTORS`
+> via the MVVM view layer (`settings/view/*`).
 
 ## 1. Problem Statement
 

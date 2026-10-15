@@ -58,8 +58,8 @@ export class DeepSeekProvider implements LLMProvider {
       contextCompaction: false,
       authRequired: true,
       maxContextLength: 64000,
-      chatEndpoint: '/chat/completions',
-      healthEndpoint: '/models',
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
     };
   }
 
@@ -144,7 +144,7 @@ export class DeepSeekProvider implements LLMProvider {
             // Sanitize messages before sending (strip XML/file_action contamination).
             messages = this.sanitizeMessages(messages);
 
-            this.log(`Sending to ${this.baseUrl}/chat/completions: model=${model}, messages=${messages.length}, roles=[${messages.map((m) => m.role).join(',')}]`);
+            this.log(`Sending to ${this.baseUrl}/v1/chat/completions: model=${model}, messages=${messages.length}, roles=[${messages.map((m) => m.role).join(',')}]`);
 
             const useStream = (request as any).stream !== undefined ? (request as any).stream : true;
 
@@ -171,7 +171,7 @@ export class DeepSeekProvider implements LLMProvider {
 
             let response: Response;
             try {
-              response = await fetch(`${this.baseUrl}/chat/completions`, {
+              response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
                 method: 'POST',
                 headers: this.buildHeaders(),
                 body: JSON.stringify(body),

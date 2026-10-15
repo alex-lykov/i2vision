@@ -1570,18 +1570,25 @@ export class AgentStateMachine {
     // parameters — calling it multiple times is often legitimate.
     const isEmptyArgs = argsSignature === '{}';
     const loopThreshold = isEmptyArgs ? 5 : 2;
-    const hasRecentIterations = this._context.toolCallHistory.some(h => h.iteration >= iteration - 2);
+    const loopWindow = iteration - 3; // recent-window bound (never unbounded)
     
-    const recentCalls = this._context.toolCallHistory.filter(h => {
-      const iterationMatch = hasRecentIterations ? h.iteration >= iteration - 2 : true;
+    // Count CONSECUTIVE identical calls ending at the most recent history entry.
+    // Walk history backwards; stop at the first non-matching call. Stricter and
+    // more accurate than the old "any match within N iterations" logic:
+    //   read A -> read B -> read A  => NOT a loop (A not consecutive)
+    //   read A -> read A -> read A  => loop
+    let consecutive = 0;
+    for (let i = this._context.toolCallHistory.length - 1; i >= 0; i--) {
+      const h = this._context.toolCallHistory[i];
+      if (typeof h.iteration === 'number' && h.iteration < loopWindow) break;
       const toolNameMatch = h.toolName.toLowerCase().replace(/[_-]/g, '') === normalizedToolName;
       const argsMatch = JSON.stringify(h.args) === argsSignature;
-      return iterationMatch && toolNameMatch && argsMatch;
-    });
+      if (toolNameMatch && argsMatch) { consecutive++; } else { break; }
+    }
     
-    // If we're checking for a loop and already have N+ matching calls in history, it's a loop
-    // The current call being checked is not yet in history, so we check for >= threshold
-    return recentCalls.length >= loopThreshold;
+    // Loop when N+ identical calls appear consecutively (see walk above).
+    // The current call isn't in history yet, so consecutive counts prior repeats.
+    return consecutive >= loopThreshold;
   }
   
   /** Get state diagram as text */

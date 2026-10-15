@@ -2482,9 +2482,23 @@ Example:
           this.currentIteration
         );
         if (loopDetected) {
-          const loopMsg = `❌ CRITICAL: Detected repeated tool call pattern (${currentIterationToolCalls[0].toolName}). STOP exploring and provide a final answer.`;
-          messages.push({ role: 'user', content: loopMsg, _isNudge: true });
-          this._forceActionMode = true;
+          const loopTool = currentIterationToolCalls[0].toolName;
+          // A2/A3 escalation: track consecutive detections. First hit -> nudge;
+          // second hit -> hard-stop via FSM (LOOP_DETECTED routes EXECUTE/PLAN -> FAILED).
+          (this as any)._loopDetectCount = ((this as any)._loopDetectCount || 0) + 1;
+          if ((this as any)._loopDetectCount >= 2) {
+            this.log(`LOOP ESCALATION: ${loopTool} repeated after nudge (count=${(this as any)._loopDetectCount}). Dispatching LOOP_DETECTED.`, 'error');
+            this.stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
+            messages.push({ role: 'user', content: `❌ STOPPED: repeated tool call pattern (${loopTool}) persisted after a warning. Terminating to avoid an infinite loop.`, _isNudge: true });
+            this._forceActionMode = true;
+          } else {
+            const loopMsg = `❌ CRITICAL: Detected repeated tool call pattern (${loopTool}). STOP exploring and provide a final answer.`;
+            messages.push({ role: 'user', content: loopMsg, _isNudge: true });
+            this._forceActionMode = true;
+          }
+        } else {
+          // Not a loop -> reset the escalation counter.
+          (this as any)._loopDetectCount = 0;
         }
         // -----------------------------------------------------------------------
         

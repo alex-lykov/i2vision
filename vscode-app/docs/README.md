@@ -29,6 +29,8 @@ docs/
 │   ├── agent-session-sequence.md     # Session diagrams
 │   ├── flow-diagram.md               # 3D LLM tool-call flow
 │   ├── agent-state-machine.md        # State machine specification
+│   ├── provider-vs-generic-split.md  # Provider vs generic split (CURRENT)
+│   ├── agent-state-machine-gap-analysis.md # FSM gap analysis
 │   └── provider-architecture.md      # Multi-provider architecture
 ├── reference/                        # API reference
 │   ├── state-machine-quick-reference.md # State machine quick ref

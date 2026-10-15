@@ -20,3 +20,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Agent-generated snapshot dirs
+i2vision-snapshot-*/

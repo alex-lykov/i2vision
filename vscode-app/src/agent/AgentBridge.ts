@@ -2781,7 +2781,19 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * DSML <invoke>, DSML <Tool>.
    * Returns parsed tool calls; modifies nothing.
    */
+  /** A4: Remove DSML/XML tool-call wrapper tokens so they never reach the JSON parser. */
+  private stripDSMLTokens(text: string): string {
+    if (!text) return text;
+    let out = text;
+    out = out.replace(/<[|｜]{1,2}DSML[|｜]{1,2}[^>]*>/gi, '');
+    out = out.replace(/<\/?DSML\b[^>]*>/gi, '');
+    out = out.replace(/<\/?(?:invoke|parameter|calls|Tool)\b[^>]*>/gi, '');
+    return out;
+  }
+
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
+    // A4: strip DSML/XML tool-call tokens BEFORE parsing.
+    responseText = this.stripDSMLTokens(responseText);
     const toolCalls: LLMToolCall[] = [];
 
     // Strategy 1: tool_call: JSON format

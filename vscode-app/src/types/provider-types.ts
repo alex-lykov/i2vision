@@ -94,6 +94,18 @@ export interface LLMProviderCapabilities {
   chatEndpoint: string;
   /** The health/models endpoint for liveness checks */
   healthEndpoint?: string;
+
+  /**
+   * Per-1k-token pricing. `null` = free provider (Ollama, free DeepSeek/3d-llm).
+   * Generic policies read this flag and self-disable when null.
+   */
+  pricing?: { inputPer1k: number; outputPer1k: number } | null;
+
+  /** Default model id — avoids provider-name ladders in the agent. */
+  defaultModel?: string;
+
+  /** Stale model-id migration map, applied on config load. */
+  staleModelAliases?: Record<string, string>;
 }
 
 export interface LLMProvider {

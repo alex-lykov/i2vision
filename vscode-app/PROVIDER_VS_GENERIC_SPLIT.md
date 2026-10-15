@@ -161,7 +161,7 @@ Future Layer-C policies (`CostCapPolicy`, `TokenBudgetPolicy`) should read **`Pr
 `LLMProviderCapabilities` stays as the **per-instance runtime** contract (streaming, tool-call format) that the provider answers about *itself*.
 
 ### Naming mismatch to resolve
-`ProviderId` = `'3dllm'` (no hyphen), but the leak branches test `'3d-llm'` (hyphen). Any lookup keyed by `ProviderId` must normalize this, or `PROVIDER_PROFILES['3d-llm']` is `undefined`. **This is a live bug-risk in the planned refactor.**
+`ProviderId` = `'3dllm'` (no hyphen), but the leak branches test `'3d-llm'` (hyphen). Any lookup keyed by `ProviderId` must normalize this, or `PROVIDER_PROFILES['3d-llm']` is `undefined`. **This is a live bug-risk in the planned refactor.** CONFIRMED: `getProviderProfile` (`ProviderProfile.ts:80–83`) does `PROVIDER_PROFILES[key] ?? PROVIDER_PROFILES.ollama` — an unknown key silently returns the **Ollama** profile, not an error. So `getProviderProfile('3d-llm')` yields Ollama's data (temperature 0.8, 2048 tokens). Any policy keyed through this function must first normalize `'3d-llm' → '3dllm'`, or it will read the wrong provider's `pricing`/settings without any warning. **Fix the key mapping before wiring policies.**
 
 ---
 

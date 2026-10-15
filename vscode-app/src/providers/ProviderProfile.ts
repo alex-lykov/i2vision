@@ -34,6 +34,12 @@ export interface ProviderProfile {
    * object enables cost accounting. A cost policy reads ONLY this.
    */
   pricing: { inputPer1k: number; outputPer1k: number } | null;
+  /** Default model id — avoids provider-name ladders in the agent. */
+  defaultModel: string;
+  /** Model context window in tokens — drives TokenBudgetPolicy. */
+  maxContextLength: number;
+  /** Stale model-id -> current id, applied on config load. */
+  staleModelAliases?: Record<string, string>;
 }
 
 const RESET_SESSION = true;
@@ -45,6 +51,8 @@ const TOOL_RULES_COMMON = 'You may call tools using the tool-call protocol descr
 export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   mistral: {
     id: 'mistral',
+    defaultModel: 'mistral-tiny',
+    maxContextLength: 32000,
     pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1, stop: [] },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
@@ -53,6 +61,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   ollama: {
     id: 'ollama',
+    defaultModel: 'llama3.2:3b',
+    maxContextLength: 128000,
     pricing: null,
     modelDefaults: { temperature: 0.8, maxTokens: 2048, topP: 0.9 },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
@@ -61,6 +71,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   deepseek: {
     id: 'deepseek',
+    defaultModel: 'deepseek-chat',
+    maxContextLength: 64000,
     pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 8192, topP: 1 },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
@@ -69,6 +81,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   '3dllm': {
     id: '3dllm',
+    defaultModel: 'deepseek-chat',
+    maxContextLength: 64000,
+    staleModelAliases: { 'deepseek-web-v3': 'deepseek-chat' },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
     toolPolicy: { mode: 'prompt', promptRules: '' },

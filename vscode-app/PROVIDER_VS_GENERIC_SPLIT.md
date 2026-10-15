@@ -144,6 +144,41 @@ export interface LLMResponse {
 - ❌ **No `pricing` / `costPer1k` field exists** in the read range of `provider-types.ts`. So **cost cap cannot be computed today** — Layer B must be extended with `pricing: {...} | null`.
 - ⚠ `LLMRequest` (`:32–45`) has `maxTokens` per-request — a per-call cap, **not** a session budget. Session budget is still missing.
 
+### 6.1b `LLMProviderCapabilities` — the actual Layer-B contract (`provider-types.ts:75–97`)
+
+```ts
+export interface LLMProviderCapabilities {
+  streaming: boolean;
+  nativeToolCalls: boolean;
+  structuredMessages: boolean;
+  sessionManagement: boolean;
+  contextCompaction: boolean;
+  authRequired: boolean;
+  maxContextLength: number;          // ← Layer B context window
+  chatEndpoint: string;
+  healthEndpoint?: string;
+}
+```
+
+**Critical confirmation from the source comment (`:70–73`):**
+> *"Declares what a provider supports. AgentBridge reads these capabilities to adapt its behavior ... **instead of checking provider strings**."*
+
+➡ **The capability-flag architecture is ALREADY the intended design.** Layer B exists and is explicitly meant to prevent provider-name branching. The split I described is not a proposal — it is the *documented intent*, partially realized.
+
+**But the contract is missing the cost/token-budget dimensions:**
+
+| Layer-B field | Present? | Note |
+|---------------|----------|------|
+| `streaming` | ✅ | |
+| `nativeToolCalls` | ✅ | tool-call format |
+| `structuredMessages` | ✅ | |
+| `sessionManagement` | ✅ | server-side state |
+| `contextCompaction` | ✅ | **delegated compaction** — Layer C decision exists |
+| `authRequired` | ✅ | ⚠ not a cost proxy — do not abuse |
+| `maxContextLength` | ✅ | **token budget window — usable today** |
+| `pricing \| null` | ❌ **MISSING** | cost cap cannot be computed |
+| `supportsCostAccounting` | ❌ **MISSING** | derived flag |
+
 ### 6.2 Gap closure status (revised)
 
 | Layer B flag | Exists today? | Evidence | Action |

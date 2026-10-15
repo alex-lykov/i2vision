@@ -11,7 +11,7 @@ import {ProviderRulesStore} from '../model/ProviderRulesStore';
 import {AgentSettings} from '../../AgentSettings';
 import type {SettingsSchema} from '../model/SettingsSchema';
 import {SettingsRegistry} from '../registry/SettingsRegistry';
-import {BUILTIN_SETTING_DESCRIPTORS} from '../registry/builtinSettings';
+// (BUILTIN_SETTING_DESCRIPTORS import removed: builtins are loaded by SettingsRegistry)
 import {CustomSettingsLoader} from '../registry/customSettingsLoader';
 import {SettingSectionViewModel} from './SettingSectionViewModel';
 import type { ProviderRules } from '../model/ProviderRules';
@@ -45,7 +45,9 @@ export class SettingsViewModel {
 
   constructor(context: vscode.ExtensionContext) {
     this.registry = new SettingsRegistry();
-    this.registry.registerMany(BUILTIN_SETTING_DESCRIPTORS);
+    // NOTE: BUILTIN_SETTING_DESCRIPTORS are already loaded by the SettingsRegistry
+    // constructor. Re-registering them here duplicated every builtin setting
+    // (e.g. "Enable Streaming") in the UI.
 
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const customLoader = new CustomSettingsLoader();

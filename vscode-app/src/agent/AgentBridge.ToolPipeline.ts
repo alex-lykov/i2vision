@@ -72,7 +72,8 @@ export class ToolPipeline {
   currentIteration: number = 1;
 
   private static readonly MAX_CONCURRENT_TOOLS = 3;
-  private static readonly MAX_READS_PER_FILE = 8; // raised from 3: pair with mtime-reset in executeTool (d789449); 3 was too tight for edit→verify cycles
+  private static readonly MAX_READS_PER_FILE = 20; // lifetime cap per file (belt + braces; mtime/edit resets it)
+  private static readonly MAX_CONSECUTIVE_SAME_READS = 3; // aggressive cap on identical (path+offset+limit) re-reads — the real loop signal
   private host!: ToolPipelineHost;
 
   /** Set the host reference. Called from AgentBridge constructor after both objects exist. */
@@ -115,9 +116,20 @@ export class ToolPipeline {
         const lastMtime = mtimes.get(filePath);
         if (lastMtime !== undefined && currentMtime !== lastMtime) {
           this.host._readFileCount.set(filePath, 0);
+          (ToolPipeline as any)._lastReadKey = null;
+          (ToolPipeline as any)._sameReadCount = 0;
           this.log(`READ LIMIT RESET: "${filePath}" modified since last read.`);
         }
         mtimes.set(filePath, currentMtime);
+        // PRIMARY: identical-slice consecutive re-read guard (the real loop signal).
+        const readOffset = toolCall.arguments.offset || 0;
+        const readLimit = toolCall.arguments.limit || -1;
+        const readKey = filePath + ':' + readOffset + ':' + readLimit;
+        const sameCount = ((ToolPipeline as any)._lastReadKey === readKey) ? ((ToolPipeline as any)._sameReadCount || 0) : 0;
+        if (sameCount >= ToolPipeline.MAX_CONSECUTIVE_SAME_READS) {
+          this.log('READ LOOP: ' + filePath + ' slice read ' + sameCount + 'x consecutively. Forcing action.');
+          return { result: '', error: '⚠️ READ LOOP: you re-read "' + toolCall.arguments.path + '" (offset ' + readOffset + ', limit ' + readLimit + ') ' + sameCount + ' times in a row. Use apply_edits/write_file, or read a DIFFERENT region/file.' };
+        }
         const count = this.host._readFileCount.get(filePath) || 0;
         if (count >= ToolPipeline.MAX_READS_PER_FILE) {
           this.log(`READ LIMIT: "${filePath}" already read ${count} times (via ${toolCall.name}). Forcing action.`);
@@ -187,7 +199,23 @@ export class ToolPipeline {
       if ((toolCall.name === 'read_file' || toolCall.name === 'get_file_context') && !rawResult.error) {
         const filePath = this.host.resolvePath(toolCall.arguments.path);
         const currentCount = this.host._readFileCount.get(filePath) || 0;
+        const rKey = filePath + ':' + (toolCall.arguments.offset || 0) + ':' + (toolCall.arguments.limit || -1);
+        if ((ToolPipeline as any)._lastReadKey === rKey) {
+          (ToolPipeline as any)._sameReadCount = ((ToolPipeline as any)._sameReadCount || 0) + 1;
+        } else {
+          (ToolPipeline as any)._sameReadCount = 1;
+          (ToolPipeline as any)._lastReadKey = rKey;
+        }
         this.host._readFileCount.set(filePath, currentCount + 1);
+      }
+
+      // Successful edit invalidates read history for that file (belt+braces vs. mtime granularity).
+      if ((toolCall.name === 'apply_edits' || toolCall.name === 'write_file') && !rawResult.error) {
+        const editedPath = this.host.resolvePath(toolCall.arguments.path);
+        this.host._readFileCount.set(editedPath, 0);
+        (ToolPipeline as any)._lastReadKey = null;
+        (ToolPipeline as any)._sameReadCount = 0;
+        this.log('READ LIMIT RESET: ' + editedPath + ' edited successfully.');
       }
 
       this.monitorToolExecution(toolCall, rawResult);

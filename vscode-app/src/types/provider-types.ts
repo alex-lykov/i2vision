@@ -41,6 +41,12 @@ export interface LLMRequest {
   timeoutSeconds?: number;
   tools?: any[]; // Tool definitions for function calling
   random_seed?: number; // Random seed for reproducibility
+  /** Enable extended thinking / reasoning mode (provider-specific) */
+  thinking?: boolean;
+  /** Enable web/search augmentation (provider-specific) */
+  search?: boolean;
+  /** Enable vision / image understanding (provider-specific) */
+  vision?: boolean;
   [key: string]: any; // Allow provider-specific options
 }
 

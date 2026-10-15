@@ -10,8 +10,9 @@
  */
 
 import {LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse} from '../../types/provider-types';
+import {DeepSeekSelectionOptions} from './DeepSeekModels';
 import {ErrorHandler} from '../../core/ErrorHandler';
-import {resolveDeepSeekSelection} from '../3dllm/DeepSeekModels';
+import {resolveDeepSeekSelection} from './DeepSeekModels';
 import {ErrorContext} from '../../core/types';
 
 export class DeepSeekProvider implements LLMProvider {
@@ -55,9 +56,9 @@ export class DeepSeekProvider implements LLMProvider {
   async callAPI(request: LLMRequest): Promise<LLMResponse> {
     const model = request.model || 'deepseek-chat';
     const selection = resolveDeepSeekSelection(model, {
-      thinking: (request as any).thinking,
-      search: (request as any).search,
-      vision: (request as any).vision,
+      thinking: request.thinking,
+      search: request.search,
+      vision: request.vision,
     });
     const context: ErrorContext = {
       request: {

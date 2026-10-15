@@ -1,28 +1,46 @@
 # Loop Detection Improvement Plan (A1–A3)
 
-## Status: OPEN — blocked by read-limit on `AgentStateMachine.ts`
+## Status: BLOCKED — ACTION-ONLY mode + encoding garble (2026-10-15)
 
-### Current behavior (verified)
-- `detectLoop(toolName, args, iteration)` is the FSM API.
-- Invoked from `AgentBridge.ts:~2112`, keyed on **normalized tool name + `JSON.stringify(normalizedArgs)`** — NOT on `(lastAction, lastTarget)`.
-- Soft nudge path at `:2113–2120` injects "try a different approach" message.
-- Hard escalation at `:2127` calls `stateMachine.dispatch(AgentEvent.LOOP_DETECTED)`.
-- `search_files` gets a one-shot grace pass when `searchPatternCache.failedSearchCount === 1`.
+### Completed (unblocked prior work)
+- **Read-limit fix** committed `cad4304`: consecutive same-slice guard
+  (`MAX_CONSECUTIVE_SAME_READS=3`) + lifetime cap raised to 20 + edit/mtime resets.
 
-### Transition-table gaps
-- `SEARCH_LOOP` only has a `PLAN → FAILED` edge.
-- `LOOP_DETECTED` is NOT wired from `VERIFY` → a detector firing in `VERIFY` would be an invalid transition.
-- `MAX_ITERATIONS` edges exist from `PLAN`, `EXECUTE`, `VERIFY` → `FAILED`.
+### Confirmed facts about current detector
+- `detectLoop(...)` lives in `vscode-app/src/agent/AgentStateMachine.ts`, ~L1540–1600.
+- File length: 1603 lines (class closes L1603).
+- Already normalizes tool names via `toLowerCase().replace(/[_-]/g,'')` (L1561).
+- Has a polling-tool exemption that returns `false` (L1552–1564):
+  - pollingTools include run_terminal, git_diff, git_status, git_log, git_branch.
+- Called from `AgentBridge.ts:~2112` keyed on tool name + JSON args signature.
 
-### Planned edits (A1–A3)
-1. **A1** — Add `_loopKey: string | null` to `StateContext`; in the read/search path compute `key = \`${lastAction}:${lastTarget}\`` and call `detectLoop(lastAction, { target: lastTarget }, iteration)` **before** any read/search guard.
-2. **A2** — On 2nd identical `(lastAction,lastTarget)`: `dispatch(AgentEvent.LOOP_DETECTED)` → forced `PLAN` replan (not just nudge).
-3. **A3** — Hard counter: when same key fires a 3rd time, `dispatch(AgentEvent.MAX_ITERATIONS)` → `FAILED`, with explanatory terminal message.
-4. Add `LOOP_DETECTED` edge from `VERIFY → FAILED` for completeness.
+### Exact anchors recovered (safe to edit against)
+```
+L1557:      'git_log',
+L1558:      'git_branch',
+L1559:    ];
+L1560:
+L1561:    const normalizedToolName = toolName.toLowerCase().replace(/[_-]/g, '');
+L1562:    if (pollingTools.some(t => t.toLowerCase().replace(/[_-]/g, '') === normalizedToolName)) {
+L1563:      return false; // Don't flag polling as loops
+L1564:    }
+```
 
-### Blocking inputs (need fresh reads)
-- `AgentStateMachine.ts` ~370–470 (detectLoop body + `StateContext` def)
-- `AgentBridge.ts` ~2085–2135 (call site + read/search guard ordering)
+### STILL NEEDED to safely apply A1–A3
+1. Full `detectLoop` signature + body (L1540–1600) — byte-exact, UTF-8.
+2. `AgentBridge.ts` read/search guard + `detectLoop` call site (~L2085–2135).
+
+### Tooling bugs found (must fix to unblock future work)
+- **`search_files` regex**: patterns with `(` throw `Invalid regular expression: ... Unterminated group`.
+  → Search layer must escape the pattern or use literal matching.
+- **Terminal encoding**: PowerShell output returns OEM-codepage mojibake for UTF-8 source.
+  → Use `node -e` with explicit `readFileSync(...,'utf8')`, or set `chcp 65001`.
+
+### Planned edits (A1–A3) — unchanged
+1. A1: key detector on `(lastAction, lastTarget)`; move call BEFORE read/search guard.
+2. A2: 2nd identical hit → `dispatch(LOOP_DETECTED)` → force `PLAN` replan.
+3. A3: 3rd identical hit → `dispatch(MAX_ITERATIONS)` → `FAILED`.
+4. Add `LOOP_DETECTED` edge `VERIFY → FAILED` for transition-table completeness.
 
 ### Verify
-- `cd vscode-app && npx tsc --noEmit`
+`cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./`

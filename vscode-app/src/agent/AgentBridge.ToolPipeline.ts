@@ -109,6 +109,15 @@ export class ToolPipeline {
 
       if (toolCall.name === 'read_file' || toolCall.name === 'get_file_context') {
         const filePath = this.host.resolvePath(toolCall.arguments.path);
+        const mtimes = (ToolPipeline as any)._readMtimes || ((ToolPipeline as any)._readMtimes = new Map());
+        let currentMtime = 0;
+        try { currentMtime = require('fs').statSync(filePath).mtimeMs; } catch {}
+        const lastMtime = mtimes.get(filePath);
+        if (lastMtime !== undefined && currentMtime !== lastMtime) {
+          this.host._readFileCount.set(filePath, 0);
+          this.log(`READ LIMIT RESET: "${filePath}" modified since last read.`);
+        }
+        mtimes.set(filePath, currentMtime);
         const count = this.host._readFileCount.get(filePath) || 0;
         if (count >= ToolPipeline.MAX_READS_PER_FILE) {
           this.log(`READ LIMIT: "${filePath}" already read ${count} times (via ${toolCall.name}). Forcing action.`);

@@ -4,7 +4,28 @@
 
 The Agent State Machine provides robust flow control for the entire LLM task lifecycle, ensuring predictable behavior, safety constraints, and optimal tool execution.
 
-## Sequence Diagram
+## Current States (VSLFC)
+
+> Source of truth: `src/agent/AgentStateMachine.ts` (`AgentState`/`AgentEvent` enums).
+> Legacy states (`PLAN`, `CONSTRAINTS`, `SEQUENCE`, `EXECUTE`) remain for backward compatibility.
+
+Active flow:
+
+```
+IDLE -> INTENT -> REASONING -> PLANNING -> ACTION -> VERIFY -> BELIEF_REVISION -> COMPLETE
+                                      ^                          |
+                                      +------ adjust -----------+
+```
+
+- REASONING - analyzing the problem, gathering context (max 2 turns)
+- PLANNING - formulating the solution plan (max 1 turn)
+- ACTION - MUST call tools to execute the plan
+- VERIFY - checking results of tool execution
+- BELIEF_REVISION - analyzing observations to update knowledge base and plan
+
+Terminal states: COMPLETE, FAILED, PAUSED (awaiting user confirmation for destructive ops).
+
+## Sequence Diagram (legacy)
 
 ```seqd
 participant User

@@ -3,7 +3,7 @@
 **Status:** Active — single source of truth for the provider/generic split.
 **Last verified against code:** provider-types.ts, ProviderProfile.ts, AgentTabManager.ts, LocalAgentProvider.ts
 
-> Supersedes the root-level `PROVIDER_VS_GENERIC_SPLIT.md` (kept until git mv).
+> Supersedes the former root-level `PROVIDER_VS_GENERIC_SPLIT.md` (removed; this file is now the single source).
 > Answers: *which orchestration concerns belong in the generic core, which are gated by provider data?*
 
 ---

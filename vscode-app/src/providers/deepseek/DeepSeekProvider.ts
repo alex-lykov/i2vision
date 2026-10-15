@@ -11,6 +11,7 @@
 
 import {LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse} from '../../types/provider-types';
 import {ErrorHandler} from '../../core/ErrorHandler';
+import {resolveDeepSeekSelection} from '../3dllm/DeepSeekModels';
 import {ErrorContext} from '../../core/types';
 
 export class DeepSeekProvider implements LLMProvider {
@@ -53,6 +54,11 @@ export class DeepSeekProvider implements LLMProvider {
 
   async callAPI(request: LLMRequest): Promise<LLMResponse> {
     const model = request.model || 'deepseek-chat';
+    const selection = resolveDeepSeekSelection(model, {
+      thinking: (request as any).thinking,
+      search: (request as any).search,
+      vision: (request as any).vision,
+    });
     const context: ErrorContext = {
       request: {
         model: model,
@@ -67,7 +73,7 @@ export class DeepSeekProvider implements LLMProvider {
 
     return this.errorHandler.handleError(
       async () => {
-        const body = {
+        const body: Record<string, any> = {
           model: model,
           messages: [{ role: 'user', content: request.prompt }],
           temperature: request.temperature || 0.2,
@@ -76,6 +82,11 @@ export class DeepSeekProvider implements LLMProvider {
           stream: true
         };
 
+        body.model = selection.model;
+        body.model_type = selection.modelType;
+        if (selection.thinking) { body.thinking = true; }
+        if (selection.search) { body.search = true; }
+        if (selection.vision) { body.vision = true; }
         const response = await fetch(`${this.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {

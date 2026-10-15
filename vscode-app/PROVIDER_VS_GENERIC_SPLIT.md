@@ -144,6 +144,27 @@ Then `AgentTabManager`/`LocalAgentProvider` read the profile field unconditional
 
 ---
 
+## 4c. Reconciliation: TWO live Layer-B interfaces (verified)
+
+A code search revealed the codebase has **two** capability interfaces, both imported and consumed — not one:
+
+| Interface | File | Keyed by | Consumed by | Nature |
+|-----------|------|----------|-------------|--------|
+| `LLMProviderCapabilities` | `src/types/provider-types.ts` | provider *instance* via `getCapabilities()` | `AgentBridge`, all `src/providers/*` | runtime contract |
+| `ProviderProfile` + `PROVIDER_PROFILES` | `src/providers/ProviderProfile.ts` | `ProviderId` record | `AgentBridge` (`getProviderProfile`) | static registry |
+
+**Both now carry `pricing | null`** (commits `2360489`, `6a665c4`).
+
+### Canonical choice for policies
+Future Layer-C policies (`CostCapPolicy`, `TokenBudgetPolicy`) should read **`ProviderProfile` (the static registry)** — it is already keyed by `ProviderId`, already imported by `AgentBridge`, and is the natural home for cross-provider policy data (`sessionPolicy.compactionThreshold` already lives there).
+
+`LLMProviderCapabilities` stays as the **per-instance runtime** contract (streaming, tool-call format) that the provider answers about *itself*.
+
+### Naming mismatch to resolve
+`ProviderId` = `'3dllm'` (no hyphen), but the leak branches test `'3d-llm'` (hyphen). Any lookup keyed by `ProviderId` must normalize this, or `PROVIDER_PROFILES['3d-llm']` is `undefined`. **This is a live bug-risk in the planned refactor.**
+
+---
+
 ## 5. Decision rule (one-liner)
 
 > Ask: *"Does this concern change based on who the provider is, or based on what the user wants?"*

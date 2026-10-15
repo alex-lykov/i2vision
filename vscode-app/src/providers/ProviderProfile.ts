@@ -28,6 +28,12 @@ export interface ProviderProfile {
   toolPolicy: ProviderToolPolicy;
   prompt?: ProviderPromptPolicy;
   sessionPolicy: ProviderSessionPolicy;
+  /**
+   * Per-1k-token pricing. `null` = free provider (local Ollama, free
+   * DeepSeek / 3dllm tier): any CostCapPolicy self-disables. Concrete
+   * object enables cost accounting. A cost policy reads ONLY this.
+   */
+  pricing: { inputPer1k: number; outputPer1k: number } | null;
 }
 
 const RESET_SESSION = true;
@@ -39,6 +45,7 @@ const TOOL_RULES_COMMON = 'You may call tools using the tool-call protocol descr
 export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   mistral: {
     id: 'mistral',
+    pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1, stop: [] },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
     prompt: { toolRules: TOOL_RULES_COMMON },
@@ -46,6 +53,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   ollama: {
     id: 'ollama',
+    pricing: null,
     modelDefaults: { temperature: 0.8, maxTokens: 2048, topP: 0.9 },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
     prompt: { toolRules: TOOL_RULES_COMMON },
@@ -53,6 +61,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   deepseek: {
     id: 'deepseek',
+    pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 8192, topP: 1 },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
     prompt: { toolRules: TOOL_RULES_COMMON },
@@ -60,6 +69,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   '3dllm': {
     id: '3dllm',
+    pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
     toolPolicy: { mode: 'prompt', promptRules: '' },
     prompt: { toolRules: '' },  // Empty - toolCallingFormat in 3dllm.yaml is sufficient

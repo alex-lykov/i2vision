@@ -12,6 +12,7 @@ docs/
 ├── roadmap.md                        # Project roadmap
 ├── guides/                           # User-facing how-to guides
 │   ├── agent-implementation.md       # Agent implementation guide
+│   ├── context-management-docs-summary.md # Context mgmt summary
 │   ├── context-management.md         # Context management guide
 │   ├── context-management-quickref.md# Quick reference
 │   ├── deepseek-integration.md       # DeepSeek setup
@@ -24,8 +25,11 @@ docs/
 │   └── structure.md                  # Extension structure
 ├── architecture/                     # System architecture
 │   ├── agent-bridge.md               # Hub-and-spoke design
+│   ├── architecture-summary.md       # Architecture overview
 │   ├── tool-system.md                # Tool registry & VSLFC
 │   ├── session-management.md         # Session lifecycle
+│   ├── session-optimization.md       # Session optimization
+│   ├── session-optimization-analysis.md # Session optimization analysis
 │   ├── agent-session-sequence.md     # Session diagrams
 │   ├── flow-diagram.md               # 3D LLM tool-call flow
 │   ├── agent-state-machine.md        # State machine specification

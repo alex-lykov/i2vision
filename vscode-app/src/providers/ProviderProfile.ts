@@ -78,7 +78,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
 };
 
 export function getProviderProfile(providerId: string): ProviderProfile {
-  const key = providerId as ProviderId;
+  // Normalize alias ids ('3d-llm' -> '3dllm') so lookups don't silently fall back to ollama.
+  const key = (providerId in PROVIDER_PROFILES ? providerId : providerId.replace(/-/g, '')) as ProviderId;
   return PROVIDER_PROFILES[key] ?? PROVIDER_PROFILES.ollama;
 }
 

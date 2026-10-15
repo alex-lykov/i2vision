@@ -377,6 +377,10 @@ export class AgentBridge {
     // Configure ContextMeter for this provider/model
     this._contextMeter.configure(provider, config.model.id, config.model.contextLength);
 
+    // Layer C: wire generic budget policies from the active provider profile.
+    // CostCapPolicy self-disables for free providers; TokenBudgetPolicy reads maxContextLength.
+    this.stateMachine.attachBudgetPolicies(getProviderProfile(provider), 5);
+
     this.terminalManager = new TerminalManager(outputChannel, settings.terminal.autoCloseDelayMs, settings.terminal);
     this.diag.setTerminalManager(this.terminalManager);
     
@@ -1599,6 +1603,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // Record token usage in ContextMeter after any LLM call path
       if (this._lastTokenUsage) {
         this._contextMeter.recordTokenUsage(this._lastTokenUsage);
+        // Layer C: feed the FSM's budget guards (token window + cost cap).
+        const budgetGuard = this.stateMachine.recordUsage({
+          promptTokens: this._lastTokenUsage.prompt,
+          completionTokens: this._lastTokenUsage.completion,
+        });
+        if (budgetGuard.shouldHalt) {
+          this.log(`[Budget] Cost cap reached: ${budgetGuard.spentUsd.toFixed(4)}`);
+        }
       }
 
       // Detect LLM communication failures (proxy 500, fetch failed, etc.)

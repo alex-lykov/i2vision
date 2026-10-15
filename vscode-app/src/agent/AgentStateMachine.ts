@@ -24,6 +24,8 @@
  */
 
 import {detectUserDirectedQuestion} from './UserYieldDetector';
+import { ProviderProfile } from '../providers/ProviderProfile';
+import { TokenBudgetPolicy, CostCapPolicy, UsageSample } from './policies/BudgetPolicies';
 
 export enum AgentState {
   /** Initial state, waiting for user input */
@@ -742,7 +744,10 @@ export const TRANSITIONS: StateTransition[] = [
     from: AgentState.BELIEF_REVISION,
     to: AgentState.COMPLETE,
     event: AgentEvent.OBSERVATION_ANALYZED,
-    guard: (ctx) => ctx.contradictionsDetected === 0 && !ctx.inBeliefRevision,
+    guard: (ctx) => ctx.contradictionsDetected === 0 && ctx.inBeliefRevision,
+    action: (ctx) => ({
+      inBeliefRevision: false,
+    }),
     description: 'Belief revision concluded the task is complete',
   },
   {
@@ -1102,7 +1107,13 @@ export class AgentStateMachine {
     timestamp: number;
     description?: string;
   }> = [];
-  
+
+  // ---- Layer C: generic budget policies (optional, provider-agnostic) ----
+  // Reads ONLY Layer-B ProviderProfile data; never branches on provider name.
+  private _tokenBudget?: TokenBudgetPolicy;
+  private _costCap?: CostCapPolicy;
+  private _spentUsd = 0;
+
   constructor() {
     // Validate transition table once at startup – catches typos early.
     this._validateTransitions();
@@ -1162,7 +1173,34 @@ export class AgentStateMachine {
     this._state = AgentState.IDLE;
     this._context = createInitialContext();
     this._history = [];
+    this._spentUsd = 0;
   }
+
+  /**
+   * Attach generic budget policies for a provider profile.
+   * Provider-agnostic: CostCapPolicy self-disables for free providers.
+   */
+  attachBudgetPolicies(profile: ProviderProfile, budgetUsd: number): void {
+    this._tokenBudget = new TokenBudgetPolicy(profile);
+    this._costCap = new CostCapPolicy(budgetUsd, profile);
+  }
+
+  /**
+   * Record a usage sample from an LLM response and evaluate budget guards.
+   * Returns halt/compact signals for the caller to act on.
+   */
+  recordUsage(sample: UsageSample): { spentUsd: number; shouldCompact: boolean; shouldHalt: boolean } {
+    if (this._costCap) {
+      this._spentUsd += this._costCap.estimateCost(sample);
+    }
+    const totalTokens = sample.promptTokens + sample.completionTokens;
+    const shouldCompact = this._tokenBudget ? this._tokenBudget.shouldCompact(totalTokens) : false;
+    const shouldHalt = this._costCap ? this._costCap.shouldHalt(this._spentUsd) : false;
+    return { spentUsd: this._spentUsd, shouldCompact, shouldHalt };
+  }
+
+  /** Accumulated USD spend for this machine's lifetime. */
+  get spentUsd(): number { return this._spentUsd; }
   
   /** Send an event to the state machine */
   dispatch(

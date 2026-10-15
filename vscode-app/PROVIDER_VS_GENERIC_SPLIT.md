@@ -114,6 +114,36 @@ class CostCapPolicy {
 
 ---
 
+## 4b. Verified provider-name leaks (grep evidence)
+
+The principle in §1 is stated, but the codebase does **not** fully obey it yet. Grep of `provider === '...'` / `providerType === '...'` across `src/agent` and `src/providers` produced these concrete leaks:
+
+| File | Line | Leak | Correct home |
+|------|------|------|--------------|
+| `src/agent/AgentTabManager.ts` | 728–736 | `if (provider === 'deepseek') … else if (provider === '3d-llm') … else if (provider === 'mistral') … else` → picks `defaultModel` string | **Layer B data**: `ProviderProfile.defaultModel` field, read generically |
+| `src/agent/LocalAgentProvider.ts` | 241–245 | `if (provider === '3d-llm' && id === 'deepseek-web-v3') → fix model id` | **Layer B data**: migration map in profile, not FSM |
+| `src/agent/LocalAgentProvider.ts` | 250–254 | `if (provider === '3d-llm') { contextLength = 64000 }` | **Layer B data**: `maxContextTokens` in profile |
+| `src/providers/*` | 438 | `providerType === 'ollama' ? '/api/tags' : '/v1/models'` | **Correct** — this is *provider implementation*, allowed to know itself |
+| `src/agent/SettingsPanel.ts` | 731–732 | `<option value="ollama">`/`"deepseek"` | **Correct** — UI enumeration, not FSM logic |
+
+### Reading the split
+- **`AgentTabManager` + `LocalAgentProvider` leaks are real violations** — they are *policy* (which default model, what context window) encoded as *name branches*. Each new provider needs a new `if` (exactly the anti-pattern in §1, line 81).
+- **`providers/*` and `SettingsPanel` are NOT violations** — a provider knowing its own HTTP endpoint is Layer-D (implementation), and a settings `<option>` list is presentation. The rule only forbids the **orchestration core** from branching on names.
+
+### Minimal fix (data, not branches)
+Move both leaks into `ProviderProfile`:
+```ts
+interface ProviderProfile {
+  defaultModel: string;                 // replaces AgentTabManager:728–736
+  maxContextTokens: number;             // replaces LocalAgentProvider:250–254
+  staleModelAliases?: Record<string,string>; // replaces LocalAgentProvider:241–245
+  pricing: { inputPer1k: number; outputPer1k: number } | null;
+}
+```
+Then `AgentTabManager`/`LocalAgentProvider` read the profile field unconditionally — zero provider-name `if`s, and `3d-llm`'s hardcoded 64k/`deepseek-chat` becomes ordinary profile data.
+
+---
+
 ## 5. Decision rule (one-liner)
 
 > Ask: *"Does this concern change based on who the provider is, or based on what the user wants?"*

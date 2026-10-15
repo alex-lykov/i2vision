@@ -22,7 +22,6 @@ import {ErrorContext} from '../../core/types';
 import {extractToolCallFromText} from '../common/toolCalls';
 import {
   resolveDeepSeekSelection,
-  buildDeepSeekModelId,
   DeepSeekModelSelection,
 } from './DeepSeekModels';
 
@@ -109,7 +108,8 @@ export class DeepSeekProvider implements LLMProvider {
       search: request.search,
       vision: request.vision,
     });
-    const model = buildDeepSeekModelId(selection);
+    // Real model id + discrete option flags (NOT an alias-combined id).
+    const model = selection.model;
     const callId = `call_${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
     this.log(`callAPI START id=${callId} model=${model}`);
 

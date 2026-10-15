@@ -72,7 +72,7 @@ export class ToolPipeline {
   currentIteration: number = 1;
 
   private static readonly MAX_CONCURRENT_TOOLS = 3;
-  private static readonly MAX_READS_PER_FILE = 3;
+  private static readonly MAX_READS_PER_FILE = 8; // raised from 3: pair with mtime-reset in executeTool (d789449); 3 was too tight for edit→verify cycles
   private host!: ToolPipelineHost;
 
   /** Set the host reference. Called from AgentBridge constructor after both objects exist. */

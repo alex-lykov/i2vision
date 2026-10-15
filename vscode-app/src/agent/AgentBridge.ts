@@ -173,7 +173,7 @@ export class AgentBridge {
   // Auto-read tracking (not part of state machine - it's per-session cache)
   private _autoReadFiles: Set<string> = new Set();
   private _readFileCount: Map<string, number> = new Map();
-  private static readonly MAX_READS_PER_FILE = 3; // Force action after N reads of same file
+  private static readonly MAX_READS_PER_FILE = 8; // raised from 3; paired with mtime-reset in ToolPipeline.executeTool (d789449) same file
   
   // Auto-nudge message (generated during tool execution, consumed in next iteration)
   private _autoNudge: string | null = null;

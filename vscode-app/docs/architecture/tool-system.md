@@ -8,11 +8,12 @@ The tool system provides a declarative, extensible mechanism for AI agents to in
 
 ```
 ToolRegistry (Central Registry)
-├── File Tools (read_file, write_file, search_files, list_directory)
-├── Edit Tools (apply_edits, get_file_context)
-├── Terminal Tools (run_terminal, run_build, check_terminal_status)
-├── Git Tools (git_status, git_diff, git_commit)
-└── Build Tools (run_build, check_build_status)
+├── File Tools (list_directory, read_file, write_file, search_files, get_file_context, revert_file, revert_all, list_snapshots)
+├── Edit Tools (apply_edits)
+│           get_file_context → FileTools
+├── Terminal Tools (run_terminal, kill_terminal, list_terminals, list_all_terminals, terminal_status, kill_port)
+├── Git Tools (git_status, git_diff, git_log, git_branch, git_commit)
+└── Build Tools (run_build)
     ↓
 VSLFC Layer Filter
     ↓

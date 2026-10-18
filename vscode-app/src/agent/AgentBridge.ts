@@ -1726,6 +1726,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         /\b(my analysis is (complete|done|finished)|analysis complete)/i.test(responseText)
       );
 
+      // QUESTION-TO-USER: a legitimate turn boundary. "Say the word", "Shall I...",
+      // a trailing '?', etc. must END the turn rather than be nudged into a loop.
+      // Tail-limited (last 2 non-empty lines) so a rhetorical mid-text question
+      // does not false-positive.
+      const _tailLines = (responseText || '').trim().split('\n').filter((l: string) => l.trim());
+      const _tail = _tailLines.slice(-2).join(' ');
+      const isQuestionToUser = !!_tail && (
+        /\?\s*$/.test(_tail) ||
+        /\b(let me know|say the word|shall i|should i|would you like|do you want|which (one|option|approach)|please (confirm|choose|select|tell me)|confirm (whether|if)|waiting for (your|user)|your call|point me|tell me which)\b/i.test(_tail)
+      );
+
       // LOOP-BREAKER: response contains a tool-call payload but parser yielded 0 calls.
       // Without this, an unparseable tool call falls through to completion/misbehavior
       // logic and the model just narrates — an invisible dead-end. Convert it into a
@@ -1733,7 +1744,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const looksLikeToolCallPayload = !!responseText &&
         (responseText.includes('tool_call:') ||
          (responseText.includes('"name"') && responseText.includes('"arguments"')));
-      if (streamingToolCalls.length === 0 && looksLikeToolCallPayload && !isCompletionResponse) {
+      if (streamingToolCalls.length === 0 && looksLikeToolCallPayload && !isCompletionResponse && !isQuestionToUser) {
         (this as any)._unparsedToolCallNudges = ((this as any)._unparsedToolCallNudges || 0) + 1;
         const n = (this as any)._unparsedToolCallNudges as number;
         this.log(`[PARSE-LOOP] tool-call payload present but 0 parsed (attempt ${n})`, 'error');
@@ -1763,8 +1774,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // If completion response after sufficient work (2+ tool calls), treat as task complete
       // This prevents rapid violation loop: model does work → summarizes → gets nudged → summarizes → 502
       // Require 2+ tool calls to avoid premature completion after a single exploration
-      if (isCompletionResponse && hasDoneWork) {
-        this.log(`Completion response detected (${explorationCount} explorations, ${actionCount} actions) - treating as task complete`);
+      if ((isCompletionResponse || isQuestionToUser) && (hasDoneWork || isQuestionToUser)) {
+        const exitReason = isQuestionToUser ? 'awaiting user input (question detected)' : 'completion detected';
+        this.log(`Turn ended: ${exitReason} (${explorationCount} explorations, ${actionCount} actions)`);
         
         if (options.streaming) {
           for (const textChunk of textBuffer) {
@@ -1772,12 +1784,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
           const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
           if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+          if (isQuestionToUser) doneChunk.awaitingUser = true;
           yield doneChunk;
         }
         
         const preCompleteState = this.stateMachine.state;
         this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
-        this.logStateTransition(preCompleteState, this.stateMachine.state, AgentEvent.TEXT_ONLY, 'Completion detected - task complete');
+        this.logStateTransition(preCompleteState, this.stateMachine.state, AgentEvent.TEXT_ONLY, exitReason);
         return; // Task complete - exit loop
       }
       
@@ -1793,7 +1806,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const isExploreIntent = currentIntent === 'explore' || currentIntent === 'default';
         const totalExplorationCount = this._toolCallHistory.filter(tc => 
           ['list_directory', 'read_file', 'search_files', 'get_file_context'].includes(tc.toolName)).length;
-        const isMisbehavior = !isExploreIntent || totalExplorationCount < 5
+        const isMisbehavior = (!isExploreIntent || totalExplorationCount < 5) && !isQuestionToUser
           ? this.detectProxyMisbehavior(responseText)
           : false;
         if (isMisbehavior) {

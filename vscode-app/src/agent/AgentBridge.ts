@@ -1480,7 +1480,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         
         // Check if response is actually an AsyncGenerator (streaming supported)
         const isAsyncGenerator = rawResponse && typeof (rawResponse as any)[Symbol.asyncIterator] === 'function';
-        
+
+        // Streaming works for this provider — reset the tool-only safety counter so it
+        // never trips the streaming latch. The counter exists for providers that DON'T
+        // stream tool calls; a provider that returns a working generator is by definition
+        // fine, and disabling streaming would also suppress the reasoning channel (which
+        // rides on the stream). Without this reset, a normal tool-calling loop increments
+        // the counter every iteration and streaming gets killed after ~3 steps.
+        if (isAsyncGenerator) {
+          this._consecutiveToolCallsWithoutResponse = 0;
+        }
+
         if (!isAsyncGenerator) {
           // Response is a plain object — either an error or the provider sent a complete
           // response without streaming support. Use it directly; do NOT retry with stream=false.

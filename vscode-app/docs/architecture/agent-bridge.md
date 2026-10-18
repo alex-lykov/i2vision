@@ -53,6 +53,38 @@ The loop classifies the response with `classifyLLMResponse()` into an `AgentEven
 - `AgentEvent`/`AgentState` live in `AgentStateMachine.ts`.
 - Full analysis and open items: `src/agent/tools/TOOL_CALL_ANALYSIS.md` (T10.1).
 
+## Streaming vs Non-Streaming Selection (Reasoning Channel)
+
+`processStreaming` decides per iteration whether to call the provider with `stream=true` or `stream=false`:
+
+```typescript
+const isToolOnlyLikely = this._consecutiveToolCallsWithoutResponse >= 3;
+const useStreaming = options.streaming && !isToolOnlyLikely;
+```
+
+The guard exists for providers that cannot stream tool calls: after 3 tool-only responses in a row, it assumes the provider is misreporting streaming support and falls back to a plain request. That fallback is **safe only if the provider is actually non-streaming**, because reasoning is delivered exclusively on the streaming channel (`chunk.reasoning` in the `for await` loop). A provider that returns a working `AsyncGenerator` is by definition streaming-capable, so the latch must not apply to it.
+
+### Invariant
+
+> Whenever `rawResponse` is an `AsyncGenerator`, reset `_consecutiveToolCallsWithoutResponse` to 0 **before** the streaming branch consumes it.
+
+```typescript
+const isAsyncGenerator = rawResponse && typeof (rawResponse as any)[Symbol.asyncIterator] === 'function';
+if (isAsyncGenerator) {
+  this._consecutiveToolCallsWithoutResponse = 0;
+}
+```
+
+**Why this matters.** Without the reset, a normal agent turn that issues one tool call per iteration increments the counter every step. By iteration 4 the latch trips, `stream=false` is used for the rest of the turn, and reasoning silently disappears from the UI — even though the provider is fully streaming-capable. This is exactly the symptom that produced the "only the first reasoning card is shown" report: iterations 1–3 streamed (with reasoning), iteration 4 onward did not.
+
+The counter is still incremented on tool-only responses, so genuinely non-streaming providers retain the original protection. It is reset by the success of streaming, not by the content of the response.
+
+### Reasoning pipeline (webview side)
+
+Reasoning chunks flow as: provider `chunk.reasoning` -> `AgentBridge` yields `{ type: 'reasoning', reasoning }` -> `AgentTabManager` `case 'reasoning'` sends `command: 'reasoning'` -> `agent-tab.html` `appendReasoningCard`.
+
+`appendReasoningCard` coalesces into a single open card using a `reasoningElement` singleton (mirroring `streamingElement` for text). It accepts three wire shapes — pure deltas, cumulative prefix (`chunk.startsWith(prev)`), and cumulative suffix (`prev.endsWith(chunk)`) — so duplicate sends from any provider shape converge on the same visible text. `finalizeReasoning()` clears the singleton at every turn boundary (`user_message`, `assistant_response`, `error`, `stopped`, `processing_done`, `clear_conversation`), and `appendToolCard` clears it on tool interruption so reasoning that resumes after a tool call starts a new card rather than appending across the tool card.
+
 ## Spoke Modules
 
 ### 1. Diagnostics (`AgentBridge.Diagnostics.ts`)

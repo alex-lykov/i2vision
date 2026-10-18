@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Reasoning disappeared after the first agent iteration.** `AgentBridge` incremented `_consecutiveToolCallsWithoutResponse` on every tool-only LLM response; once it reached 3, `useStreaming` was latched to `false` for the remainder of the turn. Reasoning arrives on the streaming channel (`chunk.reasoning`), so the latch silently suppressed all reasoning after iteration 3. The counter is now reset to 0 whenever the provider returns a working `AsyncGenerator`, so a streaming-capable provider is never downgraded mid-turn. The counter still protects genuinely non-streaming providers.
+- **Duplicate reasoning cards in the webview.** `appendReasoningCard` in `resources/agent-tab.html` was create-only: every `reasoning` message built a new `div.reasoning-card`. It now coalesces into a single open card via a `reasoningElement` singleton (mirroring `streamingElement` for text), keeping raw text in `dataset.rawText` and tolerating delta, cumulative-prefix, and cumulative-suffix wire shapes. `finalizeReasoning()` is called at every turn boundary (`user_message`, `assistant_response`, `error`, `stopped`, `processing_done`, `clear_conversation`) and `appendToolCard` nulls `reasoningElement` so reasoning that resumes after a tool call starts a fresh card.
+
 ## [1.0.0] - 2024
 
 ### Added

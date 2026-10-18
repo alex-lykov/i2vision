@@ -309,7 +309,10 @@ export class FreeDeepSeekProvider implements LLMProvider {
             fullContent += content;
             yield { text: content, done: false };
           }
-          if (reasoning) fullReasoning += reasoning;
+          if (reasoning) {
+            fullReasoning += reasoning;
+            yield { reasoning, done: false };
+          }
           if (chunk.usage) {
             usage = {
               promptTokens: chunk.usage.prompt_tokens || 0,
@@ -334,7 +337,10 @@ export class FreeDeepSeekProvider implements LLMProvider {
             fullContent += delta.content;
             yield { text: delta.content, done: false };
           }
-          if (delta?.reasoning_content) fullReasoning += delta.reasoning_content;
+          if (delta?.reasoning_content) {
+            fullReasoning += delta.reasoning_content;
+            yield { reasoning: delta.reasoning_content, done: false };
+          }
         } catch (e) {
           // ignore
         }

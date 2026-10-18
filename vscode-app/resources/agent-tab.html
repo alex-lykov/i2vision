@@ -384,6 +384,7 @@
     const autoScrollToggle = document.getElementById('autoScrollToggle');
 
     let streamingElement = null;
+    let reasoningElement = null;
     let thinkingEl = null;
     let isProcessing = false;
     const streamingEnabled = {streamingEnabled};
@@ -502,6 +503,7 @@
     clearBtn.addEventListener('click', function() {
       timeline.innerHTML = '';
       streamingElement = null;
+      reasoningElement = null;
       thinkingEl = null;
       setProcessingState(false);
     });
@@ -535,8 +537,8 @@
     window.addEventListener('message', function(event) {
       const message = event.data;
       switch(message.command) {
-        case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
-        case 'user_message': appendUserMessage(message.content); break;
+        case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
+        case 'user_message': finalizeReasoning(); appendUserMessage(message.content); break;
         case 'restored_message': appendRestoredMessage(message.content, message.toolCalls, message.timestamp); break;
         case 'thinking': showThinkingIndicator(message.message); break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
@@ -547,13 +549,14 @@
         case 'assistant_response':
           if (!streamingElement && message.content) appendStreamingText(message.content);
           if (message.reasoning) appendReasoningCard(message.reasoning);
+          finalizeReasoning();
           finalizeStreamingText(message.durationMs);
           setProcessingState(false);
           break;
         case 'context_meter_update': updateTokenMeter(message.summary); break;
-        case 'error': appendErrorMessage(message.error); setProcessingState(false); break;
-        case 'stopped': hideThinkingIndicator(); setProcessingState(false); appendStoppedMessage(); break;
-        case 'processing_done': hideThinkingIndicator(); setProcessingState(false); break;
+        case 'error': appendErrorMessage(message.error); finalizeReasoning(); setProcessingState(false); break;
+        case 'stopped': hideThinkingIndicator(); finalizeReasoning(); setProcessingState(false); appendStoppedMessage(); break;
+        case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); setProcessingState(false); break;
         case 'provider_changed': providerSelect.value = message.provider; thinkingToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
         case 'model_changed': modelSelect.value = message.model; break;
         case 'thinking_changed': thinkingToggle.checked = message.enabled; break;
@@ -652,12 +655,36 @@
     }
 
     function appendReasoningCard(reasoning) {
+      const chunkIn = String(reasoning == null ? '' : reasoning);
+      if (reasoningElement) {
+        const existingEl = reasoningElement.querySelector('.reasoning-card-content');
+        if (existingEl) {
+          const prev = existingEl.dataset.rawText || '';
+          let next;
+          if (!prev) next = chunkIn;
+          else if (chunkIn === prev) next = prev;
+          else if (chunkIn.indexOf(prev) === 0) next = chunkIn;
+          else if (prev.indexOf(chunkIn) === prev.length - chunkIn.length) next = prev;
+          else next = prev + chunkIn;
+          existingEl.dataset.rawText = next;
+          existingEl.textContent = next;
+          scrollToBottom();
+          return;
+        }
+      }
       const card = document.createElement('div');
       card.className = 'reasoning-card';
       card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg>Reasoning</div>' +
         '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
+      reasoningElement = card;
+      const firstContent = card.querySelector('.reasoning-card-content');
+      if (firstContent) firstContent.dataset.rawText = chunkIn;
       timeline.appendChild(card);
       scrollToBottom();
+    }
+
+    function finalizeReasoning() {
+      reasoningElement = null;
     }
     
     /**
@@ -767,6 +794,9 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
     function appendToolCard(toolName, args) {
       if (streamingElement) {
         streamingElement = null;
+      }
+      if (reasoningElement) {
+        reasoningElement = null;
       }
       const card = document.createElement('div');
       card.innerHTML = createToolCardHTML(toolName, args, null, 0, false, null);

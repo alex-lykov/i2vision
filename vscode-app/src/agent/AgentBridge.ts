@@ -3007,7 +3007,49 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
   }
 
+  /**
+   * Strategy 0: harvest tool calls from DSML / Claude-style XML invokes.
+   * MUST run before stripDSMLTokens(): the sanitizer erases the opening tag
+   * (including the name attribute), destroying tool identity.
+   */
+  private parseDSMLToolCalls(text: string, iteration: number): LLMToolCall[] {
+    if (!text) return [];
+    if (!/<\s*[|｜]*DSML[|｜]*\s*invoke\b/i.test(text)) return [];
+    const calls: LLMToolCall[] = [];
+    const blockRe = /<\s*[|｜]*DSML[|｜]*\s*invoke\s+name\s*=\s*["']([^"']+)["']\s*>([\s\S]*?)<\s*\/\s*[|｜]*DSML[|｜]*\s*invoke\s*>/gi;
+    let m: RegExpExecArray | null;
+    let idx = 0;
+    while ((m = blockRe.exec(text)) !== null) {
+      const name = (m[1] || '').trim();
+      const body = m[2] || '';
+      if (!name) continue;
+      const args: Record<string, any> = {};
+      const paramRe = /<\s*[|｜]*DSML[|｜]*\s*parameter\s+name\s*=\s*["']([^"']+)["']([^>]*)>([\s\S]*?)<\s*\/\s*[|｜]*DSML[|｜]*\s*parameter\s*>/gi;
+      let pm: RegExpExecArray | null;
+      while ((pm = paramRe.exec(body)) !== null) {
+        const key = (pm[1] || '').trim();
+        const attrs = pm[2] || '';
+        const raw = pm[3] || '';
+        if (!key) continue;
+        if (/string\s*=\s*["']false["']/i.test(attrs)) {
+          try { args[key] = JSON.parse(raw); continue; } catch { /* string */ }
+        }
+        args[key] = raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+      }
+      calls.push({ id: `dsml_${iteration}_${idx++}`, name, arguments: args });
+    }
+    return calls;
+  }
+
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
+    // Strategy 0: DSML invokes BEFORE sanitization. stripDSMLTokens() below
+    // erases the opening tag including its name attribute, so tool identity
+    // would be lost. Harvest first, sanitize second.
+    const dsmlCalls = this.parseDSMLToolCalls(responseText, iteration);
+    if (dsmlCalls.length > 0) {
+      this.log('[DSML] parsed ' + dsmlCalls.length + ' tool call(s): ' + dsmlCalls.map(c => c.name).join(', '));
+      return dsmlCalls;
+    }
     // A4: strip DSML/XML tool-call tokens BEFORE parsing.
     responseText = this.stripDSMLTokens(responseText);
     const toolCalls: LLMToolCall[] = [];

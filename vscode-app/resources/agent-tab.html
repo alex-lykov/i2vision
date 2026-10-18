@@ -544,9 +544,9 @@
         case 'thinking_update': updateThinkingIndicator(message.message); break;
         case 'thinking_done': hideThinkingIndicator(); break;
         case 'reasoning': appendReasoningCard(message.reasoning); break;
-        case 'tool_start': appendToolCard(message.toolName, message.args); collapseAllToolCardsExceptLast(); break;
+        case 'tool_start': reasoningElement = null; appendToolCard(message.toolName, message.args); collapseAllToolCardsExceptLast(); break;
         case 'tool_complete': updateToolCard(message.toolName, message.result); collapseAllToolCardsExceptLast(); break;
-        case 'streaming_text': appendStreamingText(message.text); break;
+        case 'streaming_text': reasoningElement = null; appendStreamingText(message.text); break;
         case 'assistant_response':
           if (!streamingElement && message.content) appendStreamingText(message.content);
           if (message.reasoning) appendReasoningCard(message.reasoning);

@@ -2015,7 +2015,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                                             /Calling:\s*\w+/i.test(responseText) ||
                                             /<\｜\｜DSML\｜\｜\s*invoke/i.test(responseText);
           
-          if (hasUnparseableToolPattern) {
+          // Only nudge when the fallback parser failed to recover anything.
+          // parseToolCallsFromText now harvests DSML invokes (Strategy 0), so
+          // if it succeeded the raw XML in responseText is already accounted
+          // for — nudging would discard the parsed calls and burn a round trip.
+          if (hasUnparseableToolPattern && streamingToolCalls.length === 0) {
             this.log('Unparseable tool call format detected — nudging model to use JSON format');
             const nudgeMessage = 'Tool call format is incorrect. Use ONLY JSON: {"name":"tool_name","arguments":{"key":"value"}}.\n\nCORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\nINCORRECT: never use XML/DSML tags around tool calls\nINCORRECT: {"name":"run_terminal","arguments":{}} (never emit empty arguments)\nEvery required argument MUST be present and non-empty.\n\nDo NOT use XML tags, markdown code blocks, or "Calling:" format.';
             messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });

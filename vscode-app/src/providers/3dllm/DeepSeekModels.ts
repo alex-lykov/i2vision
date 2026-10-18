@@ -1,4 +1,4 @@
-export const DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash';
+export const DEEPSEEK_REAL_MODEL = 'deepseek-chat';
 export const DEEPSEEK_DEFAULT_MODEL_TYPE = 'default';
 export interface DeepSeekModelSelection { model: string; modelType: string; thinking: boolean; search: boolean; vision: boolean; }
 export interface DeepSeekSelectionOptions { thinking?: boolean; search?: boolean; vision?: boolean; }
@@ -31,10 +31,13 @@ export function resolveDeepSeekSelection(model: string, opts: DeepSeekSelectionO
   };
 }
 export function buildDeepSeekModelId(selection: DeepSeekModelSelection): string {
-  const suffix: string[] = [];
-  if (selection.thinking) suffix.push('reasoner');
-  if (selection.search) suffix.push('search');
-  return suffix.length ? 'deepseek-' + suffix.join('-') : 'deepseek-chat';
+  // MUST match the proxy's accepted aliases (see resolveProxyAlias in
+  // FreeDeepSeekProvider.ts). Search-only is 'deepseek-chat-search';
+  // 'deepseek-search' is NOT a supported wire model id.
+  if (selection.thinking && selection.search) return 'deepseek-reasoner-search';
+  if (selection.thinking) return 'deepseek-reasoner';
+  if (selection.search) return 'deepseek-chat-search';
+  return 'deepseek-chat';
 }
 export function describeDeepSeekSelection(selection: DeepSeekModelSelection): string {
   const parts: string[] = [selection.model];

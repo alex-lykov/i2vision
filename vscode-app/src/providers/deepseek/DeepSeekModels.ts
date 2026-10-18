@@ -6,15 +6,28 @@
  */
 
 /**
- * DeepSeek model catalog + option resolution (standalone).
+ * DeepSeek model selection + option resolution (standalone provider).
  *
- * Unlike the 3D-LLM proxy (which maps aliases to a single proxied model),
- * this module exposes REAL DeepSeek models and lets callers toggle
- * capabilities (thinking / search / vision) via explicit options.
+ * The DeepSeek API is driven by ONE real model id. The agent's model
+ * "aliases" (chat / reasoner / r1 / expert / search variants / vision)
+ * all resolve to that single real id with the appropriate capability
+ * flags (thinking / search / vision) toggled on.
+ *
+ * Mirrors the working 3D-LLM proxy behaviour (3dllm/DeepSeekModels.ts)
+ * but is a separate, self-contained module for DeepSeekProvider.
  */
 
+/** The single real model id sent to the DeepSeek API. */
+export const DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash';
+
+/** Default model-type hint sent alongside the model id. */
+export const DEEPSEEK_DEFAULT_MODEL_TYPE = 'default';
+
+/** Backwards-compatible default id. */
+export const DEEPSEEK_DEFAULT_MODEL = DEEPSEEK_REAL_MODEL;
+
 export interface DeepSeekModelSelection {
-  /** Real model id sent to the API. */
+  /** Real model id sent to the API (always DEEPSEEK_REAL_MODEL). */
   model: string;
   /** Optional model type hint for the API (e.g. 'default'). */
   modelType: string;
@@ -29,107 +42,52 @@ export interface DeepSeekSelectionOptions {
   vision?: boolean;
 }
 
-export interface DeepSeekModelDescriptor {
-  /** Real model id. */
-  id: string;
-  /** Human-friendly label. */
-  label: string;
-  /** Default capability flags for this model. */
-  defaults: DeepSeekSelectionOptions;
-  /** Capabilities the model supports (used to guard option usage). */
-  supports: { thinking: boolean; search: boolean; vision: boolean };
-}
-
-/** Default real model when none is specified. */
-export const DEEPSEEK_DEFAULT_MODEL = 'deepseek-chat';
-
-/** Default model-type hint sent alongside the model id. */
-export const DEEPSEEK_DEFAULT_MODEL_TYPE = 'default';
-
 /**
- * Real DeepSeek models. The provider works directly with these ids;
- * aliases are resolved to one of them (or passed through as-is).
+ * Alias -> capability presets. Every alias targets the SAME real model id;
+ * only capability flags differ. Explicit options always win over presets.
  */
-export const DEEPSEEK_MODELS: DeepSeekModelDescriptor[] = [
-  {
-    id: 'deepseek-chat',
-    label: 'DeepSeek Chat',
-    defaults: { thinking: false, search: false, vision: false },
-    supports: { thinking: false, search: true, vision: false },
-  },
-  {
-    id: 'deepseek-reasoner',
-    label: 'DeepSeek Reasoner',
-    defaults: { thinking: true, search: false, vision: false },
-    supports: { thinking: true, search: true, vision: false },
-  },
-  {
-    id: 'deepseek-vl',
-    label: 'DeepSeek Vision',
-    defaults: { thinking: false, search: false, vision: true },
-    supports: { thinking: false, search: false, vision: true },
-  },
-];
-
-/** Map of model id -> descriptor for O(1) lookup. */
-const MODEL_BY_ID: Record<string, DeepSeekModelDescriptor> = DEEPSEEK_MODELS.reduce(
-  (acc, m) => {
-    acc[m.id.toLowerCase()] = m;
-    return acc;
-  },
-  {} as Record<string, DeepSeekModelDescriptor>,
-);
-
-/**
- * Backwards-compatible alias map. Each alias resolves to a real model id
- * plus optional capability presets. Kept so existing callers that pass
- * legacy aliases keep working.
- */
-const ALIAS_TO_MODEL: Record<string, { model: string; opts: DeepSeekSelectionOptions }> = {
-  'deepseek-default': { model: 'deepseek-chat', opts: {} },
-  'deepseek-v3': { model: 'deepseek-chat', opts: {} },
-  'deepseek-r1': { model: 'deepseek-reasoner', opts: { thinking: true } },
-  'deepseek-expert': { model: 'deepseek-reasoner', opts: { thinking: true } },
-  'deepseek-chat-search': { model: 'deepseek-chat', opts: { search: true } },
-  'deepseek-reasoner-search': { model: 'deepseek-reasoner', opts: { thinking: true, search: true } },
-  'deepseek-vision': { model: 'deepseek-vl', opts: { vision: true } },
+const ALIAS_PRESETS: Record<string, DeepSeekSelectionOptions> = {
+  'deepseek-chat': { thinking: false, search: false, vision: false },
+  'deepseek-default': { thinking: false, search: false, vision: false },
+  'deepseek-v4-flash': { thinking: false, search: false, vision: false },
+  'deepseek-v4.1-flash': { thinking: false, search: false, vision: false },
+  'deepseek-v3': { thinking: false, search: false, vision: false },
+  'deepseek-reasoner': { thinking: true, search: false, vision: false },
+  'deepseek-r1': { thinking: true, search: false, vision: false },
+  'deepseek-expert': { thinking: true, search: false, vision: false },
+  'deepseek-v4-pro': { thinking: true, search: false, vision: false },
+  'deepseek-chat-search': { thinking: false, search: true, vision: false },
+  'deepseek-default-search': { thinking: false, search: true, vision: false },
+  'deepseek-reasoner-search': { thinking: true, search: true, vision: false },
+  'deepseek-r1-search': { thinking: true, search: true, vision: false },
+  'deepseek-expert-search': { thinking: true, search: true, vision: false },
+  'deepseek-vision': { thinking: false, search: false, vision: true },
 };
 
 /**
- * Resolve a requested model (real id or alias) + explicit options into the
+ * Resolve a requested alias (or real id) + explicit options into the
  * concrete model id, model type, and capability flags to send to the API.
  *
- * Precedence: explicit options > alias preset > model defaults.
+ * Precedence: explicit options > alias preset > false.
+ * Unknown aliases fall back to the real model with no capabilities.
  */
 export function resolveDeepSeekSelection(
   model: string,
   opts: DeepSeekSelectionOptions = {},
 ): DeepSeekModelSelection {
   const key = (model || '').trim().toLowerCase();
-
-  // Resolve alias -> real model id, if applicable.
-  const alias = ALIAS_TO_MODEL[key];
-  const resolvedId = alias?.model ?? key;
-
-  // Find descriptor for defaults/supports (fall back to default model).
-  const descriptor = MODEL_BY_ID[resolvedId] ?? MODEL_BY_ID[DEEPSEEK_DEFAULT_MODEL];
-  const aliasOpts = alias?.opts ?? {};
-
-  const wantsThinking = opts.thinking ?? aliasOpts.thinking ?? descriptor.defaults.thinking ?? false;
-  const wantsSearch = opts.search ?? aliasOpts.search ?? descriptor.defaults.search ?? false;
-  const wantsVision = opts.vision ?? aliasOpts.vision ?? descriptor.defaults.vision ?? false;
-
+  const preset = ALIAS_PRESETS[key] ?? {};
   return {
-    model: descriptor.id,
+    // Always the single real model id - aliases never leak to the API.
+    model: DEEPSEEK_REAL_MODEL,
     modelType: DEEPSEEK_DEFAULT_MODEL_TYPE,
-    // Guard unsupported capabilities rather than sending invalid flags.
-    thinking: wantsThinking && descriptor.supports.thinking,
-    search: wantsSearch && descriptor.supports.search,
-    vision: wantsVision && descriptor.supports.vision,
+    thinking: opts.thinking ?? preset.thinking ?? false,
+    search: opts.search ?? preset.search ?? false,
+    vision: opts.vision ?? preset.vision ?? false,
   };
 }
 
-/** Build a display id like `deepseek-reasoner+thinking+search`. */
+/** Build a display id like `deepseek-v4.1-flash+thinking+search`. */
 export function buildDeepSeekModelId(selection: DeepSeekModelSelection): string {
   const parts = [selection.model];
   if (selection.thinking) parts.push('thinking');

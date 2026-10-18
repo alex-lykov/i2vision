@@ -517,6 +517,9 @@ export class AgentTabManager {
       }
     } finally {
       this.isProcessing = false;
+      // Fix B: guarantee the webview's spinner is dismissed on EVERY exit path
+      // (early return, silent error, stream hang, future bug). Idempotent.
+      this.sendToWebview({ command: 'processing_done', timestamp: Date.now() });
       if (this.cancelTokenSource) { this.cancelTokenSource.dispose(); this.cancelTokenSource = null; }
     }
   }
@@ -752,8 +755,9 @@ export class AgentTabManager {
           case 'mistral':
             providerUrl = settings.mistral.baseUrl;
             break;
-          case 'deepseek':
-            // DeepSeek URL would come from settings if available
+          case 'free-deepseek':
+            // Same FreeDeepseekAPI / WebDeepSeek proxy as 3d-llm, from settings.
+            providerUrl = settings.proxy.baseUrl;
             break;
           case 'ollama':
           default:
@@ -844,7 +848,7 @@ export class AgentTabManager {
       const providerId = agentConfig.model.provider;
       let models: string[] = [];
       if (providerId === 'ollama') models = await this.fetchOllamaModels();
-      else if (providerId === 'deepseek') models = ['deepseek-chat', 'deepseek-coder'];
+      else if (providerId === 'free-deepseek') models = ['deepseek-v4.1-flash'];  // single logical model; thinking/search are request options
       else if (providerId === '3d-llm') models = await this.fetchThreeDLlmModels();
       else if (providerId === 'mistral') models = ['mistral-tiny', 'mistral-small', 'mistral-medium', 'mistral-large', 'mistral-embed'];
       this.sendToWebview({ command: 'models_list', models, currentModel: agentConfig.model.id, currentProvider: providerId });
@@ -876,7 +880,7 @@ export class AgentTabManager {
     try {
       const extension = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(extension?.extensionContext).getSettings();
-      const url = settings.proxy.baseUrl || 'http://localhost:9655';
+      const url = settings.proxy.baseUrl;
       const response = await fetch(`${url}/v1/models`);
       if (!response.ok) {
         this.log(`3D LLM models fetch failed: ${response.status}`);
@@ -921,7 +925,7 @@ export class AgentTabManager {
     const streamingEnabled = settings.streaming.enabled;
     const showThinking = settings.streaming.showThinkingIndicator;
     const selectedProviderOllama = currentProvider === 'ollama' ? 'selected' : '';
-    const selectedProviderDeepSeek = currentProvider === 'deepseek' ? 'selected' : '';
+    const selectedProviderDeepSeek = currentProvider === 'free-deepseek' ? 'selected' : '';
     const selectedProvider3DLlm = currentProvider === '3d-llm' ? 'selected' : '';
     const selectedProviderMistral = currentProvider === 'mistral' ? 'selected' : '';
 

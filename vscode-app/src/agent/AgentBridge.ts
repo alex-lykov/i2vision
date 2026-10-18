@@ -35,6 +35,23 @@ import {
   ToolRegistry,
   VslfcLayer
 } from './tools';
+
+/**
+ * Race a promise against a timeout. Rejects with a labelled Error if `ms` elapses first.
+ * Used to surface silent hangs in session/proxy calls instead of freezing the agent loop.
+ */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timeout after ${ms}ms in ${label}`)),
+      ms,
+    );
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
 import {AgentSessionState, ChatMessage} from './ConversationHistoryManager';
 import {createSessionManager, SessionManager} from './SessionManager';
 import {ToolResultCompressor} from './ToolResultCompressor';
@@ -345,7 +362,10 @@ export class AgentBridge {
     const provider = config.model.provider;
     const settings = this.settingsManager.getSettings();
     
-    // Get the appropriate URL based on provider
+    // Get the appropriate URL based on provider.
+    // Providers routed through the local FreeDeepseekAPI proxy (3d-llm, deepseek
+    // when a proxy URL is configured, mistral when it uses the same proxy) can
+    // share a stateful session manager. Any provider with NO url remains stateless.
     let providerUrl: string | undefined;
     switch (provider) {
       case '3d-llm':
@@ -354,8 +374,13 @@ export class AgentBridge {
       case 'mistral':
         providerUrl = settings.mistral.baseUrl;
         break;
-      case 'deepseek':
-        // DeepSeek URL would come from settings if we had it
+      case 'free-deepseek':
+        // Proxy-only (FreeDeepseekAPI / WebDeepSeek), same as 3d-llm.
+        // Hard fallback to the local proxy so a missing URL during a
+        // provider switch can never produce a NullSessionManager.
+        providerUrl = (settings as any).freeDeepseek?.baseUrl
+                   || (settings as any).webDeepseek?.baseUrl
+                   || 'http://localhost:9655';
         break;
       case 'ollama':
       default:
@@ -825,8 +850,22 @@ export class AgentBridge {
     
     try {
       const templateVars = { ...this.config.templateVariables, currentFile: currentFile || this.config.templateVariables.currentFile || '', task: userInput };
-      const systemPrompt = await this.buildSystemPrompt(templateVars);
+      this.log(`processStreaming: building system prompt (provider=${this.config.model.provider})...`);
+      let systemPrompt: string;
+      try {
+        systemPrompt = await withTimeout(
+          this.buildSystemPrompt(templateVars),
+          15_000,
+          `buildSystemPrompt (provider=${this.config.model.provider})`,
+        );
+      } catch (e: any) {
+        this.log(`❌ ${e.message}`);
+        yield { type: 'error', error: `System prompt build failed: ${e.message}`, timestamp: Date.now() } as AgentChunk;
+        return;
+      }
+      this.log(`processStreaming: system prompt ready (${systemPrompt.length} chars), entering agent loop`);
       for await (const chunk of this.executeAgentLoop(userInput, systemPrompt, { streaming: true }, history, sessionState, forceFreshSession)) yield chunk;
+      this.log('processStreaming: agent loop finished');
     } catch (error: any) {
       yield { type: 'error', error: error.message, timestamp: Date.now() };
     }
@@ -1062,19 +1101,47 @@ export class AgentBridge {
         return false;
       });
       
-      // MESSAGE BLOAT PREVENTION: If we have too many messages, keep only recent ones
-      // preserving turn interleaving (assistant↔tool-result pairs must stay together).
-      // Grouping by role destroys the association between an "Executed:" assistant message
-      // and its corresponding tool results, causing the model to see mismatched results.
+      // MESSAGE BLOAT PREVENTION (token-aware + anchored):
+      // 1. Consult sessionManager.getLimits().maxPromptTokens when available.
+      // 2. Always preserve system + first user turn (the task) and the most recent
+      //    assistant↔tool pair.
+      // 3. Never allow the non-system head to be a dangling `tool` message.
+      const bloatLimits = this.sessionManager?.getLimits?.();
+      const tokenBudget = bloatLimits?.maxPromptTokens;
       const MAX_MESSAGES = 12;
-      if (messages.length > MAX_MESSAGES) {
+      const overMessageCap = messages.length > MAX_MESSAGES;
+      let overTokenBudget = false;
+      if (tokenBudget && tokenBudget > 0) {
+        // Cheap char/4 approximation; ContextMeter only tracks reported usage,
+        // it doesn't estimate prompt size ahead of the call.
+        const approxChars = messages.reduce((sum, m) => {
+          const c = (m as any).content;
+          if (typeof c === 'string') return sum + c.length;
+          if (Array.isArray(c)) return sum + c.reduce((s: number, part: any) => s + (typeof part?.text === 'string' ? part.text.length : 0), 0);
+          return sum;
+        }, 0);
+        overTokenBudget = approxChars / 4 > tokenBudget;
+      }
+      if (overMessageCap || overTokenBudget) {
         const systemMsg = messages.find(m => m.role === 'system');
-        const nonSystemMsgs = messages.filter(m => m.role !== 'system');
-        // Keep the last MAX_MESSAGES-1 non-system messages (preserving their order)
-        // plus the system message at the front.
-        const recentMsgs = nonSystemMsgs.slice(-(MAX_MESSAGES - 1));
-        messages = [systemMsg, ...recentMsgs].filter(m => m !== undefined);
-        this.log(`Message bloat prevention: trimmed to ${messages.length} messages (preserving turn order)`);
+        const nonSystem = messages.filter(m => m.role !== 'system');
+
+        // Anchor: first non-system user (the task), never a nudge.
+        const firstUserIdx = nonSystem.findIndex(m => m.role === 'user' && !(m as any)._isNudge);
+        const anchor: typeof nonSystem = firstUserIdx >= 0 ? [nonSystem[firstUserIdx]] : [];
+
+        const rest = nonSystem.filter((_, i) => i !== firstUserIdx);
+        const budget = Math.max(1, MAX_MESSAGES - 1 - anchor.length);
+        const kept = rest.slice(-budget);
+
+        // Never start the kept tail with a dangling `tool` message.
+        while (kept.length && kept[0].role === 'tool') kept.shift();
+
+        messages = [systemMsg, ...anchor, ...kept].filter(m => m !== undefined);
+        this.log(
+          `Message bloat prevention: trimmed to ${messages.length} messages ` +
+          `(tokenAware=${!!tokenBudget}, anchor=${anchor.length})`
+        );
       }
       
       this.stateMachine.incrementIteration();
@@ -1281,7 +1348,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         : estimatedTokens > this.config.model.contextLength * 0.8;
       if (tokenNearLimit) {
         this.log(`Token warning: ${estimatedTokens} exceeds 80% of context window - summarizing old messages`);
-        const trimmedMessages = await this.trimMessagesToBudget(messages, 0.75);
+        let trimmedMessages = messages;
+        try {
+          trimmedMessages = await withTimeout(this.trimMessagesToBudget(messages, 0.75), 20_000, 'trimMessagesToBudget (summarization)');
+        } catch (e: any) {
+          this.log(`⚠️ ${e.message} — continuing with untrimmed messages`);
+        }
         if (trimmedMessages.length < messages.length) {
           this.log(`Messages trimmed: ${messages.length} → ${trimmedMessages.length} (saved ~${this.estimateTokens(messages) - this.estimateTokens(trimmedMessages)} tokens)`);
           messages = trimmedMessages;
@@ -1306,7 +1378,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           if (isFreshConversation) {
             this.log('Skipping session sync — fresh conversation, using reset state');
           } else {
-            await this.sessionManager.syncSession(this.id);
+            try {
+              await withTimeout(this.sessionManager.syncSession(this.id), 8_000, 'sessionManager.syncSession');
+            } catch (e: any) {
+              this.log(`⚠️ ${e.message} — skipping sync, continuing with local state`);
+            }
             const sessionState = this.sessionManager.getSessionState();
             if (sessionState) {
               this.log(`Session ${sessionState.id || 'new'} — ${sessionState.messageCount} msgs, ${Math.round((Date.now() - sessionState.createdAt) / 60000)} min old`);
@@ -1316,10 +1392,21 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
         // Proactive health check and reset (first iteration only — proxy doesn't change mid-task)
         if (iteration === 1) {
-          const health = await this.sessionManager.checkHealth();
+          let health: { healthy: boolean; warnings: string[] };
+          try {
+            health = await withTimeout(this.sessionManager.checkHealth(), 8_000, 'sessionManager.checkHealth');
+          } catch (e: any) {
+            this.log(`⚠️ ${e.message} — assuming healthy, skipping reset`);
+            health = { healthy: true, warnings: [`checkHealth timed out`] };
+          }
           if (!health.healthy) {
             this.log(`Session unhealthy: ${health.warnings.join('; ')}`);
-            const resetOk = await this.sessionManager.resetSession(this.id);
+            let resetOk = false;
+            try {
+              resetOk = await withTimeout(this.sessionManager.resetSession(this.id), 8_000, 'sessionManager.resetSession (health)');
+            } catch (e: any) {
+              this.log(`⚠️ ${e.message} — skipping reset`);
+            }
             if (resetOk) {
               this.log('Session reset due to health check failure');
             }
@@ -1330,7 +1417,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // Context compaction: delegate to session manager when supported,
       // otherwise rely on AgentBridge's own trimMessagesToBudget (done above)
       if (sessionCaps?.contextCompaction && this.sessionManager) {
-        messages = await this.sessionManager.manageMessages(messages);
+        try {
+          messages = await withTimeout(this.sessionManager.manageMessages(messages), 10_000, 'sessionManager.manageMessages (contextCompaction)');
+        } catch (e: any) {
+          this.log(`⚠️ ${e.message} — continuing with untrimmed messages`);
+        }
 
         // Check for context exhaustion (provider-specific token tracking)
         const sessionManagerAny = this.sessionManager as any;
@@ -1338,7 +1429,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         if (isExhausted) {
           this.log('Context exhaustion detected - triggering automatic session reset');
           yield { type: 'thinking', message: 'Context limit reached - resetting session for stability', timestamp: Date.now() };
-          const resetOk = await sessionManagerAny.resetSession(this.id, 'token_limit');
+          let resetOk = false;
+          try {
+            resetOk = await withTimeout(sessionManagerAny.resetSession(this.id, 'token_limit'), 8_000, 'sessionManager.resetSession (token_limit)');
+          } catch (e: any) {
+            this.log(`⚠️ ${e.message} — skipping reset`);
+          }
           if (resetOk) {
             this.log('Session reset successfully due to context exhaustion');
             // Clear token tracking after reset
@@ -1378,7 +1474,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const useStreaming = options.streaming && !isToolOnlyLikely;
       
       if (useStreaming) {
+        this.log(`loop iteration ${iteration}: calling LLM (msgs=${messages.length}, tools=${tools?.length || 0})`);
         const rawResponse = await this.callLLMStreaming(messages, tools);
+        this.log(`loop iteration ${iteration}: LLM returned (${typeof rawResponse})`);
         
         // Check if response is actually an AsyncGenerator (streaming supported)
         const isAsyncGenerator = rawResponse && typeof (rawResponse as any)[Symbol.asyncIterator] === 'function';
@@ -2346,17 +2444,25 @@ Do NOT call ${loopTool} again with similar arguments.`;
           });
           this.log(`Tool result added to history: ${toolCall.name} → ${resultContent.length} chars`);
         } else if (toolResult?.error) {
-          messages.push({
-            role: 'tool',
-            content: `Error: ${toolResult.error}`,
-            tool_call_id: toolCallObj.toolCallId
-          });
-          this.log(`Tool error added to history: ${toolCall.name} → ${toolResult.error}`);
+          // For search_files overflow/empty, do NOT poison history with the bare
+          // error code — the model can't act on "MANY_RESULTS". The block below
+          // (L2395) injects an actionable narrow-search hint instead.
+          if (toolCall.name === 'search_files' &&
+              (toolResult.error === 'MANY_RESULTS' || toolResult.error === 'NO_RESULTS')) {
+            this.log(`Search ${toolResult.error} suppressed from history (hint injected below)`);
+          } else {
+            messages.push({
+              role: 'tool',
+              content: `Error: ${toolResult.error}`,
+              tool_call_id: toolCallObj.toolCallId
+            });
+            this.log(`Tool error added to history: ${toolCall.name} → ${toolResult.error}`);
+          }
         }
         
         // OPTIMIZATION #2: Smart search strategy - narrow patterns after MANY_RESULTS
         // When search_files returns too many results, guide the agent to use more specific patterns
-        if (toolCall.name === 'search_files' && toolResult?.error === 'MANY_RESULTS') {
+        if (toolCall.name === 'search_files' && (toolResult?.error === 'MANY_RESULTS' || toolResult?.error === 'NO_RESULTS')) {
           const originalPattern = toolCall.arguments?.pattern || toolCall.arguments?.query;
           if (!originalPattern || typeof originalPattern !== 'string') continue;
           const pipeCount = (originalPattern.match(/\|/g) || []).length;
@@ -3230,6 +3336,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * identically for both streaming and non-streaming paths.
    */
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
+    this.log(`callLLMStreaming: invoking llmAdapter (msgs=${messages.length}, tools=${tools?.length || 0})`);
     await this.enforceLLMCallInterval();
     try {
       const result = await this.llmAdapter.callLLMStreaming({

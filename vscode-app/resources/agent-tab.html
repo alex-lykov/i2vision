@@ -271,7 +271,7 @@
           <label for="providerSelect">Provider:</label>
           <select id="providerSelect" onchange="onProviderChange()">
             <option value="ollama" {selectedProviderOllama}>Ollama</option>
-            <option value="deepseek" {selectedProviderDeepSeek}>DeepSeek</option>
+            <option value="free-deepseek" {selectedProviderDeepSeek}>FreeDeepSeek</option>
             <option value="3d-llm" {selectedProvider3DLlm}>3D LLM</option>
             <option value="mistral" {selectedProviderMistral}>Mistral</option>
           </select>
@@ -282,11 +282,11 @@
             <option value="{currentModel}" selected>{currentModel}</option>
           </select>
         </div>
-        <div class="toggle-group" title="Enable DeepSeek thinking/reasoning (R1 style)">
+        <div class="toggle-group" id="thinkingToggleGroup" title="Enable DeepSeek thinking/reasoning (R1 style)">
           <input type="checkbox" id="thinkingToggle" onchange="onThinkingToggle()" {thinkingChecked}>
           <label for="thinkingToggle">Thinking</label>
         </div>
-        <div class="toggle-group" title="Enable web search for up-to-date information">
+        <div class="toggle-group" id="searchToggleGroup" title="Enable web search for up-to-date information">
           <input type="checkbox" id="searchToggle" onchange="onSearchToggle()" {searchChecked}>
           <label for="searchToggle">Search</label>
         </div>
@@ -553,6 +553,7 @@
         case 'context_meter_update': updateTokenMeter(message.summary); break;
         case 'error': appendErrorMessage(message.error); setProcessingState(false); break;
         case 'stopped': hideThinkingIndicator(); setProcessingState(false); appendStoppedMessage(); break;
+        case 'processing_done': hideThinkingIndicator(); setProcessingState(false); break;
         case 'provider_changed': providerSelect.value = message.provider; thinkingToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
         case 'model_changed': modelSelect.value = message.model; break;
         case 'thinking_changed': thinkingToggle.checked = message.enabled; break;
@@ -593,6 +594,16 @@
     });
     
     function populateModelDropdown(models, currentModel, currentProvider) {
+      // Thinking/search are REQUEST OPTIONS only for free-deepseek (single real
+      // model + flags). 3d-llm encodes them in its alias names, so the toggles
+      // would be redundant/contradictory there. Hide them for other providers.
+      const optsProviders = { 'free-deepseek': true };
+      const showOpts = !!optsProviders[currentProvider];
+      const tg = document.getElementById('thinkingToggleGroup');
+      const sg = document.getElementById('searchToggleGroup');
+      if (tg) tg.style.display = showOpts ? '' : 'none';
+      if (sg) sg.style.display = showOpts ? '' : 'none';
+
       modelSelect.innerHTML = '';
       if (models && models.length > 0) {
         models.forEach(function(model) {

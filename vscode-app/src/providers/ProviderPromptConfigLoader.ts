@@ -92,6 +92,12 @@ export class ProviderPromptConfigLoader {
       console.error(`Failed to load provider prompt config for ${providerId}:`, error.message);
       // Fallback to defaults
       await this.resetToDefaults(normalizedProviderId);
+      // BREAK INFINITE RECURSION: if resetToDefaults could not produce a file
+      // (no default registered for this provider id), retrying forever causes a
+      // silent hang with zero log output — this was the FreeDeepSeek stall.
+      if (!fs.existsSync(configPath)) {
+        throw new Error(`No prompt config and no default available for provider '${providerId}' (normalized='${normalizedProviderId}')`);
+      }
       return await this.loadProviderConfig(providerId);
     }
   }
@@ -158,6 +164,12 @@ export class ProviderPromptConfigLoader {
    * Get default configuration for a provider
    */
   private getDefaultConfig(providerId: string): ProviderPromptFileConfig | null {
+    // Alias: free-deepseek shares the 3dllm prompt template (only model/routing differ).
+    // Without this alias 'freedeepseek' had no default -> resetToDefaults wrote nothing
+    // -> readFile threw -> retry -> infinite async loop (the hang seen in the logs).
+    if (providerId === 'freedeepseek') {
+      providerId = '3dllm';
+    }
     switch (providerId) {
       case '3dllm':
         return {

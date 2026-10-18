@@ -300,8 +300,18 @@ export class ThreeDLlmProvider implements LLMProvider {
     let done = false;
 
     try {
+      // Fix A: race reader.read() against an idle timeout. The initial-fetch
+      // AbortController (timeoutHandle) only guards the handshake — once headers
+      // arrive, a stalled SSE body previously blocked this loop forever.
+      let idleTimer: any;
+      const readWithIdle = () => Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          idleTimer = setTimeout(() => reject(this.timeoutError(30000)), 30000);
+        }),
+      ]).finally(() => clearTimeout(idleTimer));
       while (!done) {
-        const { value, done: readerDone } = await reader.read();
+        const { value, done: readerDone } = await readWithIdle();
         if (readerDone) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -414,7 +424,10 @@ export class ThreeDLlmProvider implements LLMProvider {
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
-      reader.releaseLock();
+      // Fix A: cancel before releasing so a pending read() (e.g. after an idle
+      // timeout) doesn't make releaseLock() throw and mask the real error.
+      try { await reader.cancel(); } catch { /* already closed */ }
+      try { reader.releaseLock(); } catch { /* lock already released */ }
     }
   }
 

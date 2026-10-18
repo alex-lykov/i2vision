@@ -167,15 +167,29 @@ export class NullSessionManager implements SessionManager {
  * Factory that creates the right SessionManager for a provider.
  */
 export function createSessionManager(provider: string, baseUrl?: string): SessionManager {
+  // Any provider with a configured base URL is assumed to be routed through the
+  // FreeDeepseekAPI proxy and therefore has real session semantics (history
+  // buffering, TTL, message compaction). This is what gives DeepSeek the same
+  // "safety net" that 3d-llm already has today.
+  if (baseUrl) {
+    const { ProxySessionManager } = require('./ProxySessionManager');
+    const mgr = new ProxySessionManager();
+    mgr.configure(baseUrl);
+    return mgr;
+  }
+
+  // Proxy-only providers are ALWAYS stateful, even if the URL was not
+  // available at construction time (e.g. during a provider switch).
+  // DeepSeek is served exclusively by the FreeDeepseekAPI / WebDeepSeek
+  // proxy and therefore needs the same safety net as 3d-llm.
   switch (provider) {
     case '3d-llm':
-      // Lazy import to avoid circular dependency
+    case '3dllm':
+    case 'free-deepseek': {
       const { ProxySessionManager } = require('./ProxySessionManager');
-      const mgr = new ProxySessionManager();
-      if (baseUrl) mgr.configure(baseUrl);
-      return mgr;
+      return new ProxySessionManager();
+    }
     case 'ollama':
-    case 'deepseek':
     default:
       return new NullSessionManager(provider);
   }

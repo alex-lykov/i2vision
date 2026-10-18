@@ -1,4 +1,4 @@
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | '3dllm';
+export type ProviderId = 'mistral' | 'ollama' | 'free-deepseek' | '3dllm';
 
 export interface ProviderModelSettings {
   temperature: number;
@@ -69,15 +69,38 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     prompt: { toolRules: TOOL_RULES_COMMON },
     sessionPolicy: { compactionThreshold: 0.75, resetOnProviderChange: RESET_SESSION },
   },
-  deepseek: {
-    id: 'deepseek',
-    defaultModel: 'deepseek-chat',
+  'free-deepseek': {
+    id: 'free-deepseek',
+    // Real model id expected by the FreeDeepseekAPI / WebDeepSeek proxy.
+    // Since the Sep-2026 web unification there is a single real model
+    // (deepseek-v4.1-flash); thinking / search are request options
+    // (thinking_enabled / search_enabled), NOT model aliases.
+    defaultModel: 'deepseek-v4.1-flash',
     maxContextLength: 64000,
+    // Migrate every legacy alias to the single real model id. The proxy
+    // still accepts these names but routes them all to the same model
+    // with preset flags; storing the real id keeps options explicit.
+    staleModelAliases: {
+      'deepseek-chat': 'deepseek-v4.1-flash',
+      'deepseek-default': 'deepseek-v4.1-flash',
+      'deepseek-v4-flash': 'deepseek-v4.1-flash',
+      'deepseek-v3': 'deepseek-v4.1-flash',
+      'deepseek-reasoner': 'deepseek-v4.1-flash',
+      'deepseek-r1': 'deepseek-v4.1-flash',
+      'deepseek-expert': 'deepseek-v4.1-flash',
+      'deepseek-v4-pro': 'deepseek-v4.1-flash',
+      'deepseek-chat-search': 'deepseek-v4.1-flash',
+      'deepseek-default-search': 'deepseek-v4.1-flash',
+      'deepseek-reasoner-search': 'deepseek-v4.1-flash',
+      'deepseek-r1-search': 'deepseek-v4.1-flash',
+      'deepseek-expert-search': 'deepseek-v4.1-flash',
+      'deepseek-coder': 'deepseek-v4.1-flash',
+    },
     pricing: null,
-    modelDefaults: { temperature: 0.7, maxTokens: 8192, topP: 1 },
-    toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
-    prompt: { toolRules: TOOL_RULES_COMMON },
-    sessionPolicy: { compactionThreshold: 0.85, resetOnProviderChange: RESET_SESSION },
+    modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
+    toolPolicy: { mode: 'prompt', promptRules: '' },
+    prompt: { toolRules: '' },  // toolCallingFormat comes from the proxy profile
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
   '3dllm': {
     id: '3dllm',

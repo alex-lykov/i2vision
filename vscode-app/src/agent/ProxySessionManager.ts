@@ -87,6 +87,28 @@ export class ProxySessionManager implements SessionManager {
     this.logFn(`[ProxySession] ${msg}`);
   }
 
+  /**
+   * fetch() with a hard timeout. Every call in this class goes to the local
+   * proxy; if the proxy accepts the socket but never answers (a very real
+   * failure mode during a provider switch), a bare fetch() hangs the agent
+   * forever with no log line. This converts that into a prompt rejection that
+   * the surrounding try/catch already handles.
+   */
+  private async fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...(init || {}), signal: controller.signal });
+    } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        throw new Error(`proxy request timed out after ${timeoutMs}ms: ${url}`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   configure(baseUrl: string, limits?: Partial<SessionLimits>): void {
     this.baseUrl = baseUrl || this.baseUrl;
     if (limits) {
@@ -119,7 +141,7 @@ export class ProxySessionManager implements SessionManager {
         return;
       }
 
-      const response = await fetch(`${this.baseUrl}/v1/sessions`);
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/v1/sessions`);
       if (!response.ok) {
         this.log(`Failed to sync sessions: ${response.status}`);
         return;
@@ -181,7 +203,7 @@ export class ProxySessionManager implements SessionManager {
 
   async checkHealth(): Promise<SessionHealth> {
     try {
-      const response = await fetch(`${this.baseUrl}/health`);
+      const response = await this.fetchWithTimeout(`${this.baseUrl}/health`, undefined, 5000);
       if (!response.ok) {
         const errorBody = await response.text().catch(() => 'Unknown error');
         
@@ -197,7 +219,7 @@ export class ProxySessionManager implements SessionManager {
         // If /health returns 404, try /v1/models as a fallback health check
         if (response.status === 404) {
           try {
-            const modelsResponse = await fetch(`${this.baseUrl}/v1/models`);
+            const modelsResponse = await this.fetchWithTimeout(`${this.baseUrl}/v1/models`, undefined, 5000);
             // 2xx means the proxy is obviously alive and responding.
             // 401/403 also means the proxy is alive — those endpoints simply
             // require auth, whereas /v1/chat/completions works without auth.
@@ -488,7 +510,7 @@ export class ProxySessionManager implements SessionManager {
     const effectiveAgentId = agentId;
     const resetUrl = `${this.baseUrl}/reset-session?agent=${encodeURIComponent(effectiveAgentId)}`;
     try {
-      const response = await fetch(resetUrl, { method: 'POST' });
+      const response = await this.fetchWithTimeout(resetUrl, { method: 'POST' });
       if (!response.ok) {
         this.log(`Reset failed: ${response.status} ${response.statusText} — clearing local state anyway`);
         // Clear local state even when proxy reset fails — prevents session reuse

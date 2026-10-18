@@ -81,6 +81,8 @@ export interface LLMToolCall {
 
 export interface LLMResponse {
   content: string;
+  /** Chain-of-thought trace from reasoning-capable models (DeepSeek reasoning_content). */
+  reasoning?: string;
   toolCalls: LLMToolCall[];
   tokenUsage?: {
     prompt: number;
@@ -328,6 +330,12 @@ export class CLI {
         case 'mistral':
           modelId = 'mistral-tiny';
           break;
+        case 'free-deepseek':
+          // FreeDeepSeek is proxy-only and always speaks the single real
+          // model id; thinking/search travel as request options. Mark it so
+          // createProviderFromConfig() routes to the right baseUrl/model.
+          modelId = 'free-deepseek:default';
+          break;
         case '3dllm':
         default:
           modelId = '3dllm:default';
@@ -358,7 +366,15 @@ export class CLI {
         mistralUrl: config.get<string>('mistral.url') || 'https://api.mistral.ai',
         
         threeDLlmUrl: config.get<string>('3dLlmUrl') || 'http://localhost:9655',
-        threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-v4-pro'
+        threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-v4-pro',
+
+        // FreeDeepSeek shares the proxy endpoint but always uses the single
+        // real model id; thinking/search are request options.
+        freeDeepseekUrl:
+          config.get<string>('freeDeepseek.url') ||
+          config.get<string>('proxy.baseUrl') ||
+          config.get<string>('3dLlmUrl') ||
+          'http://localhost:9655'
       };
     } catch (error: any) {
       this.log(`Could not read provider configuration: ${error.message}`);
@@ -375,7 +391,14 @@ export class CLI {
     let baseUrl = config.threeDLlmUrl || 'http://localhost:9655';
     let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
     
-    if (modelId.startsWith('deepseek') || modelId.includes('deepseek')) {
+    if (modelId.startsWith('free-deepseek:') || modelId === 'deepseek-v4.1-flash' || modelId === 'deepseek-v4-flash') {
+      // FreeDeepSeek: same proxy as 3dllm. Use the alias-style base model id
+      // (deepseek-chat) — the proxy rejects 'deepseek-v4.1-flash'. thinking/
+      // search are then expressed via the *-reasoner / *-search suffix ids.
+      providerType = 'free-deepseek';
+      baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
+      actualModelId = 'deepseek-v4.1-flash';
+    } else if (modelId.startsWith('deepseek') || modelId.includes('deepseek')) {
       providerType = '3dllm'; // Use 3D LLM proxy for DeepSeek
       actualModelId = modelId; // Pass through as-is for 3D LLM proxy
     } else if (modelId.startsWith('ollama:')) {
@@ -410,11 +433,11 @@ export class CLI {
       
       getCapabilities(): any {
         return {
-          streaming: providerType === '3dllm' || providerType === 'ollama',
+          streaming: providerType === '3dllm' || providerType === 'ollama' || providerType === 'free-deepseek',
           nativeToolCalls: false,
           structuredMessages: true,
-          sessionManagement: providerType === '3dllm',
-          contextCompaction: providerType === '3dllm',
+          sessionManagement: providerType === '3dllm' || providerType === 'free-deepseek',
+          contextCompaction: providerType === '3dllm' || providerType === 'free-deepseek',
           authRequired: providerType === 'mistral',
           maxContextLength: 64000,
           chatEndpoint: '/v1/chat/completions',
@@ -461,8 +484,19 @@ export class CLI {
       headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
     }
     
+    const baseModel = modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', '').replace('free-deepseek:', '');
+    let wireModel = baseModel;
+    if (providerType === 'free-deepseek') {
+      const thinking = request.thinking ?? request.thinking_enabled ?? false;
+      const search = request.search ?? request.search_enabled ?? false;
+      if (thinking && search) wireModel = 'deepseek-reasoner-search';
+      else if (thinking) wireModel = 'deepseek-reasoner';
+      else if (search) wireModel = 'deepseek-chat-search';
+      else wireModel = 'deepseek-chat';
+    }
+
     const body: any = {
-      model: modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', ''),
+      model: wireModel,
       messages: request.messages || [{ role: 'user', content: request.prompt }],
       stream: request.stream || false
     };
@@ -473,45 +507,95 @@ export class CLI {
     if (request.thinking_enabled !== undefined) body.thinking_enabled = request.thinking_enabled;
     if (request.thinking !== undefined) body.thinking = request.thinking;
     if (request.search_enabled !== undefined) body.search_enabled = request.search_enabled;
+    // The FreeDeepSeek proxy resolves {model, thinking, search}; mirror the
+    // *_enabled flags onto those booleans so both spellings agree.
+    if (body.thinking === undefined && body.thinking_enabled !== undefined) body.thinking = body.thinking_enabled;
+    if (body.search === undefined && body.search_enabled !== undefined) body.search = body.search_enabled;
     if (request.user) body.user = request.user;
     if (request.tools && request.tools.length > 0) {
       body.tools = request.tools;
     }
     
     this.log(`Calling ${providerType} at ${url} with model ${body.model}`);
-    
-    const response = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body)
-    });
-    
+
+    // Guard against a proxy that accepts the TCP connection but never sends
+    // response headers (free-deepseek in thinking mode does exactly this).
+    // Without an AbortController, fetch() blocks the agent forever and the
+    // only visible symptom is a spinner that never stops.
+    const connectController = new AbortController();
+    const totalMs = request.timeoutSeconds ? request.timeoutSeconds * 1000 : 120000;
+    const connectTimer = setTimeout(() => connectController.abort(), totalMs);
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: connectController.signal
+      });
+    } catch (e: any) {
+      clearTimeout(connectTimer);
+      if (e?.name === 'AbortError') {
+        throw new Error(
+          `${providerType} proxy did not respond within ${Math.round(totalMs / 1000)}s ` +
+          `at ${baseUrl}. Is the proxy running and is the model "${body.model}" available?`
+        );
+      }
+      throw e;
+    }
+
     if (!response.ok) {
+      clearTimeout(connectTimer);
       const errorText = await response.text();
       throw new Error(`${providerType} API error ${response.status}: ${errorText}`);
     }
-    
+
     if (request.stream) {
-      return this.parseSSEStream(response.body!, modelId);
+      // Headers arrived — the connection is alive. Idle-timeout and abort are
+      // handled inside parseSSEStream so a stalled stream cannot hang either.
+      clearTimeout(connectTimer);
+      return this.parseSSEStream(response.body!, modelId, connectController);
     } else {
-      const data = await response.json();
-      return this.convertResponse(data, modelId);
+      try {
+        const data = await response.json();
+        return this.convertResponse(data, modelId);
+      } finally {
+        clearTimeout(connectTimer);
+      }
     }
   }
 
   /**
    * Parse SSE stream from provider
    */
-  private async *parseSSEStream(stream: any, modelId: string): AsyncGenerator<any> {
+  private async *parseSSEStream(stream: any, modelId: string, abortController?: AbortController): AsyncGenerator<any> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     // Accumulate tool calls across SSE chunks (OpenAI format sends them incrementally)
     const accumulatedToolCalls: Map<number, { id: string; name: string; arguments: string }> = new Map();
-    
+    const IDLE_MS = 30000;
+
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        // Idle-timeout guard: a proxy that opens the stream but then stalls
+        // (e.g. free-deepseek thinking mode never emitting frames) would
+        // otherwise leave reader.read() pending forever.
+        let idleTimer: any;
+        const idleReject = new Promise<never>((_, reject) => {
+          idleTimer = setTimeout(
+            () => reject(new Error(`[SSE] ${modelId} stream idle for ${IDLE_MS / 1000}s — aborting`)),
+            IDLE_MS
+          );
+        });
+        let readResult: ReadableStreamReadResult<any>;
+        try {
+          readResult = await Promise.race([reader.read(), idleReject]);
+        } finally {
+          clearTimeout(idleTimer);
+        }
+        const { done, value } = readResult;
         if (done) break;
         
         buffer += decoder.decode(value, { stream: true });
@@ -527,7 +611,9 @@ export class CLI {
               const chunk = JSON.parse(data);
               const choice = chunk.choices?.[0];
               const text = choice?.delta?.content || '';
-              const reasoning = choice?.delta?.reasoning || '';
+              // DeepSeek emits `reasoning_content`; some proxies emit `reasoning`.
+              const reasoning =
+                choice?.delta?.reasoning_content || choice?.delta?.reasoning || '';
               const finishReason = choice?.finish_reason;
               const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
               
@@ -575,7 +661,9 @@ export class CLI {
         }
       }
     } finally {
-      reader.releaseLock();
+      try { await reader.cancel(); } catch { /* already closed */ }
+      try { reader.releaseLock(); } catch { /* already released */ }
+      try { abortController?.abort(); } catch { /* noop */ }
     }
     
     // Final chunk: emit accumulated tool calls if any
@@ -597,8 +685,12 @@ export class CLI {
    * Convert API response to LLMResponse
    */
   private convertResponse(data: any, modelId: string): LLMResponse {
-    const content = data.choices?.[0]?.message?.content || '';
-    const toolCalls = data.choices?.[0]?.message?.tool_calls?.map((tc: any) => ({
+    const msg = data.choices?.[0]?.message || {};
+    const content = msg.content || '';
+    // Thinking models put the chain-of-thought in reasoning_content. Surface it
+    // so a thinking-mode reply is never silently empty.
+    const reasoning: string = msg.reasoning_content || msg.reasoning || '';
+    const toolCalls = msg.tool_calls?.map((tc: any) => ({
       id: tc.id,
       name: tc.function?.name || tc.name,
       arguments: JSON.parse(tc.function?.arguments || tc.arguments || '{}')
@@ -606,6 +698,7 @@ export class CLI {
     
     return {
       content,
+      reasoning,
       toolCalls,
       tokenUsage: data.usage ? {
         prompt: data.usage.prompt_tokens,

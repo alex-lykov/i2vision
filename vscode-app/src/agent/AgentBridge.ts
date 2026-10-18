@@ -2906,7 +2906,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
 
     // Strategy 2: Embedded JSON {"name":"...","arguments":{...}}
-    if (toolCalls.length === 0) {
+    // Runs unconditionally when a name+arguments payload is present: Strategy 1
+    // (tool_call:) may have found the flat call but missed a nested one, so the
+    // balancer must still get a pass. Duplicates are collapsed in post-processing.
+    if (toolCalls.length === 0 || (responseText.includes('"name"') && responseText.includes('"arguments"'))) {
       // Simple regex for flat JSON (quick)
       const simpleJsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
       let match;
@@ -2922,7 +2925,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       }
 
       // Brace-balancing for nested JSON (handles complex arguments)
-      if (toolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
+      if (responseText.includes('"name"') && responseText.includes('"arguments"')) {
         // Scan the WHOLE text (not line-by-line) so calls embedded mid-line are
         // found, and collect EVERY top-level balanced {...} instead of stopping
         // at the first one. String/escape state is tracked so braces inside JSON
@@ -3059,7 +3062,52 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       }
     }
 
-    return toolCalls;
+    // ---- Post-processing: dedupe + argument size guard ----
+    // (a) Dedupe by name + serialized arguments. The strategies overlap (flat
+    //     regex and brace-balancing can both capture the same call), and the
+    //     balancer now runs unconditionally, so identical calls must collapse.
+    const seen = new Set<string>();
+    const deduped: LLMToolCall[] = [];
+    for (const call of toolCalls) {
+      let key: string;
+      try {
+        key = call.name + '|' + JSON.stringify(call.arguments ?? {});
+      } catch {
+        key = call.name + '|' + String(call.arguments);
+      }
+      if (seen.has(key)) {
+        this.log(`Dropped duplicate tool call: ${call.name}`);
+        continue;
+      }
+      seen.add(key);
+      deduped.push(call);
+    }
+
+    // (b) Argument size guard.
+    //     8 KB: warn only. Large write_file / apply_edits payloads are legitimate.
+    //     64 KB: drop. At that size it is a mis-parse (e.g. the balancer swallowing
+    //     the whole response), and executing it could corrupt files.
+    const ARG_WARN_BYTES = 8192;
+    const ARG_DROP_BYTES = 65536;
+    const sized: LLMToolCall[] = [];
+    for (const call of deduped) {
+      let size = 0;
+      try {
+        size = JSON.stringify(call.arguments ?? {}).length;
+      } catch {
+        size = 0;
+      }
+      if (size > ARG_DROP_BYTES) {
+        this.log(`Dropped tool call ${call.name}: arguments ${size}B exceed ${ARG_DROP_BYTES}B hard limit (likely mis-parse)`);
+        continue;
+      }
+      if (size > ARG_WARN_BYTES) {
+        this.log(`Warning: tool call ${call.name} has large arguments (${size}B > ${ARG_WARN_BYTES}B)`);
+      }
+      sized.push(call);
+    }
+
+    return sized;
   }
 
   /**

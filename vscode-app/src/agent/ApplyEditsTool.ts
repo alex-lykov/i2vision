@@ -59,7 +59,13 @@ export function applyEditsToContent(
 
   for (const edit of edits) {
     // Count occurrences
-    const occurrences = countOccurrences(currentContent, edit.search);
+    let occurrences = countOccurrences(currentContent, edit.search);
+    let tolerantSpan: { start: number; end: number } | null = null;
+    if (occurrences === 0) {
+      const spans = findTolerantMatches(currentContent, edit.search);
+      occurrences = spans.length;
+      if (spans.length === 1) tolerantSpan = spans[0];
+    }
 
     // Validate uniqueness
     if (occurrences === 0) {
@@ -93,7 +99,12 @@ export function applyEditsToContent(
     }
 
     // Apply the edit
-    currentContent = currentContent.replace(edit.search, edit.replace);
+    if (tolerantSpan) {
+      const replacement = adaptNewlines(edit.replace, currentContent);
+      currentContent = currentContent.slice(0, tolerantSpan.start) + replacement + currentContent.slice(tolerantSpan.end);
+    } else {
+      currentContent = currentContent.replace(edit.search, edit.replace);
+    }
     appliedCount++;
   }
 
@@ -108,6 +119,42 @@ export function applyEditsToContent(
 /**
  * Count non-overlapping occurrences of a string
  */
+/**
+ * Find matches ignoring line-ending style (CRLF vs LF) and trailing whitespace.
+ * Returns spans into the ORIGINAL content so replacements preserve file formatting.
+ */
+export function findTolerantMatches(content: string, search: string): Array<{ start: number; end: number }> {
+  if (!search) return [];
+  const searchLines = search.split('\n').map(l => l.replace(/\r$/, '').replace(/[ \t]+$/, ''));
+  if (searchLines.length === 0) return [];
+
+  const rawLines = content.split('\n');
+  const lineStarts: number[] = [];
+  let off = 0;
+  for (const l of rawLines) { lineStarts.push(off); off += l.length + 1; }
+  const normalized = rawLines.map(l => l.replace(/\r$/, '').replace(/[ \t]+$/, ''));
+
+  const spans: Array<{ start: number; end: number }> = [];
+  outer: for (let i = 0; i + searchLines.length <= normalized.length; i++) {
+    for (let j = 0; j < searchLines.length; j++) {
+      if (normalized[i + j] !== searchLines[j]) continue outer;
+    }
+    const lastIdx = i + searchLines.length - 1;
+    spans.push({
+      start: lineStarts[i],
+      end: lineStarts[lastIdx] + rawLines[lastIdx].replace(/\r$/, '').length
+    });
+  }
+  return spans;
+}
+
+/** Convert replacement newlines to the dominant newline style of the target content. */
+export function adaptNewlines(replacement: string, content: string): string {
+  if (!replacement) return replacement;
+  if (/\r\n/.test(content)) return replacement.replace(/\r?\n/g, '\r\n');
+  return replacement.replace(/\r\n/g, '\n');
+}
+
 function countOccurrences(content: string, search: string): number {
   if (!search) return 0;
   

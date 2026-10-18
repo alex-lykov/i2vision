@@ -119,7 +119,7 @@ export const editTools: ToolDefinition[] = [
       if (typeof args.path !== 'string' || !args.path) {
         return {
           result: '',
-          error: `Invalid path parameter: expected non-empty string, got ${typeof args.path}`
+          error: `Invalid path parameter: expected non-empty string, got ${typeof args.path} (${JSON.stringify(args.path)}). Re-issue apply_edits with an explicit non-empty "path" field.`
         };
       }
       
@@ -411,8 +411,8 @@ Tip: Check if your tool call is properly formatted as an array or valid JSON str
         // Enhanced error message for large files
         if (currentContent.length > LARGE_FILE_THRESHOLD) {
           return { 
-            result: `❌ Large file edit failed (${currentContent.length} characters)`,
-            error: `apply_edits struggled with this large file. For files over 50KB, consider:
+            result: `❌ Large file edit failed (${currentContent.length} characters)\n\n${failureMessages.join('\n\n')}`,
+            error: `No edits applied to ${filePath} (${currentContent.length} chars). Real failure(s) below — file size is NOT the cause. Consider:
     • Breaking changes into multiple smaller apply_edits calls
     • Using write_file to replace the entire file
     • Using run_terminal with sed/awk for complex transformations

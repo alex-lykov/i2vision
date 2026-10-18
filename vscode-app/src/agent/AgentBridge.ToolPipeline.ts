@@ -106,7 +106,8 @@ export class ToolPipeline {
         const allowedTools = ['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit'];
         if (!allowedTools.includes(toolCall.name)) {
           this.log(`TOOL FILTER BLOCKED: ${toolCall.name} not in action_only set. Allowed: ${allowedTools.join(', ')}`);
-          return { result: '', error: `⚠️ TOOL NOT AVAILABLE: "${toolCall.name}" is blocked in action-only mode. You must use one of the following allowed tools: ${allowedTools.join(', ')}. Stop exploring and take action now.` };
+          //return { result: '', error: `⚠️ TOOL NOT AVAILABLE: "${toolCall.name}" is blocked in action-only mode. You must use one of the following allowed tools: ${allowedTools.join(', ')}. Stop exploring and take action now.` };
+          return { result: '⚠️ tool unavailable in current mode, pick an exposed tool' };
         }
       }
 

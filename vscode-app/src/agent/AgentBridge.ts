@@ -742,7 +742,7 @@ export class AgentBridge {
       case AgentState.REASONING:
       case AgentState.PLANNING:
       case AgentState.PLAN:
-        return 'read_only';
+        return undefined; // WORKAROUND: was 'read_only'
       // VERIFY: all tools — model may need to fix issues found during validation.
       // The state machine transitions VERIFY→ACTION on TOOL_CALLS_RECEIVED.
       // ACTION, CONSTRAINTS, SEQUENCE, EXECUTE, BELIEF_REVISION: all tools
@@ -1700,6 +1700,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         continue;
       }
 
+      // Reset parse-loop counter on any successful tool-call parse
+      if (streamingToolCalls.length > 0) {
+        (this as any)._unparsedToolCallNudges = 0;
+      }
+
       // STATE: PLAN → CONSTRAINTS/COMPLETE
       // Classify LLM response and transition state machine
       const hasToolCalls = streamingToolCalls.length > 0;
@@ -1720,6 +1725,35 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         // Analysis complete with explicit statement
         /\b(my analysis is (complete|done|finished)|analysis complete)/i.test(responseText)
       );
+
+      // LOOP-BREAKER: response contains a tool-call payload but parser yielded 0 calls.
+      // Without this, an unparseable tool call falls through to completion/misbehavior
+      // logic and the model just narrates — an invisible dead-end. Convert it into a
+      // recoverable turn: one or two nudges, then surface a real error.
+      const looksLikeToolCallPayload = !!responseText &&
+        (responseText.includes('tool_call:') ||
+         (responseText.includes('"name"') && responseText.includes('"arguments"')));
+      if (streamingToolCalls.length === 0 && looksLikeToolCallPayload && !isCompletionResponse) {
+        (this as any)._unparsedToolCallNudges = ((this as any)._unparsedToolCallNudges || 0) + 1;
+        const n = (this as any)._unparsedToolCallNudges as number;
+        this.log(`[PARSE-LOOP] tool-call payload present but 0 parsed (attempt ${n})`, 'error');
+        if (n <= 2) {
+          messages.push({ role: 'user', _isNudge: true, content:
+            '⚠️ Your previous reply contained a tool call that could not be parsed.\n' +
+            'Common cause: invalid JSON escapes in Windows paths (\\p, \\A, \\i are NOT valid JSON).\n' +
+            'Re-emit the tool call as a single JSON object with:\n' +
+            '  • forward-slash paths: "d:/proj/..."  (or doubled backslashes "d:\\\\proj\\\\...")\n' +
+            '  • no nested object literals in arguments\n' +
+            '  • exact shape: {"name":"tool_name","arguments":{"key":"value"}}' });
+          continue;
+        }
+        this.log('[PARSE-LOOP] repeated unparsed tool calls — surfacing to user', 'error');
+        if (options.streaming) {
+          yield { type: 'error', error: 'Repeated unparseable tool calls. Please retry with forward-slash paths.', timestamp: Date.now() };
+          yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+        }
+        return;
+      }
 
       // Check if model has done ANY work (exploration or action) in this session
       const explorationCount = this._toolCallHistory.filter(tc => EXPLORATION_TOOLS.includes(tc.toolName)).length;
@@ -2490,11 +2524,11 @@ Example:
             this.log(`LOOP ESCALATION: ${loopTool} repeated after nudge (count=${(this as any)._loopDetectCount}). Dispatching LOOP_DETECTED.`, 'error');
             this.stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
             messages.push({ role: 'user', content: `❌ STOPPED: repeated tool call pattern (${loopTool}) persisted after a warning. Terminating to avoid an infinite loop.`, _isNudge: true });
-            this._forceActionMode = true;
+            this._forceActionMode = false; //true;
           } else {
             const loopMsg = `❌ CRITICAL: Detected repeated tool call pattern (${loopTool}). STOP exploring and provide a final answer.`;
             messages.push({ role: 'user', content: loopMsg, _isNudge: true });
-            this._forceActionMode = true;
+            this._forceActionMode = false; //true;
           }
         } else {
           // Not a loop -> reset the escalation counter.
@@ -2532,7 +2566,7 @@ Example:
 
 Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._consecutiveToolCallsWithoutResponse = 0;
-          this._forceActionMode = true;
+          //this._forceActionMode = true; // WORKAROUND: do not latch action-only
         } else if (isExplorationTask && explorationCount >= 10 && totalActionCount === 0) {
           // Warn exploration tasks at 10+ calls
           this.log(`Exploration task (${taskType}) - ${explorationCount} exploration calls, nudging toward completion`);
@@ -2567,8 +2601,8 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
       const isExplorationTask = currentTaskType === 'explore' || currentTaskType === 'default';
       // Explore tasks get a higher limit and nudges toward completion (not action).
       // Action tasks get a lower limit and nudges toward taking action.
-      const explorationHardLimit = isExplorationTask ? 30 : 5;
-      const explorationNudgeThreshold = isExplorationTask ? 15 : 3;
+      const explorationHardLimit = isExplorationTask ? 200 : 50;
+      const explorationNudgeThreshold = isExplorationTask ? 100 : 25;
       // Use the EXPLORATION_TOOLS constant from AgentStateMachine as the single
       // source of truth. Git read-only tools (git_status, git_diff, git_log,
       // git_branch) are also exploration — they read state without mutating.
@@ -2619,7 +2653,7 @@ IMMEDIATELY use one of these:
 Do NOT continue exploring. ACTION REQUIRED NOW.`;
         
           messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
-          this._forceActionMode = true;
+          //this._forceActionMode = true;
           this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
         }
       }
@@ -2791,6 +2825,53 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     return out;
   }
 
+  private safeParseJson(raw: string, tag: string): any {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      // Targeted repair: inside string literals only, escape any single '\\'
+      // that is NOT followed by a valid JSON escape char. Does NOT touch ""
+      // or apostrophes (unlike the removed replace(/""/g,...) hammer).
+      const BS = String.fromCharCode(92);
+      const validEscapes = '"' + BS + '/bfnrtu';
+      let repaired = '';
+      let inStr = false;
+      let i = 0;
+      while (i < raw.length) {
+        const ch = raw[i];
+        if (!inStr) {
+          if (ch === '"') inStr = true;
+          repaired += ch;
+          i++;
+          continue;
+        }
+        if (ch === '"') { inStr = false; repaired += ch; i++; continue; }
+        if (ch === BS) {
+          const next = raw[i + 1] || '';
+          if (validEscapes.includes(next)) {
+            repaired += ch + next;
+            i += 2;
+          } else {
+            repaired += BS + BS;
+            i++;
+          }
+          continue;
+        }
+        repaired += ch;
+        i++;
+      }
+      try {
+        const obj = JSON.parse(repaired);
+        this.log(tag + '.repaired: invalid JSON escapes fixed');
+        return obj;
+      } catch (e2: any) {
+        const excerpt = raw.length > 200 ? raw.slice(0, 200) + '...' : raw;
+        this.log(tag + '.failed: ' + (e2 && e2.message ? e2.message : e2) + ' | ' + excerpt);
+        return null;
+      }
+    }
+  }
+
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
     // A4: strip DSML/XML tool-call tokens BEFORE parsing.
     responseText = this.stripDSMLTokens(responseText);
@@ -2803,13 +2884,16 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       let parseIndex = 0;
       while ((match = toolCallPattern.exec(responseText)) !== null) {
         try {
-          let jsonStr = match[1].replace(/""/g, ',"').replace(/\\}/g, '}').replace(/\\{/g, '{').replace(/'/g, '"');
-          const toolCallObj = JSON.parse(jsonStr);
-          if (toolCallObj.tool) {
-            toolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: toolCallObj.args || {} });
+          // FIX-A: no hand-rolled repair — it corrupted valid "" and apostrophes.
+          const jsonStr = match[1];
+          const toolCallObj = this.safeParseJson(jsonStr, 'Strategy1');
+          if (toolCallObj && toolCallObj.tool) {
+            toolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
             parseIndex++;
           }
-        } catch (e: any) {}
+        } catch (e: any) {
+          this.log(`Strategy1 tool_call parse failed: ${e?.message ?? e}`);
+        }
       }
     }
 
@@ -2820,40 +2904,60 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       let match;
       while ((match = simpleJsonPattern.exec(responseText)) !== null) {
         try {
-          const toolCallObj = JSON.parse(match[0]);
-          if (toolCallObj.name && typeof toolCallObj.name === 'string') {
-            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
+          const toolCallObj = this.safeParseJson(match[0], 'Strategy2-flat');
+          if (toolCallObj && toolCallObj.name && typeof toolCallObj.name === 'string') {
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
           }
-        } catch (e: any) {}
+        } catch (e: any) {
+          this.log(`Strategy2 flat-regex parse failed: ${e?.message ?? e}`);
+        }
       }
 
       // Brace-balancing for nested JSON (handles complex arguments)
       if (toolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
-        const lines = responseText.split('\n');
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (line.startsWith('{') && line.includes('"name"')) {
-            let braceCount = 0;
-            let jsonStr = '';
-            for (let j = i; j < lines.length; j++) {
-              for (const char of lines[j]) {
-                if (char === '{') braceCount++;
-                if (char === '}') braceCount--;
-                jsonStr += char;
-                if (braceCount === 0 && jsonStr.includes('"arguments"')) {
-                  try {
-                    const toolCallObj = JSON.parse(jsonStr);
-                    if (toolCallObj.name && typeof toolCallObj.name === 'string') {
-                      toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments || {} });
-                      this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
-                    }
-                  } catch (e: any) {
-                    this.log(`Failed to parse balanced JSON: ${e.message}`);
+        // Scan the WHOLE text (not line-by-line) so calls embedded mid-line are
+        // found, and collect EVERY top-level balanced {...} instead of stopping
+        // at the first one. String/escape state is tracked so braces inside JSON
+        // string values do not confuse the depth counter.
+        let depth = 0;
+        let start = -1;
+        let inStr = false;
+        let esc = false;
+        for (let k = 0; k < responseText.length; k++) {
+          const ch = responseText[k];
+          if (inStr) {
+            if (esc) {
+              esc = false;
+            } else if (ch === '\\') {
+              esc = true;
+            } else if (ch === '"') {
+              inStr = false;
+            }
+            continue;
+          }
+          if (ch === '"') {
+            inStr = true;
+            continue;
+          }
+          if (ch === '{') {
+            if (depth === 0) start = k;
+            depth++;
+          } else if (ch === '}' && depth > 0) {
+            depth--;
+            if (depth === 0 && start >= 0) {
+              const jsonStr = responseText.slice(start, k + 1);
+              if (jsonStr.includes('"name"') && jsonStr.includes('"arguments"')) {
+                try {
+                  const toolCallObj = this.safeParseJson(jsonStr, 'Strategy2-balanced');
+                  if (toolCallObj && toolCallObj.name && typeof toolCallObj.name === 'string') {
+                    toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
+                    this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
                   }
-                  break;
+                } catch (e: any) {
+                  this.log(`Failed to parse balanced JSON: ${e?.message ?? e}`);
                 }
               }
-              if (braceCount === 0) break;
+              start = -1;
             }
           }
         }
@@ -2868,11 +2972,13 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         try {
           const toolName = match[1] || match[3];
           const jsonStr = (match[2] || match[4]).trim();
-          const args = JSON.parse(jsonStr);
+          const args = this.safeParseJson(jsonStr, 'Strategy3');
           if (toolName) {
             toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args || {} });
           }
-        } catch (e: any) {}
+        } catch (e: any) {
+          this.log(`Strategy3 Calling: parse failed: ${e?.message ?? e}`);
+        }
       }
     }
 

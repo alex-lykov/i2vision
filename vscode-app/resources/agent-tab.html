@@ -543,13 +543,34 @@
         case 'thinking': showThinkingIndicator(message.message); break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
         case 'thinking_done': hideThinkingIndicator(); break;
-        case 'reasoning': appendReasoningCard(message.reasoning); break;
-        case 'tool_start': reasoningElement = null; appendToolCard(message.toolName, message.args); collapseAllToolCardsExceptLast(); break;
+        case 'reasoning':
+          // In streaming mode a response card may already be open; keep reasoning cards
+          // in their own element and never let them be dropped.
+          appendReasoningCard(message.reasoning);
+          break;
+        case 'tool_start':
+          // Keep the reasoning card reference intact — nulling it here caused the
+          // reasoning card to be orphaned and a fresh (empty) card to be created
+          // on the next reasoning chunk while streaming.
+          appendToolCard(message.toolName, message.args);
+          collapseAllToolCardsExceptLast();
+          break;
         case 'tool_complete': updateToolCard(message.toolName, message.result); collapseAllToolCardsExceptLast(); break;
-        case 'streaming_text': reasoningElement = null; appendStreamingText(message.text); break;
+        case 'streaming_text':
+          // Do NOT null reasoningElement here: doing so forces a brand new reasoning
+          // card on every interleaved chunk and, combined with appendStreamingText,
+          // can leave reasoning cards detached/duplicated in streaming mode. Finalize
+          // the reference cleanly instead so the card stays in the timeline.
+          if (reasoningElement) finalizeReasoning();
+          appendStreamingText(message.text);
+          break;
         case 'assistant_response':
           if (!streamingElement && message.content) appendStreamingText(message.content);
-          if (message.reasoning) appendReasoningCard(message.reasoning);
+          // Guard against a duplicate/ghost reasoning card: in streaming mode the
+          // reasoning was already rendered by the 'reasoning' handler.
+          if (message.reasoning && !timeline.querySelector('.reasoning-card')) {
+            appendReasoningCard(message.reasoning);
+          }
           finalizeReasoning();
           finalizeStreamingText(message.durationMs);
           setProcessingState(false);
@@ -793,11 +814,14 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
     }
     
     function appendToolCard(toolName, args) {
+      // Finalize (do NOT drop) the currently open streaming response card so its
+      // already-streamed text stays visible above the tool card.
       if (streamingElement) {
+        try { finalizeStreamingText(0); } catch (e) {}
         streamingElement = null;
       }
       if (reasoningElement) {
-        reasoningElement = null;
+        finalizeReasoning();
       }
       const card = document.createElement('div');
       card.innerHTML = createToolCardHTML(toolName, args, null, 0, false, null);

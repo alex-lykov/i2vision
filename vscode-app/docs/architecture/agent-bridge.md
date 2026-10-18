@@ -24,6 +24,35 @@ AgentBridge (Hub)
 - **Maintainability**: Changes to one spoke don't affect others
 - **Extensibility**: New spokes can be added without modifying the hub
 
+## State Machine Recovery (Misbehavior Handling)
+
+When a provider returns prose that contains tool-call-like patterns but **no actual `tool_calls` array**, `AgentBridge` runs a misbehavior recovery path rather than executing the text.
+
+The loop classifies the response with `classifyLLMResponse()` into an `AgentEvent` (e.g. `TEXT_ONLY`) and branches on `_consecutiveTextResponsesWithoutToolCalls`:
+
+1. **1/3** — reset the proxy session and rebuild a clean context (system prompt + compact "actions already taken" summary + original user task).
+2. **2/3** — push a recovery nudge instructing the model to invoke tools through the structured tool-call channel.
+3. **3/3** — hard stop with an error.
+
+### Critical invariants (T10)
+
+- **Never dispatch the triggering `TEXT_ONLY` event from `ACTION`.** `ACTION --TEXT_ONLY--> COMPLETE` is a terminal transition; once it fires, `getToolFilterForState(COMPLETE)` returns `read_only` and the agent is permanently downgraded to a 12/21-tool subset. The recovery handler therefore guards the dispatch:
+  ```typescript
+  if (this.stateMachine.state !== AgentState.ACTION) {
+    this.stateMachine.dispatch(responseEvent);
+  } else {
+    this.log('suppressing TEXT_ONLY dispatch to avoid ACTION->COMPLETE terminal trap');
+  }
+  ```
+- **Reset `_consecutiveTextResponsesWithoutToolCalls` after a successful rebuild.** Otherwise the next text turn escalates 2/3 -> 3/3 and hard-stops before recovery can take effect.
+- **The recovery nudge must contain no literal JSON examples.** The model mirrors example objects back as text, which is re-detected as misbehavior (a self-reinforcing loop). Describe the required behavior in words instead.
+
+### Related
+
+- `getToolFilterForState(state)` — maps state to the allowed tool subset; `COMPLETE` -> `read_only`.
+- `AgentEvent`/`AgentState` live in `AgentStateMachine.ts`.
+- Full analysis and open items: `src/agent/tools/TOOL_CALL_ANALYSIS.md` (T10.1).
+
 ## Spoke Modules
 
 ### 1. Diagnostics (`AgentBridge.Diagnostics.ts`)

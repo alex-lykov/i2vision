@@ -87,6 +87,7 @@ Required: add `RECOVERY` after failed tool calls, with structured repair afforda
 
 ### Layer 4 — State machine
 - [ ] **T10** Add failure classifier (transient vs deterministic) + Recovery phase + structured error envelope.
+  - **T10.1 (done)** Misbehavior handler must NOT dispatch the triggering `TEXT_ONLY` event while in `ACTION`; `ACTION --TEXT_ONLY--> COMPLETE` is a terminal trap that silently drops the tool filter to `read_only` forever. Also reset `_consecutiveTextResponsesWithoutToolCalls` after a successful context rebuild, and keep the recovery nudge free of literal JSON examples (the model mirrors them back as text → re-detected as misbehavior).
 
 ---
 
@@ -132,3 +133,37 @@ not, so the gap analysis temporarily describes a different system.
 **Compile note:** `cd vscode-app && npm run compile` failed in one shell
 (`PACKAGE_MANAGER_FAILED`); the local compiler emitted correctly via
 `node ./vscode-app/node_modules/typescript/bin/tsc -p ./vscode-app`.
+
+---
+
+## 8. Live session evidence (2026-10-18)
+
+Task: "find TOOL_CALL_ANALYSIS.md and analyse the progress" — a trivial read task
+that consumed **6 tool calls, 34.6s, and 6 re-reads of the same file**.
+
+### Confirmed symptoms (matches §2 mapping)
+| Obs | Log line | Root stage | Maps to |
+|---|---|---|---|
+| **Premature `COMPLETE`** after only 2 tool calls (search_files + read_file) | `BELIEF_REVISION → COMPLETE` then all later turns `state=COMPLETE` | 8 State machine | new gap (see below) |
+| **Silent read_file truncation** — file is 8122 chars, but each result is trimmed to **2000 chars** before history | `Tool result compressed: 8932 → 8042 (truncate)` + `Tool result added to history: read_file → 2000 chars` | 3/7 defaults | **#4** |
+| **Same file re-read 6×** — every turn `[CACHE HIT] ...TOOL_CALL_ANALYSIS.md (8122 chars)` | 5 consecutive cache hits | 7 Result formatter → 4 Repair | **#4** (truncation causes loop) |
+| **Stall detector unreachable** — exploration count reached 6 but `limit=200`, every turn `Skipping auto-nudge` | `Consecutive exploration #6 (task=explore, limit=200)` | 8 (workaround #6) | §7.6 |
+| **Filter widened then clamped** — `toolFilter=all` in REASONING/BELIEF_REVISION, `read_only (12/21)` at COMPLETE | `getTools() ... toolFilter=all` vs `toolFilter=read_only` | 8 (workaround #1) | §7.1 |
+| **Rate limiter adds ~3s/turn** — 5× ~2980ms waits; avg latency 17.2s | `LLM rate limit: waiting 2980ms` | — | latency |
+| **Model gives up** — final turn emits text (3076 chars, 0 tool calls) from partial content | `Completed in 5296ms | text: 3076 chars | tool_calls: 0` | 8 | **#10** |
+
+### New finding — premature COMPLETE transition
+After `search_files` + one `read_file`, the machine jumped `BELIEF_REVISION → COMPLETE`
+even though the task ("analyse the progress") was clearly unfinished. Once in
+`COMPLETE`, only the 12 read-only tools are offered and every subsequent turn stays
+`COMPLETE` — the agent can never return to `REASONING`/`ACTION`. This is the concrete
+mechanism behind the observed explore-forever loop: truncation forces re-reads, and
+the premature COMPLETE both hides that fact and locks the tool set.
+
+### Implication for priority
+1. **T4 (read_file default truncation) is the highest-impact fix** — it is the *direct*
+   trigger of the re-read loop, independently of any repair service.
+2. A **premature-COMPLETE guard** belongs with T10: `COMPLETE` must require a final
+   answer *after* the latest tool result, not merely "some tool calls succeeded".
+3. Reverting §7 workarounds (#1, #6) is confirmed necessary — the live run shows the
+   filter widening and the `limit=200` threshold both silently masking the loop.

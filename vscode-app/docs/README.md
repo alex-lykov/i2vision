@@ -24,7 +24,7 @@ docs/
 │   ├── apply-edits-tool.md           # Apply edits tool
 │   └── structure.md                  # Extension structure
 ├── architecture/                     # System architecture
-│   ├── agent-bridge.md               # Hub-and-spoke design
+│   ├── agent-bridge.md               # Hub-and-spoke design + state-machine recovery (T10)
 │   ├── architecture-summary.md       # Architecture overview
 │   ├── tool-system.md                # Tool registry & VSLFC
 │   ├── session-management.md         # Session lifecycle

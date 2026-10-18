@@ -1819,9 +1819,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           // The first reset didn't help, so the problem is model behavior, not proxy history.
           if (this._consecutiveTextResponsesWithoutToolCalls === 2) {
             this.log('Second misbehavior — nudging model to use JSON tool call format');
-            const nudgeMessage = 'You are producing text that DESCRIBES tool calls but NOT making actual tool calls.\n\nYou MUST call tools using the JSON format: {"name":"tool_name","arguments":{"key":"value"}}\n\nCORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\nINCORRECT: never use DSML/XML tags around tool calls\nINCORRECT: {"name":"run_terminal","arguments":{}} (never emit empty arguments)\nEvery required argument MUST be present and non-empty.\n\nDo NOT write "I will read" or "Let me check" — actually CALL the tool. Your text response made no changes to the workspace.';
+            // T10 FIX: no literal JSON examples in the nudge. Literal example
+            // objects cause the model to mirror them back as text, which is
+            // re-detected as misbehavior (self-reinforcing loop).
+            const nudgeMessage = 'You are producing prose that DESCRIBES tool calls but you are NOT emitting actual tool calls. Your previous reply made no changes to the workspace.\n\nRequired behavior: invoke the tool directly through the structured tool-call channel (the function/arguments mechanism), not by writing the call in your text. Do not include raw call syntax, code fences, XML tags, or placeholder objects in your prose. Every tool invocation must supply all required arguments with non-empty values.\n\nDo not say "I will read" or "Let me check" — actually invoke the tool.';
             messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-            this.stateMachine.dispatch(responseEvent);
+            // T10 FIX: same terminal trap as the reset branch — do not dispatch
+            // TEXT_ONLY while in ACTION (ACTION --TEXT_ONLY--> COMPLETE).
+            if (this.stateMachine.state !== AgentState.ACTION) {
+              this.stateMachine.dispatch(responseEvent);
+            } else {
+              this.log('Nudge recovery: suppressing TEXT_ONLY dispatch to avoid ACTION->COMPLETE terminal trap');
+            }
             continue;
           }
 
@@ -1879,11 +1888,23 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             
             // Reset forceActionMode after context rebuild — the model starts fresh
             this._forceActionMode = false;
+
+            // T10 FIX: reset the consecutive-text counter after a successful
+            // rebuild. Otherwise the very next text turn escalates to 2/3 and
+            // then hard-stops at 3/3, preventing any recovery.
+            this._consecutiveTextResponsesWithoutToolCalls = 0;
           }
 
-          // Do NOT reset _consecutiveTextResponsesWithoutToolCalls here —
-          // it must persist so we can escalate if the reset didn't help.
-          this.stateMachine.dispatch(responseEvent);
+          // T10 FIX: Do NOT dispatch the triggering event here. Dispatching
+          // TEXT_ONLY while the machine is in ACTION fires the terminal
+          // ACTION --TEXT_ONLY--> COMPLETE transition, which silently ends the
+          // task and drops the tool filter to read_only forever. Keep the
+          // machine in ACTION and simply retry the loop.
+          if (this.stateMachine.state !== AgentState.ACTION) {
+            this.stateMachine.dispatch(responseEvent);
+          } else {
+            this.log('Misbehavior recovery: suppressing TEXT_ONLY dispatch to avoid ACTION->COMPLETE terminal trap');
+          }
           continue;
         }
 

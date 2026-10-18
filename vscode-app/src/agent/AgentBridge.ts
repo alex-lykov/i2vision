@@ -1730,12 +1730,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // a trailing '?', etc. must END the turn rather than be nudged into a loop.
       // Tail-limited (last 2 non-empty lines) so a rhetorical mid-text question
       // does not false-positive.
-      const _tailLines = (responseText || '').trim().split('\n').filter((l: string) => l.trim());
-      const _tail = _tailLines.slice(-2).join(' ');
-      const isQuestionToUser = !!_tail && (
-        /\?\s*$/.test(_tail) ||
-        /\b(let me know|say the word|shall i|should i|would you like|do you want|which (one|option|approach)|please (confirm|choose|select|tell me)|confirm (whether|if)|waiting for (your|user)|your call|point me|tell me which)\b/i.test(_tail)
-      );
+      const isQuestionToUser = detectUserDirectedQuestion(responseText);
 
       // LOOP-BREAKER: response contains a tool-call payload but parser yielded 0 calls.
       // Without this, an unparseable tool call falls through to completion/misbehavior

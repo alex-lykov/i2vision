@@ -61,6 +61,12 @@ export interface AgentSettings {
     theme: 'auto' | 'light' | 'dark';
   };
   
+  // ===== USER YIELD (turn hand-off detection) =====
+  userYield?: {
+    /** Extra phrases that mark a hand-off question to the user (lowercase). */
+    handoffPhrases?: string[];
+  };
+
   // ===== AGENT BEHAVIOR =====
   agent: {
     maxIterations: number;
@@ -184,6 +190,10 @@ export const DEFAULT_SETTINGS: AgentSettings = {
     theme: 'auto'
   },
   
+  userYield: {
+    handoffPhrases: [] // appended to the built-in list in UserYieldDetector
+  },
+
   agent: {
     maxIterations: 10,
     maxConsecutiveToolCalls: 5,

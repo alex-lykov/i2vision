@@ -65,7 +65,19 @@ const HANDOFF_PHRASES: readonly string[] = [
   'how would you like',
   'confirm before',
   'let me know if',
+  'say the word',
+  'point me',
+  'tell me which',
+  'over to you',
+  "i'll pause here",
 ];
+
+/** Settings-provided extra phrases (set at startup / on settings change). */
+let _configuredPhrases: readonly string[] = [];
+
+export function setUserYieldPhrases(phrases: readonly string[] | undefined | null): void {
+  _configuredPhrases = (phrases ?? []).map((p) => p.toLowerCase().trim()).filter(Boolean);
+}
 
 /** Interrogative / modal words that mark a user-directed question when leading a line. */
 const INTERROGATIVE_LEAD =
@@ -91,8 +103,17 @@ function stripNonProse(text: string): string {
  *
  * @param rawText The assistant's full text output for the turn.
  */
-export function detectUserDirectedQuestion(rawText: string | undefined | null): boolean {
+export function detectUserDirectedQuestion(
+  rawText: string | undefined | null,
+  extraPhrases?: readonly string[],
+): boolean {
   if (!rawText) return false;
+
+  const extra = extraPhrases && extraPhrases.length > 0 ? extraPhrases : _configuredPhrases;
+  const phrases: readonly string[] =
+    extra.length > 0
+      ? [...HANDOFF_PHRASES, ...extra.map((p) => p.toLowerCase().trim()).filter(Boolean)]
+      : HANDOFF_PHRASES;
 
   const prose = stripNonProse(rawText);
   if (!prose) return false;
@@ -108,7 +129,7 @@ export function detectUserDirectedQuestion(rawText: string | undefined | null): 
   const tail = lines.slice(-2).join(' ').toLowerCase();
 
   // (a) Explicit hand-off phrase anywhere in the tail.
-  if (HANDOFF_PHRASES.some((p) => tail.includes(p))) {
+  if (phrases.some((p) => tail.includes(p))) {
     return true;
   }
 

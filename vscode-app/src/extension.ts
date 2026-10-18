@@ -14,6 +14,7 @@ import { LocalAgentProvider } from './agent/LocalAgentProvider';
 import { registerDebugCommands } from './agent/ToolCallDebugger';
 import { AgentSettingsManager } from './agent/AgentSettings';
 import { SettingsWebviewHost } from './agent/settings/view/SettingsWebviewHost';
+import { setUserYieldPhrases } from './agent/UserYieldDetector';
 
 /**
  * Extension context
@@ -55,6 +56,18 @@ export async function activate(context: vscode.ExtensionContext) {
     try {
         // Initialize file system integration
         fileSystem = new FileSystemIntegration(workspaceRoot, outputChannel);
+
+        // Wire user-configurable turn-handoff phrases into the yield detector.
+        try {
+            const settingsStore = AgentSettingsManager.getInstance(context).getStore();
+            const applyYieldPhrases = () => {
+                setUserYieldPhrases(settingsStore.getAll().userYield?.handoffPhrases);
+            };
+            applyYieldPhrases();
+            context.subscriptions.push(settingsStore.onDidChange(applyYieldPhrases));
+        } catch (settingsErr: any) {
+            outputChannel.appendLine(`UserYield phrase wiring failed: ${settingsErr.message}`);
+        }
 
         // Initialize tree provider with CLI and file system integration
         treeProvider = new I2VisionTreeProvider(workspaceRoot, outputChannel);

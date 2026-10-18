@@ -3040,6 +3040,20 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         }
         args[key] = raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       }
+      // Some tool-call shapes wrap the payload in a single `arguments`/
+      // `args`/`input` param (Claude-style). Unwrap so tool executors see
+      // top-level fields (path, pattern, command, etc.).
+      const WRAPPER_KEYS = ['arguments', 'args', 'input'];
+      for (const wk of WRAPPER_KEYS) {
+        const wrapped = (args as any)[wk];
+        if (wrapped && typeof wrapped === 'object' && !Array.isArray(wrapped)) {
+          delete (args as any)[wk];
+          for (const k of Object.keys(wrapped)) {
+            if (!(k in args)) (args as any)[k] = (wrapped as any)[k];
+          }
+          break;
+        }
+      }
       calls.push({ id: `dsml_${iteration}_${idx++}`, name, arguments: args });
     }
     return calls;

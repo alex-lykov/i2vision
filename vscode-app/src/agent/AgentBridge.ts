@@ -1874,10 +1874,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const actionCount = this._toolCallHistory.filter(tc => [...ACTION_TOOLS, ...['run_terminal', 'run_build']].includes(tc.toolName)).length;
       const hasDoneWork = (explorationCount + actionCount) >= 2;
 
+      // An explicit `FINAL ANSWER:` marker is the model's own turn-end signal — the
+      // highest-precision completion indicator the regex recognises. Do NOT gate it on
+      // a tool-call counter; a correct answer produced after a single read_file must
+      // not be rejected and re-emitted (see 11:21:11/11:21:17 runaway). Keep the 2+
+      // threshold for weaker markers ("## Summary", "I have updated...", etc.).
+      const isExplicitFinalAnswer = !!responseText && /^\s*final answer\s*[:.]/im.test(responseText);
+
       // If completion response after sufficient work (2+ tool calls), treat as task complete
       // This prevents rapid violation loop: model does work → summarizes → gets nudged → summarizes → 502
-      // Require 2+ tool calls to avoid premature completion after a single exploration
-      if ((isCompletionResponse || isQuestionToUser) && (hasDoneWork || isQuestionToUser)) {
+      // Require 2+ tool calls to avoid premature completion after a single exploration.
+      // EXCEPTION: an explicit FINAL ANSWER marker bypasses the threshold entirely.
+      if ((isCompletionResponse || isQuestionToUser) && (hasDoneWork || isQuestionToUser || isExplicitFinalAnswer)) {
         const exitReason = isQuestionToUser ? 'awaiting user input (question detected)' : 'completion detected';
         this.log(`Turn ended: ${exitReason} (${explorationCount} explorations, ${actionCount} actions)`);
         
@@ -2088,7 +2096,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
           this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
           this.log(`EMERGENCY STOP: ${ctx.consecutiveTextOnly} consecutive text-only responses - forcing termination`, 'error');
-          continue;
+          // Must actually END the turn — `continue` here was a lie: the loop
+          // kept running for dozens more iterations in the 11:15–11:19 runaway.
+          if (options.streaming) {
+            if (!textAlreadyStreamed) {
+              for (const textChunk of textBuffer) {
+                yield { type: 'text', text: textChunk, timestamp: Date.now() };
+              }
+            }
+            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+          }
+          return;
         }
 
         // COMPLETE state: Natural exit — task is done
@@ -2200,8 +2218,26 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           continue;
         }
 
-        // Default: early text-only (before action phase) — gentle nudge
+        // Default: early text-only (before action phase) — gentle nudge,
+        // but ACTUALLY increment the streak counter so the global hard-stop at
+        // the top of this branch can fire. Previously nothing ever incremented
+        // ctx.consecutiveTextOnly, so it stayed 0 forever (see log lines
+        // "Text-only response (consecutiveTextOnly: 0)" repeated at 11:21:06/11/17).
+        ctx.consecutiveTextOnly++;
         this.log(`Text-only response (consecutiveTextOnly: ${ctx.consecutiveTextOnly}): model provided analysis without tool calls`);
+        if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
+          this.log(`Text-only streak hit ${ctx.consecutiveTextOnly} - forcing turn end`, 'error');
+          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+          if (options.streaming) {
+            if (!textAlreadyStreamed) {
+              for (const textChunk of textBuffer) {
+                yield { type: 'text', text: textChunk, timestamp: Date.now() };
+              }
+            }
+            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+          }
+          return;
+        }
         const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
         messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
         continue;
@@ -2542,11 +2578,23 @@ Common mistakes:
 Reset your approach completely. If unsure, ask for clarification.`;
             
             messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
-            this.log(`HARD STOP: ${this._consecutiveToolErrors} consecutive errors - forcing agent reset`, 'error');
+            this.log(`HARD STOP: ${this._consecutiveToolErrors} consecutive errors - terminating turn`, 'error');
             
-            // Force action mode reset
+            // Must actually END the turn. Previously this only reset counters and
+            // pushed a nudge, so the loop kept running for 30+ more iterations after
+            // the "HARD STOP: 5 consecutive errors" line (11:15:15 → 11:19:13 runaway).
             this._forceActionMode = false;
             this._consecutiveToolErrors = 0;
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            if (options.streaming) {
+              if (!textAlreadyStreamed) {
+                for (const textChunk of textBuffer) {
+                  yield { type: 'text', text: textChunk, timestamp: Date.now() };
+                }
+              }
+              yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+            }
+            return;
           } else if (this._consecutiveToolErrors >= 3) {
             const nudgeMessage = `⚠️ You've had ${this._consecutiveToolErrors} consecutive tool failures. Change your approach:
 - If terminal commands fail: check the OS (Windows uses 'dir', 'type', 'cd' - NOT 'ls', 'cat', 'pwd')

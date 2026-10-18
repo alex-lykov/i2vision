@@ -687,7 +687,7 @@
           else if (chunkIn === prev) next = prev;
           else if (chunkIn.indexOf(prev) === 0) next = chunkIn;
           else if (prev.indexOf(chunkIn) === prev.length - chunkIn.length) next = prev;
-          else next = prev + chunkIn;
+          else next = prev + (prev.endsWith('\n') || chunkIn.startsWith('\n') ? '' : '\n') + chunkIn;
           existingEl.dataset.rawText = next;
           existingEl.textContent = next;
           scrollToBottom();
@@ -701,7 +701,21 @@
       reasoningElement = card;
       const firstContent = card.querySelector('.reasoning-card-content');
       if (firstContent) firstContent.dataset.rawText = chunkIn;
-      timeline.appendChild(card);
+      // Insert the reasoning card *above* the current turn's response/result
+      // card. streamingElement is nulled by finalizeStreamingText(), so fall
+      // back to the last finalized response card in the timeline. Late
+      // reasoning chunks (emitted after the final text) must never render
+      // below the result card.
+      let anchor = streamingElement;
+      if (!anchor || !timeline.contains(anchor)) {
+        const responseCards = timeline.querySelectorAll('.response-card');
+        if (responseCards.length > 0) anchor = responseCards[responseCards.length - 1];
+      }
+      if (anchor && timeline.contains(anchor)) {
+        timeline.insertBefore(card, anchor);
+      } else {
+        timeline.appendChild(card);
+      }
       scrollToBottom();
     }
 

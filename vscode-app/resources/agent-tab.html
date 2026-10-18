@@ -542,6 +542,7 @@
         case 'restored_message': appendRestoredMessage(message.content, message.toolCalls, message.timestamp); break;
         case 'thinking': showThinkingIndicator(message.message); break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
+        case 'thinking_done': hideThinkingIndicator(); break;
         case 'reasoning': appendReasoningCard(message.reasoning); break;
         case 'tool_start': appendToolCard(message.toolName, message.args); collapseAllToolCardsExceptLast(); break;
         case 'tool_complete': updateToolCard(message.toolName, message.result); collapseAllToolCardsExceptLast(); break;

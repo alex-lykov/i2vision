@@ -395,10 +395,15 @@ export class AgentTabManager {
           this.sendToWebview({ command: 'stopped', timestamp: Date.now() });
           break;
         }
+        this.log(`[chunk] type=${chunk.type} ` +
+          (chunk.type === 'reasoning' ? `rlen=${chunk.reasoning?.length} preview=${JSON.stringify((chunk.reasoning||'').slice(0,40))}` :
+           chunk.type === 'thinking'  ? `msg=${JSON.stringify((chunk.message||'').slice(0,60))}` :
+           chunk.type === 'text'      ? `tlen=${chunk.text?.length} preview=${JSON.stringify((chunk.text||'').slice(0,40))}` : ''));
         switch (chunk.type) {
           case 'reasoning':
             this.sendToWebview({ command: 'reasoning', reasoning: chunk.reasoning, timestamp: chunk.timestamp });
             accumulatedReasoning += chunk.reasoning;
+            this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
             break;
           case 'tool_call_started':
             this.sendToWebview({ command: 'tool_start', toolName: chunk.toolName, args: chunk.args, timestamp: chunk.timestamp });
@@ -470,8 +475,11 @@ export class AgentTabManager {
             hasAgentError = true;
             break;
           case 'thinking':
+            // Status/progress messages are UI-only. They must NOT be mixed into
+            // accumulatedReasoning, which is persisted as the assistant's
+            // `reasoning` and replayed via appendReasoningCard. Doing so produced
+            // the "Understanding task: defaultProcessing... (step N)..." blob.
             this.sendToWebview({ command: 'thinking', message: chunk.message, timestamp: chunk.timestamp });
-            accumulatedReasoning += chunk.message;
             break;
         }
       }
@@ -488,6 +496,9 @@ export class AgentTabManager {
         await this.historyManager.save(this.activeTabId!, tabState.history, tabState.layer, tabState.sessionState);
       }
         const durationMs = Date.now() - startTime;
+        this.log(`[turn-end] reasoningLen=${accumulatedReasoning.length} textLen=${responseText.length} tools=${tabState.accumulatedToolCalls.length}`);
+        this.log(`[turn-end] reasoningPreview=${JSON.stringify(accumulatedReasoning.slice(0,120))}`);
+        this.sendToWebview({ command: 'thinking_done' });
         this.sendToWebview({ command: 'assistant_response', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, durationMs, timestamp: Date.now() });
         this.log('Complete: ' + tabState.accumulatedToolCalls.length + ' tools, ' + (Date.now() - tabState.lastActivityAt) + 'ms');
       } else if (hasAgentError && !this.cancelTokenSource?.token.isCancellationRequested) {

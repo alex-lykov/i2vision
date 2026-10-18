@@ -11,6 +11,16 @@
 import {SettingDescriptor} from '../model/SettingDescriptor';
 
 export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
+  // ===== TURN HANDOFF (user-yield) =====
+  {
+    key: 'userYield.handoffPhrasesText',
+    section: 'Turn Handoff',
+    label: 'Handoff Phrases',
+    description: 'Comma-separated phrases that end the turn and wait for you (added to the built-in list)',
+    type: 'string',
+    defaultValue: '',
+    ui: { order: 1 }
+  },
   // ===== STREAMING SETTINGS =====
   {
     key: 'streaming.enabled',

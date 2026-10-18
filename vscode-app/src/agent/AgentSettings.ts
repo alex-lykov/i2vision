@@ -65,6 +65,8 @@ export interface AgentSettings {
   userYield?: {
     /** Extra phrases that mark a hand-off question to the user (lowercase). */
     handoffPhrases?: string[];
+    /** UI-editable, comma-separated form of handoffPhrases (settings webview). */
+    handoffPhrasesText?: string;
   };
 
   // ===== AGENT BEHAVIOR =====
@@ -191,7 +193,8 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   },
   
   userYield: {
-    handoffPhrases: [] // appended to the built-in list in UserYieldDetector
+    handoffPhrases: [], // appended to the built-in list in UserYieldDetector
+    handoffPhrasesText: '' // comma-separated, editable in settings UI
   },
 
   agent: {

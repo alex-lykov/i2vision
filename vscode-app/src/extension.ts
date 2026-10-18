@@ -61,7 +61,12 @@ export async function activate(context: vscode.ExtensionContext) {
         try {
             const settingsStore = AgentSettingsManager.getInstance(context).getStore();
             const applyYieldPhrases = () => {
-                setUserYieldPhrases(settingsStore.getAll().userYield?.handoffPhrases);
+                const uy = settingsStore.getAll().userYield;
+                const text = (uy?.handoffPhrasesText || '').trim();
+                const phrases = text
+                    ? text.split(',').map((p) => p.trim()).filter(Boolean)
+                    : uy?.handoffPhrases;
+                setUserYieldPhrases(phrases);
             };
             applyYieldPhrases();
             context.subscriptions.push(settingsStore.onDidChange(applyYieldPhrases));

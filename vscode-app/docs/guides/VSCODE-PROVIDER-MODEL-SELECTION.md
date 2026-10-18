@@ -2,7 +2,7 @@
 
 ## Overview
 
-The i2-Vision VSCode extension supports **four LLM providers** with a unified interface for switching between them. Each provider offers different capabilities for local and cloud-based AI assistance.
+The i2-Vision VSCode extension supports **five LLM providers** with a unified interface for switching between them. Each provider offers different capabilities for local and cloud-based AI assistance.
 
 ## Supported Providers
 
@@ -10,6 +10,7 @@ The i2-Vision VSCode extension supports **four LLM providers** with a unified in
 |----------|------|----------------|-------------------|----------|
 | **Ollama** | Local/Cloud | ❌ | ❌ | Privacy, offline work, fast iteration |
 | **DeepSeek** | Cloud | ❌ | ❌ | Advanced reasoning, code generation |
+| **FreeDeepSeek** | Proxy | ❌ | ❌ | Single logical model; thinking/search are request options |
 | **Mistral** | Cloud | ✅ | ✅ | Enterprise features, session persistence |
 | **3D LLM** | Proxy | ✅ | ✅ | Multi-provider routing, advanced session mgmt |
 
@@ -58,6 +59,32 @@ Direct API access to DeepSeek models for advanced reasoning and code generation.
 model:
   id: deepseek-chat
   provider: deepseek
+```
+
+#### FreeDeepSeek (Proxy, options-driven)
+
+Proxy-hosted DeepSeek with a **single logical model** plus per-request option
+toggles. The model dropdown shows one entry (`deepseek-v4.1-flash`); the
+`thinking` and `search` toggles select the capability set, and the provider
+maps them onto a proxy-accepted alias at the wire boundary:
+
+| thinking | search | Wire model sent to the proxy |
+|----------|--------|------------------------------|
+| off | off | `deepseek-chat` |
+| on | off | `deepseek-reasoner` |
+| off | on | `deepseek-chat-search` |
+| on | on | `deepseek-reasoner-search` |
+
+`deepseek-v4.1-flash` is a configuration/UI id only — it is never sent to the
+proxy (the proxy rejects unknown model ids with HTTP 400 `invalid_model`).
+
+**Configuration**:
+```yaml
+model:
+  id: deepseek-v4.1-flash
+  provider: free-deepseek
+  thinkingEnabled: false
+  searchEnabled: false
 ```
 
 #### Mistral (Cloud)
@@ -119,7 +146,7 @@ In the agent tab header, you'll see the configuration panel:
 
 **To change provider:**
 1. Click the **Provider** dropdown
-2. Select from: Ollama, DeepSeek, Mistral, or 3D LLM
+2. Select from: Ollama, DeepSeek, FreeDeepSeek, Mistral, or 3D LLM
 3. The model dropdown will automatically update with available models
 
 **To change model:**
@@ -147,6 +174,7 @@ Each layer has its own independent configuration.
 | **Local development** | Ollama | Privacy, no API costs, offline capable |
 | **Quick iterations** | Ollama (small models) | Fast response times |
 | **Complex reasoning** | DeepSeek or Mistral | Advanced capabilities |
+| **Reasoning/search toggles** | FreeDeepSeek | One model id, capabilities switched per request |
 | **Code generation** | DeepSeek Coder or Ollama CodeLlama | Specialized training |
 | **Long conversations** | Mistral or 3D LLM | Session management, context compaction |
 | **Enterprise features** | Mistral | Session persistence, token tracking |

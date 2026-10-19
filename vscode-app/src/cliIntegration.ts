@@ -614,6 +614,11 @@ export class CLI {
               // DeepSeek emits `reasoning_content`; some proxies emit `reasoning`.
               const reasoning =
                 choice?.delta?.reasoning_content || choice?.delta?.reasoning || '';
+              const _d = ((this as any)._sseDiag ?? 0) + 1;
+              (this as any)._sseDiag = _d;
+              if (_d <= 5) {
+                this.log(`[SSE-DIAG] frame#${_d} deltaKeys=${Object.keys(choice?.delta || {}).join(',')} reasoningLen=${reasoning.length}`);
+              }
               const finishReason = choice?.finish_reason;
               const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
               

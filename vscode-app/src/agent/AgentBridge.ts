@@ -1534,7 +1534,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           const streamResponse = rawResponse as AsyncGenerator<LLMChunk>;
           let reasoningCaptured = false; let gotAnything = false;
           let thinkingStreamed = false;
+          let _chunkDiagCount = 0;
           for await (const chunk of streamResponse) {
+            if (_chunkDiagCount++ < 5) {
+              this.log(`[STREAM-DIAG] chunk#${_chunkDiagCount} keys=${Object.keys(chunk as any).join(',')} reasoningLen=${(chunk as any).reasoning?.length ?? 0} textLen=${(chunk as any).text?.length ?? 0} toolCalls=${Array.isArray((chunk as any).toolCalls) ? (chunk as any).toolCalls.length : 0}`);
+            }
             if (chunk.reasoning) {
               // Reasoning is real streamed output: mark the stream as productive so a
               // reasoning-only turn does not trigger the non-streaming fallback and

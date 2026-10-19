@@ -811,12 +811,15 @@ export class CLI {
     // Support both old format (content) and new format (text)
     const textContent = providerResponse.text ?? providerResponse.content ?? '';
     const toolCalls = providerResponse.toolCalls ?? providerResponse.tool_calls ?? [];
+    // Preserve reasoning from providers that expose it (deepseek-reasoner, thinking models)
+    const reasoningContent = providerResponse.reasoning ?? providerResponse.reasoning_content ?? '';
     
     if (stream) {
       return this.createStreamingResponse(
         textContent,
         this.normalizeToolCalls(toolCalls),
-        providerResponse.usage
+        providerResponse.usage,
+        reasoningContent
       );
     } else {
       // If providerResponse already has LLMResponse shape (content, toolCalls), return it directly
@@ -873,8 +876,15 @@ export class CLI {
   private async *createStreamingResponse(
     text: string,
     toolCalls: any[],
-    usage?: any
+    usage?: any,
+    reasoning?: string
   ): AsyncGenerator<LLMChunk> {
+    // Emit reasoning first (before any answer text) so the UI can render a
+    // thinking card ahead of the answer, mirroring live SSE behaviour.
+    if (reasoning && reasoning.length > 0) {
+      yield {text: '', reasoning, done: false};
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
     // Split on sentence/clause boundaries for natural chunking
     const chunks = text.split(/(?<=[.!?\n])\s*/);
     for (const chunk of chunks) {

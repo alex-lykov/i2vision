@@ -1480,6 +1480,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         
         // Check if response is actually an AsyncGenerator (streaming supported)
         const isAsyncGenerator = rawResponse && typeof (rawResponse as any)[Symbol.asyncIterator] === 'function';
+        // Decisive diagnostic: distinguishes "provider returned a plain object"
+        // (no stream => no reasoning/text cards) from "generator not iterated".
+        this.log(`loop iteration ${iteration}: isAsyncGenerator=${isAsyncGenerator} ctor=${(rawResponse as any)?.constructor?.name} keys=${rawResponse ? Object.keys(rawResponse as any).join(',') : 'null'}`);
 
         // Streaming works for this provider — reset the tool-only safety counter so it
         // never trips the streaming latch. The counter exists for providers that DON'T

@@ -1536,6 +1536,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           let thinkingStreamed = false;
           for await (const chunk of streamResponse) {
             if (chunk.reasoning) {
+              // Reasoning is real streamed output: mark the stream as productive so a
+              // reasoning-only turn does not trigger the non-streaming fallback and
+              // re-request the model (which duplicated the reasoning card).
+              gotAnything = true;
               yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
               yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
               thinkingStreamed = true;

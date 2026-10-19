@@ -208,6 +208,15 @@ export class FreeDeepSeekProvider implements LLMProvider {
               top_p: request.topP || 0.95,
               max_tokens: request.maxTokens || 4096,
             };
+            // Forward the option flags explicitly. The alias encodes them, but the
+            // proxy also gates `reasoning_content` on an explicit `thinking_enabled`
+            // field; without it no reasoning deltas are ever emitted.
+            if (reqOpts.thinking !== undefined || reqOpts.thinking_enabled !== undefined) {
+              body.thinking_enabled = reqOpts.thinking ?? reqOpts.thinking_enabled;
+            }
+            if (reqOpts.search !== undefined || reqOpts.search_enabled !== undefined) {
+              body.search_enabled = reqOpts.search ?? reqOpts.search_enabled;
+            }
             if (request.tools && request.tools.length > 0) {
               body.tools = request.tools;
             }
@@ -287,6 +296,11 @@ export class FreeDeepSeekProvider implements LLMProvider {
     let fullReasoning = '';
     let usage: any = undefined;
 
+    // Streamed tool calls arrive as OpenAI-style deltas keyed by `index`.
+    const toolCallAcc = new Map<number, { id: string; name: string; arguments: string }>();
+    let streamedText = false;
+    let streamedReasoning = false;
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -307,11 +321,24 @@ export class FreeDeepSeekProvider implements LLMProvider {
           const reasoning = delta?.reasoning_content || '';
           if (content) {
             fullContent += content;
+            streamedText = true;
             yield { text: content, done: false };
           }
           if (reasoning) {
             fullReasoning += reasoning;
+            streamedReasoning = true;
             yield { reasoning, done: false };
+          }
+          const tcDeltas = delta?.tool_calls;
+          if (Array.isArray(tcDeltas)) {
+            for (const d of tcDeltas) {
+              const idx = typeof d?.index === 'number' ? d.index : toolCallAcc.size;
+              const acc = toolCallAcc.get(idx) || { id: '', name: '', arguments: '' };
+              if (d?.id) acc.id = d.id;
+              if (d?.function?.name) acc.name += d.function.name;
+              if (d?.function?.arguments) acc.arguments += d.function.arguments;
+              toolCallAcc.set(idx, acc);
+            }
           }
           if (chunk.usage) {
             usage = {
@@ -347,7 +374,51 @@ export class FreeDeepSeekProvider implements LLMProvider {
       }
     }
 
-    yield this.toResponse(fullContent, model, fullReasoning, usage);
+    // The proxy may buffer the entire body, in which case nothing was yielded
+    // per-token. Emit whatever we accumulated so the reasoning/text cards still
+    // populate instead of silently rendering nothing.
+    if (!streamedReasoning && fullReasoning) {
+      yield { reasoning: fullReasoning, done: false };
+    }
+    if (!streamedText && fullContent) {
+      yield { text: fullContent, done: false };
+    }
+
+    let finalToolCalls = Array.from(toolCallAcc.values())
+      .filter((tc) => tc.name)
+      .map((tc, i) => ({
+        id: tc.id || `call_${i}`,
+        name: tc.name,
+        arguments: tc.arguments,
+      }));
+
+    // Some proxies emit tool calls as text rather than deltas — reuse the same
+    // extractor the non-streaming path relies on.
+    if (finalToolCalls.length === 0 && fullContent) {
+      try {
+        const extracted = extractToolCallFromText(fullContent);
+        if (extracted && extracted.length > 0) {
+          finalToolCalls = extracted.map((tc, i) => ({
+            id: tc.id || `call_${i}`,
+            name: tc.name,
+            arguments: JSON.stringify(tc.arguments ?? {}),
+          }));
+        }
+      } catch (e) {
+        // best-effort
+      }
+    }
+
+    // Terminal chunk. MUST use camelCase `toolCalls` and MUST NOT be an
+    // LLMResponse — that object uses `text`/`tool_calls` and the bridge drain
+    // loop would re-append the whole body and drop the tool calls.
+    yield {
+      done: true,
+      toolCalls: finalToolCalls.length > 0 ? finalToolCalls : undefined,
+      tokenUsage: usage
+        ? { prompt: usage.promptTokens, completion: usage.completionTokens }
+        : undefined,
+    };
   }
 
   private toResponse(text: string, model: string, reasoning: string, usage: any): LLMResponse {

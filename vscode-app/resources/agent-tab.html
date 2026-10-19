@@ -551,7 +551,9 @@
         if (message.kind === 'reasoning') {
           appendReasoningCard(message.token);
         } else if (message.kind === 'result' || message.kind === 'text') {
-          if (reasoningElement) finalizeReasoning();
+          // Do NOT finalize reasoning on every token: finalizeReasoning() clears
+          // the reasoningElement reference, so the next reasoning token would
+          // spawn a duplicate card instead of appending to the open one.
           appendStreamingText(message.token);
         }
         return;
@@ -581,7 +583,8 @@
           // card on every interleaved chunk and, combined with appendStreamingText,
           // can leave reasoning cards detached/duplicated in streaming mode. Finalize
           // the reference cleanly instead so the card stays in the timeline.
-          if (reasoningElement) finalizeReasoning();
+          // Keep the reasoning card open for interleaved reasoning chunks.
+          // Do not finalize/collapse mid-stream; only the text card is appended.
           appendStreamingText(message.text);
           break;
         case 'assistant_response':
@@ -592,13 +595,17 @@
             appendReasoningCard(message.reasoning);
           }
           finalizeReasoning();
+          collapseLastReasoningCard();
           finalizeStreamingText(message.durationMs);
           setProcessingState(false);
           break;
         case 'context_meter_update': updateTokenMeter(message.summary); break;
-        case 'error': appendErrorMessage(message.error); finalizeReasoning(); setProcessingState(false); break;
-        case 'stopped': hideThinkingIndicator(); finalizeReasoning(); setProcessingState(false); appendStoppedMessage(); break;
-        case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); setProcessingState(false); break;
+        // Terminal/aborted turns: finalizeReasoning() now only clears the
+        // reference, so collapse the reasoning card explicitly here — otherwise
+        // in-flight reasoning stays expanded after the turn ends.
+        case 'error': appendErrorMessage(message.error); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
+        case 'stopped': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); appendStoppedMessage(); break;
+        case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
         case 'provider_changed': providerSelect.value = message.provider; thinkingToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
         case 'model_changed': modelSelect.value = message.model; break;
         case 'thinking_changed': thinkingToggle.checked = message.enabled; break;
@@ -758,15 +765,23 @@
     }
 
     function finalizeReasoning() {
-      // Auto-collapse the finished reasoning card. The reference must be cleared
-      // so the next turn opens a new card; collapsed state is per-card DOM class
-      // so it survives re-renders of the timeline.
-      if (reasoningElement && timeline.contains(reasoningElement)) {
-        reasoningElement.classList.add('collapsed');
-        const h = reasoningElement.querySelector('.reasoning-card-header');
-        if (h) h.setAttribute('aria-expanded', 'false');
-      }
+      // Clear the reference only — do NOT collapse here. finalizeReasoning() is
+      // called on every streaming_text chunk (L584) and from the stream-token
+      // branch; collapsing on each call hid the reasoning card mid-stream
+      // ("reasoning card not showing"). Collapsing now happens explicitly at
+      // true turn end via collapseLastReasoningCard().
       reasoningElement = null;
+    }
+
+    // Collapse the most recent reasoning card. Called only at true turn end so
+    // the collapsible feature still works without hiding in-flight reasoning.
+    function collapseLastReasoningCard() {
+      const cards = timeline.querySelectorAll('.reasoning-card');
+      if (!cards.length) return;
+      const card = cards[cards.length - 1];
+      card.classList.add('collapsed');
+      const h = card.querySelector('.reasoning-card-header');
+      if (h) h.setAttribute('aria-expanded', 'false');
     }
     
     /**

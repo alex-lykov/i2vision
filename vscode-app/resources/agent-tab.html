@@ -541,6 +541,9 @@
     
     window.addEventListener('message', function(event) {
       const message = event.data;
+      // Trace every inbound message so streaming problems are diagnosable from
+      // the Webview Developer Tools console without guessing.
+      console.log('[agent-tab] msg', (message && (message.command || message.type)) || '?');
       // Some providers (notably FreeDeepSeek) post raw stream tokens directly to
       // the webview as { type: 'stream-token', kind: 'reasoning'|'result'|'text', token }
       // instead of going through AgentTabManager's command-based mapping. Without
@@ -567,8 +570,13 @@
         case 'thinking_done': hideThinkingIndicator(); break;
         case 'reasoning':
           // In streaming mode a response card may already be open; keep reasoning cards
-          // in their own element and never let them be dropped.
-          appendReasoningCard(message.reasoning);
+          // in their own element and never let them be dropped. Wrap in try/catch so a
+          // renderer throw is logged instead of silently swallowing the card.
+          try {
+            appendReasoningCard(message.reasoning);
+          } catch (e) {
+            console.error('[agent-tab] appendReasoningCard failed', e);
+          }
           break;
         case 'tool_start':
           // Keep the reasoning card reference intact — nulling it here caused the
@@ -585,7 +593,11 @@
           // the reference cleanly instead so the card stays in the timeline.
           // Keep the reasoning card open for interleaved reasoning chunks.
           // Do not finalize/collapse mid-stream; only the text card is appended.
-          appendStreamingText(message.text);
+          try {
+            appendStreamingText(message.text);
+          } catch (e) {
+            console.error('[agent-tab] appendStreamingText failed', e);
+          }
           break;
         case 'assistant_response':
           if (!streamingElement && message.content) appendStreamingText(message.content);

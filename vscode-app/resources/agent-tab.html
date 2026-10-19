@@ -74,7 +74,12 @@
     .thinking-indicator{display:flex;align-items:center;gap:10px;padding:10px 12px;background-color:var(--vscode-editor-selectionBackground);border-left:3px solid var(--vscode-progressBarBackground);border-radius:6px;font-style:italic;color:var(--vscode-descriptionForeground)}
     .thinking-indicator .codicon-loading{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
     .reasoning-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:6px;padding:10px 12px;margin-bottom:8px;border-left:3px solid var(--vscode-descriptionForeground);transition:all 0.2s ease}
-    .reasoning-card-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.85em;color:var(--vscode-descriptionForeground);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px}
+    .reasoning-card-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.85em;color:var(--vscode-descriptionForeground);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;cursor:pointer;user-select:none}
+    .reasoning-card-header:hover{color:var(--vscode-foreground)}
+    .reasoning-card-header:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:2px}
+    .reasoning-card-chevron{margin-left:auto;font-size:0.9em;transition:transform 0.15s ease;opacity:0.8}
+    .reasoning-card.collapsed .reasoning-card-content{display:none}
+    .reasoning-card.collapsed .reasoning-card-chevron{transform:rotate(-90deg)}
     .reasoning-card-content{font-size:0.9em;line-height:1.5;color:var(--vscode-foreground);white-space:pre-wrap}
     .tool-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:6px;padding:4px 6px;margin:4px 0;display:flex;flex-direction:column;gap:2px;transition:all 0.2s ease}
     .tool-card-row{display:flex;align-items:center;gap:8px;font-size:0.85em}
@@ -711,8 +716,26 @@
       }
       const card = document.createElement('div');
       card.className = 'reasoning-card';
-      card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg>Reasoning</div>' +
+      card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-chevron" aria-hidden="true">▾</span></div>' +
         '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
+      // Collapsible card: the header toggles the body. Starts expanded while
+      // reasoning streams, then finalizeReasoning() auto-collapses it so long
+      // chains of thought don't push the result card out of view.
+      const headerEl = card.querySelector('.reasoning-card-header');
+      if (headerEl) {
+        headerEl.setAttribute('role', 'button');
+        headerEl.setAttribute('tabindex', '0');
+        headerEl.setAttribute('aria-expanded', 'true');
+        headerEl.title = 'Toggle reasoning';
+        const toggle = () => {
+          const collapsed = card.classList.toggle('collapsed');
+          headerEl.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        };
+        headerEl.addEventListener('click', toggle);
+        headerEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+        });
+      }
       reasoningElement = card;
       const firstContent = card.querySelector('.reasoning-card-content');
       if (firstContent) firstContent.dataset.rawText = chunkIn;
@@ -735,6 +758,14 @@
     }
 
     function finalizeReasoning() {
+      // Auto-collapse the finished reasoning card. The reference must be cleared
+      // so the next turn opens a new card; collapsed state is per-card DOM class
+      // so it survives re-renders of the timeline.
+      if (reasoningElement && timeline.contains(reasoningElement)) {
+        reasoningElement.classList.add('collapsed');
+        const h = reasoningElement.querySelector('.reasoning-card-header');
+        if (h) h.setAttribute('aria-expanded', 'false');
+      }
       reasoningElement = null;
     }
     

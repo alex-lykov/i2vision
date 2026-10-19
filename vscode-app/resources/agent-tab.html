@@ -536,6 +536,21 @@
     
     window.addEventListener('message', function(event) {
       const message = event.data;
+      // Some providers (notably FreeDeepSeek) post raw stream tokens directly to
+      // the webview as { type: 'stream-token', kind: 'reasoning'|'result'|'text', token }
+      // instead of going through AgentTabManager's command-based mapping. Without
+      // this branch those tokens are silently dropped and no reasoning/result
+      // cards appear in streaming mode. Map them onto the same renderers the
+      // command-based path uses.
+      if (message && message.type === 'stream-token') {
+        if (message.kind === 'reasoning') {
+          appendReasoningCard(message.token);
+        } else if (message.kind === 'result' || message.kind === 'text') {
+          if (reasoningElement) finalizeReasoning();
+          appendStreamingText(message.token);
+        }
+        return;
+      }
       switch(message.command) {
         case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
         case 'user_message': finalizeReasoning(); appendUserMessage(message.content); break;

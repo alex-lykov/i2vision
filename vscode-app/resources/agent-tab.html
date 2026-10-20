@@ -436,13 +436,7 @@
       vscode.postMessage({ command: 'confirm_delete', conversationId: convId });
     }
 
-    function renderHistoryList(conversations) {
-      const list = document.getElementById('historyList');
-      if (!conversations || conversations.length === 0) {
-        list.innerHTML = '<div class="history-empty">No saved conversations yet.</div>';
-        return;
-      }
-      list.innerHTML = conversations.map(function(conv) {
+    function renderHistoryItem(conv) {
         const date = new Date(conv.updatedAt);
         const timeStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
         return '<div class="history-item" data-id="' + conv.id + '">' +
@@ -460,7 +454,48 @@
             '<button class="btn-secondary delete-btn" data-conv-id="' + conv.id + '" title="Delete">&#128465;</button>' +
           '</div>' +
         '</div>';
-      }).join('');
+    }
+
+    function renderHistoryList(conversations, groups) {
+      const list = document.getElementById('historyList');
+      if ((!conversations || conversations.length === 0) && (!groups || groups.length === 0)) {
+        list.innerHTML = '<div class="history-empty">No saved conversations yet.</div>';
+        return;
+      }
+      let html = '';
+      // Derive groups client-side if backend did not supply them,
+      // so the timeline is always grouped even when `groups` is missing.
+      if ((!groups || groups.length === 0) && conversations && conversations.length > 0) {
+        const now = new Date();
+        const sod = function(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+        const today = sod(now);
+        const yesterday = today - 86400000;
+        const weekAgo = today - 7 * 86400000;
+        const buckets = { Today: [], Yesterday: [], 'This Week': [], Older: [] };
+        for (const c of conversations) {
+          const t = new Date(c.updatedAt || c.updated_at || c.timestamp || Date.now()).getTime();
+          if (t >= today) buckets.Today.push(c);
+          else if (t >= yesterday) buckets.Yesterday.push(c);
+          else if (t >= weekAgo) buckets['This Week'].push(c);
+          else buckets.Older.push(c);
+        }
+        groups = Object.keys(buckets)
+          .filter(function(k) { return buckets[k].length > 0; })
+          .map(function(k) { return { key: k, label: k, conversations: buckets[k] }; });
+      }
+      if (groups && groups.length > 0) {
+        // Render grouped timeline with section headers
+        html = groups.map(function(group) {
+          const items = (group.conversations || []).map(function(conv) { return renderHistoryItem(conv); }).join('');
+          return '<div class="history-group" data-group="' + group.key + '">' +
+            '<div class="history-group-header">' + escapeHtml(group.label) + '</div>' +
+            '<div class="history-group-items">' + items + '</div>' +
+          '</div>';
+        }).join('');
+      } else {
+        html = conversations.map(function(conv) { return renderHistoryItem(conv); }).join('');
+      }
+      list.innerHTML = html;
       
       // Re-attach event listeners using delegation on the list container
       list.onclick = function(e) {
@@ -639,7 +674,7 @@
             titleItem.style.display = 'flex';
           }
           break;
-        case 'history_list': renderHistoryList(message.conversations); break;
+        case 'history_list': renderHistoryList(message.conversations, message.groups); break;
         case 'conversation_resumed':
           document.getElementById('conversationIndicator').style.display = 'block';
           document.getElementById('conversationId').textContent = message.conversationId.substring(0, 8) + '...';

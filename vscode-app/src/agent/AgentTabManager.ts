@@ -668,26 +668,23 @@ export class AgentTabManager {
   }
 
   private async sendHistoryToWebview(): Promise<void> {
-    if (!this.historyManager) { this.sendToWebview({ command: 'history_list', conversations: [] }); return; }
+    if (!this.historyManager) { this.sendToWebview({ command: 'history_list', conversations: [], groups: [] }); return; }
     try {
-      const conversationIds = await this.historyManager.list();
-      const conversations = await Promise.all(conversationIds.map(async (id) => {
-        const saved = await this.historyManager!.load(id);
-        return { 
-          id, 
-          layer: saved?.layer || 'unknown', 
-          contextTitle: saved?.contextTitle || 'Untitled',
-          messageCount: saved?.messages.length || 0, 
-          createdAt: saved?.createdAt || 0, 
-          updatedAt: saved?.updatedAt || 0, 
-          workspace: saved?.workspace || 'unknown' 
-        };
+      const summaries = this.historyManager.listSummaries();
+      const groups = ConversationHistoryManager.groupSummaries(summaries);
+      const conversations = summaries.map(s => ({
+        id: s.id,
+        layer: s.layer,
+        contextTitle: s.contextTitle,
+        messageCount: s.messageCount,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        group: s.group
       }));
-      conversations.sort((a, b) => b.updatedAt - a.updatedAt);
-      this.sendToWebview({ command: 'history_list', conversations });
+      this.sendToWebview({ command: 'history_list', conversations, groups });
     } catch (error: any) {
       this.log('Error fetching history: ' + error.message);
-      this.sendToWebview({ command: 'history_list', conversations: [], error: error.message });
+      this.sendToWebview({ command: 'history_list', conversations: [], groups: [], error: error.message });
     }
   }
 

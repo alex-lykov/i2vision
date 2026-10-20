@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
 import {LocalAgentProvider} from './LocalAgentProvider';
 import {LocalI2VisionAgent, VslfcLayer} from './LocalI2VisionAgent';
-import {AgentSessionState, ChatMessage, ConversationHistoryManager} from './ConversationHistoryManager';
+import {AgentSessionState, ChatMessage, ConversationHistoryManager, HistoryGroup, HistoryGroupKey} from './ConversationHistoryManager';
 import {AgentSettingsManager} from './AgentSettings';
 import {ContextMeter} from './ContextMeter';
 

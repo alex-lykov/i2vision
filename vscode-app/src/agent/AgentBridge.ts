@@ -3167,7 +3167,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     // balancer must still get a pass. Duplicates are collapsed in post-processing.
     if (toolCalls.length === 0 || (responseText.includes('"name"') && responseText.includes('"arguments"'))) {
       // Simple regex for flat JSON (quick)
-      const simpleJsonPattern = /\{[^}]*"name"[^}]*"arguments"[^}]*\}/g;
+      const simpleJsonPattern = /(?!)/g; // DISABLED: [^}]* cannot cross '}' inside string args (apply_edits code) — truncated JSON caused false "unterminated string" loops. Brace-balancer below is authoritative.
       let match;
       while ((match = simpleJsonPattern.exec(responseText)) !== null) {
         try {

@@ -1,6 +1,6 @@
 /**
  * ConversationHistoryManager - Persists agent conversations to JSON files
- * 
+ *
  * Simple, file-based storage for conversation history.
  * Saves to .vision-ai/history/{tabId}.json
  */
@@ -63,6 +63,63 @@ export interface AgentSessionState {
   /** Serialized SessionManager state for restoration */
   sessionManagerState?: object;
 }
+
+/**
+ * Time-bucket key used to group conversations in the history list.
+ */
+export type HistoryGroupKey = 'today' | 'yesterday' | 'lastWeek' | 'older';
+
+/**
+ * Lightweight summary of a saved conversation (no messages payload).
+ */
+export interface ConversationSummary {
+  id: string;
+  contextTitle: string;
+  layer: string;
+  messageCount: number;
+  createdAt: number;
+  updatedAt: number;
+  group: HistoryGroupKey;
+}
+
+/**
+ * A named bucket of conversations for rendering grouped history.
+ */
+export interface HistoryGroup {
+  key: HistoryGroupKey;
+  label: string;
+  conversations: ConversationSummary[];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Classify a timestamp into a history group.
+ * - today: since local midnight today
+ * - yesterday: the previous calendar day
+ * - lastWeek: within the last 7 days (excluding today/yesterday)
+ * - older: anything older
+ */
+export function classifyHistoryGroup(timestamp: number, now: number = Date.now()): HistoryGroupKey {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayMs = startOfToday.getTime();
+  const yesterdayMs = todayMs - DAY_MS;
+  const weekMs = todayMs - 6 * DAY_MS;
+  if (timestamp >= todayMs) return 'today';
+  if (timestamp >= yesterdayMs) return 'yesterday';
+  if (timestamp >= weekMs) return 'lastWeek';
+  return 'older';
+}
+
+export const HISTORY_GROUP_LABELS: Record<HistoryGroupKey, string> = {
+  today: 'Last day',
+  yesterday: 'Previous day',
+  lastWeek: 'Last week',
+  older: 'Older'
+};
+
+const HISTORY_GROUP_ORDER: HistoryGroupKey[] = ['today', 'yesterday', 'lastWeek', 'older'];
 
 /**
  * Saved conversation data structure
@@ -154,5 +211,85 @@ export class ConversationHistoryManager {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
+  }
+
+  /**
+   * Bulk delete conversations by id. Returns the number of files removed.
+   */
+  async deleteMany(tabIds: string[]): Promise<number> {
+    let removed = 0;
+    for (const tabId of tabIds) {
+      const filePath = path.join(this.storageDir, `${tabId}.json`);
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Delete every conversation belonging to a history group. Returns count removed.
+   */
+  async deleteGroup(group: HistoryGroupKey): Promise<number> {
+    const summaries = this.listSummaries();
+    const ids = summaries.filter(s => s.group === group).map(s => s.id);
+    return this.deleteMany(ids);
+  }
+
+  /**
+   * Load lightweight summaries for all saved conversations, newest first.
+   */
+  listSummaries(): ConversationSummary[] {
+    if (!fs.existsSync(this.storageDir)) return [];
+    const now = Date.now();
+    const summaries: ConversationSummary[] = [];
+    for (const file of fs.readdirSync(this.storageDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const raw = fs.readFileSync(path.join(this.storageDir, file), 'utf-8');
+        const data = JSON.parse(raw) as SavedConversation;
+        const updatedAt = data.updatedAt || data.createdAt || 0;
+        summaries.push({
+          id: data.id || file.replace('.json', ''),
+          contextTitle: data.contextTitle || this.extractContextTitle(data.messages || []),
+          layer: data.layer || 'unknown',
+          messageCount: (data.messages || []).length,
+          createdAt: data.createdAt || updatedAt,
+          updatedAt,
+          group: classifyHistoryGroup(updatedAt, now)
+        });
+      } catch {
+        // Skip malformed files rather than breaking the whole list.
+      }
+    }
+    summaries.sort((a, b) => b.updatedAt - a.updatedAt);
+    return summaries;
+  }
+
+  /**
+   * Group a set of summaries into ordered time buckets.
+   */
+  static groupSummaries(summaries: ConversationSummary[]): HistoryGroup[] {
+    const buckets = new Map<HistoryGroupKey, ConversationSummary[]>();
+    for (const s of summaries) {
+      const arr = buckets.get(s.group) || [];
+      arr.push(s);
+      buckets.set(s.group, arr);
+    }
+    return HISTORY_GROUP_ORDER
+      .filter(key => (buckets.get(key) || []).length > 0)
+      .map(key => ({
+        key,
+        label: HISTORY_GROUP_LABELS[key],
+        conversations: buckets.get(key) as ConversationSummary[]
+      }));
+  }
+
+  /**
+   * Convenience: list all conversations grouped by last day / prev. day / last week / older.
+   */
+  listGrouped(): HistoryGroup[] {
+    return ConversationHistoryManager.groupSummaries(this.listSummaries());
   }
 }

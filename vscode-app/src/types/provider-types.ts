@@ -195,6 +195,19 @@ export function getProviderCapabilities(provider: string): LLMProviderCapabiliti
         chatEndpoint: '/chat/completions',
         healthEndpoint: '/v1/models',
       };
+    case 'free-deepseek':
+    case 'web-deepseek':
+      return {
+        streaming: true,
+        nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
+        structuredMessages: true,
+        sessionManagement: true,
+        contextCompaction: true,
+        authRequired: false,
+        maxContextLength: 64000,
+        chatEndpoint: '/v1/chat/completions',
+        healthEndpoint: '/v1/models',
+      };
     case 'ollama':
     default:
       return {

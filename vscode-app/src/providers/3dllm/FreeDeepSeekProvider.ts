@@ -210,9 +210,12 @@ export class FreeDeepSeekProvider implements LLMProvider {
             };
             // Forward the option flags explicitly. The alias encodes them, but the
             // proxy also gates `reasoning_content` on an explicit `thinking_enabled`
-            // field; without it no reasoning deltas are ever emitted.
-            if (reqOpts.thinking !== undefined || reqOpts.thinking_enabled !== undefined) {
-              body.thinking_enabled = reqOpts.thinking ?? reqOpts.thinking_enabled;
+            // field; without it no reasoning deltas are ever emitted. Fall back to
+            // the resolved alias so a reasoner alias always sends the flag even when
+            // the caller does not stamp `thinking` onto the request.
+            const thinkingEnabled = reqOpts.thinking ?? reqOpts.thinking_enabled ?? /reasoner|think/i.test(alias);
+            if (thinkingEnabled !== undefined) {
+              body.thinking_enabled = thinkingEnabled;
             }
             if (reqOpts.search !== undefined || reqOpts.search_enabled !== undefined) {
               body.search_enabled = reqOpts.search ?? reqOpts.search_enabled;

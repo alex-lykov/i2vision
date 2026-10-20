@@ -196,7 +196,6 @@ export function getProviderCapabilities(provider: string): LLMProviderCapabiliti
         healthEndpoint: '/v1/models',
       };
     case 'free-deepseek':
-    case 'web-deepseek':
       return {
         streaming: true,
         nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt

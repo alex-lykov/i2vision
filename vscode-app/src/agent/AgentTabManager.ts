@@ -661,6 +661,22 @@ export class AgentTabManager {
           }
           break;
         case 'delete_conversation': await this.deleteConversationFromWebview(message.conversationId); break;
+        case 'bulk_delete_conversations': {
+          const ids: string[] = Array.isArray(message.conversationIds) ? message.conversationIds : [];
+          if (ids.length === 0) { break; }
+          const confirm = await vscode.window.showWarningMessage(
+            `Delete ${ids.length} Conversation${ids.length === 1 ? '' : 's'}`,
+            { modal: true, detail: 'Are you sure you want to delete the selected conversations? This action cannot be undone.' },
+            'Delete',
+            'Cancel'
+          );
+          if (confirm === 'Delete' && this.historyManager) {
+            const removed = await this.historyManager.deleteMany(ids);
+            this.log(`Bulk deleted ${removed}/${ids.length} conversations`);
+            await this.sendHistoryToWebview();
+          }
+          break;
+        }
         default: this.log('Unknown message command: ' + message.command);
       }
     }, null, this.context.subscriptions);

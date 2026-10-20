@@ -169,6 +169,11 @@
     .history-item-actions{display:flex;gap:6px}
     .history-item-actions .btn-secondary{flex:1;justify-content:center;font-size:0.75em;padding:4px 8px}
     .history-item-actions .delete-btn{flex:0 0 32px;min-width:32px;padding:4px;display:flex;align-items:center;justify-content:center;font-size:1.2em;line-height:1;}
+    .history-bulk-toolbar{display:flex;align-items:center;gap:8px;padding:8px;margin:0 8px 8px 8px;background:var(--vscode-sideBar-background);border:1px solid var(--vscode-panel-border);border-radius:4px}
+    .history-bulk-toolbar .history-bulk-count{font-size:0.75em;color:var(--vscode-descriptionForeground);flex:1}
+    .history-bulk-toolbar button{padding:4px 10px;font-size:0.75em}
+    .history-select-checkbox{margin-right:6px;flex:0 0 auto}
+    .history-item.selected{border-color:var(--vscode-focusBorder);background:var(--vscode-list-activeSelectionBackground);}
     .history-item-actions .delete-btn:hover{background:var(--vscode-errorForeground);color:white;border-color:var(--vscode-errorForeground);}
     .history-empty{text-align:center;padding:30px 20px;color:var(--vscode-descriptionForeground);font-style:italic;font-size:0.85em}
     .history-refresh-btn{background:transparent;border:none;color:var(--vscode-foreground);cursor:pointer;font-size:1.1em;padding:4px;border-radius:4px;display:flex;align-items:center;justify-content:center;}
@@ -333,6 +338,12 @@
         <button class="btn-icon" onclick="toggleHistorySidebar()" title="Close">&#10005;</button>
       </div>
     </div>
+    <div class="history-bulk-toolbar" id="historyBulkToolbar" style="display:none;">
+      <button id="historyBulkSelectToggle" class="btn-secondary" type="button">Select</button>
+      <span class="history-bulk-count">Selected: <span id="historyBulkCount">0</span></span>
+      <button id="historyBulkDeleteBtn" class="btn-danger" type="button" disabled>Delete selected</button>
+      <button id="historyBulkCancelBtn" class="btn-secondary" type="button">Cancel</button>
+    </div>
     <div class="history-list" id="historyList">
       <div class="history-empty">Loading...</div>
     </div>
@@ -427,8 +438,68 @@
       }
     }
     
+    // Bulk-selection state for the history list.
+    var selectedConvIds = new Set();
+    var bulkSelectMode = false;
+    var lastHistoryConversations = null;
+    var lastHistoryGroups = null;
+
     function refreshHistory() {
       vscode.postMessage({ command: 'fetch_history' });
+    }
+
+    // Wire bulk toolbar controls once the DOM is ready.
+    (function wireBulkToolbar() {
+      function bind() {
+        var toggleBtn = document.getElementById('historyBulkSelectToggle');
+        var cancelBtn = document.getElementById('historyBulkCancelBtn');
+        var deleteBtn = document.getElementById('historyBulkDeleteBtn');
+        if (toggleBtn && !toggleBtn.__bound) {
+          toggleBtn.__bound = true;
+          toggleBtn.addEventListener('click', function() { toggleBulkSelectMode(); });
+        }
+        if (cancelBtn && !cancelBtn.__bound) {
+          cancelBtn.__bound = true;
+          cancelBtn.addEventListener('click', function() { toggleBulkSelectMode(false); });
+        }
+        if (deleteBtn && !deleteBtn.__bound) {
+          deleteBtn.__bound = true;
+          deleteBtn.addEventListener('click', function() { confirmBulkDelete(); });
+        }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bind);
+      } else {
+        bind();
+      }
+    })();
+
+    function updateBulkToolbar() {
+      var toolbar = document.getElementById('historyBulkToolbar');
+      if (!toolbar) return;
+      var countEl = document.getElementById('historyBulkCount');
+      if (countEl) countEl.textContent = String(selectedConvIds.size);
+      var delBtn = document.getElementById('historyBulkDeleteBtn');
+      if (delBtn) delBtn.disabled = selectedConvIds.size === 0;
+      toolbar.style.display = bulkSelectMode ? 'flex' : 'none';
+    }
+
+    function toggleBulkSelectMode(force) {
+      bulkSelectMode = (typeof force === 'boolean') ? force : !bulkSelectMode;
+      if (!bulkSelectMode) selectedConvIds.clear();
+      var toggleBtn = document.getElementById('historySelectToggle');
+      if (toggleBtn) toggleBtn.textContent = bulkSelectMode ? 'Cancel' : 'Select';
+      // Re-render to show/hide checkboxes and selected highlighting.
+      if (lastHistoryConversations) {
+        renderHistoryList(lastHistoryConversations, lastHistoryGroups);
+      } else {
+        updateBulkToolbar();
+      }
+    }
+
+    function confirmBulkDelete() {
+      if (selectedConvIds.size === 0) return;
+      vscode.postMessage({ command: 'bulk_delete_conversations', conversationIds: Array.from(selectedConvIds) });
     }
     
     function confirmDelete(convId) {
@@ -439,8 +510,13 @@
     function renderHistoryItem(conv) {
         const date = new Date(conv.updatedAt);
         const timeStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
-        return '<div class="history-item" data-id="' + conv.id + '">' +
+        const isSelected = selectedConvIds.has(conv.id);
+        const checkbox = bulkSelectMode
+          ? '<input type="checkbox" class="history-select-checkbox" data-conv-id="' + conv.id + '"' + (isSelected ? ' checked' : '') + ' />'
+          : '';
+        return '<div class="history-item' + (isSelected ? ' selected' : '') + '" data-id="' + conv.id + '">' +
           '<div class="history-item-header">' +
+            checkbox +
             '<span class="history-item-layer">' + escapeHtml(conv.layer) + '</span>' +
             '<span class="history-item-time">' + timeStr + '</span>' +
           '</div>' +
@@ -500,6 +576,18 @@
       // Re-attach event listeners using delegation on the list container
       list.onclick = function(e) {
         const target = e.target;
+        // Bulk-selection: checkbox toggle
+        if (target.classList && target.classList.contains('history-select-checkbox')) {
+          const cbId = target.getAttribute('data-conv-id');
+          if (cbId) {
+            if (target.checked) selectedConvIds.add(cbId);
+            else selectedConvIds.delete(cbId);
+            updateBulkToolbar();
+            const itemEl = target.closest ? target.closest('.history-item') : null;
+            if (itemEl) itemEl.classList.toggle('selected', target.checked);
+          }
+          return;
+        }
         // Check if click is on or inside delete-btn
         let deleteBtn = null;
         let resumeBtn = null;
@@ -523,6 +611,20 @@
           const convId = resumeBtn.getAttribute('data-conv-id');
           console.log('Resume clicked:', convId);
           vscode.postMessage({ command: 'resume_conversation', conversationId: convId });
+        } else if (bulkSelectMode) {
+          // Clicking the item body in select mode toggles selection
+          const itemEl = target.closest ? target.closest('.history-item') : null;
+          if (itemEl) {
+            const convId = itemEl.getAttribute('data-id');
+            if (convId) {
+              if (selectedConvIds.has(convId)) selectedConvIds.delete(convId);
+              else selectedConvIds.add(convId);
+              itemEl.classList.toggle('selected', selectedConvIds.has(convId));
+              const cb = itemEl.querySelector('.history-select-checkbox');
+              if (cb) cb.checked = selectedConvIds.has(convId);
+              updateBulkToolbar();
+            }
+          }
         }
       };
     }
@@ -674,7 +776,15 @@
             titleItem.style.display = 'flex';
           }
           break;
-        case 'history_list': renderHistoryList(message.conversations, message.groups); break;
+        case 'history_list':
+        // Cache latest data so select-mode toggles can re-render without a round-trip.
+        lastHistoryConversations = message.conversations || [];
+        lastHistoryGroups = message.groups || [];
+        // Clear selection on every refresh so stale ids never linger.
+        selectedConvIds.clear();
+        renderHistoryList(message.conversations, message.groups);
+        updateBulkToolbar();
+        break;
         case 'conversation_resumed':
           document.getElementById('conversationIndicator').style.display = 'block';
           document.getElementById('conversationId').textContent = message.conversationId.substring(0, 8) + '...';

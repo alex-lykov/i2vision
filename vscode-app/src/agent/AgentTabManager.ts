@@ -297,7 +297,8 @@ export class AgentTabManager {
     const contextTitle = firstUserMessage?.content ? firstUserMessage.content.trim().split('\n')[0].substring(0, 50) : 'Untitled';
     this.sendToWebview({ command: 'context_title', contextTitle });
     for (const msg of tabState.history) {
-      this.sendToWebview({ command: msg.role === 'user' ? 'user_message' : 'restored_message', content: msg.content, toolCalls: msg.toolCalls, timestamp: msg.timestamp });
+      // Include `reasoning` so the webview can restore the reasoning card above the result.
+      this.sendToWebview({ command: msg.role === 'user' ? 'user_message' : 'restored_message', content: msg.content, reasoning: msg.reasoning, toolCalls: msg.toolCalls, timestamp: msg.timestamp });
     }
     
     // Initialize context meter with estimated token count from loaded messages

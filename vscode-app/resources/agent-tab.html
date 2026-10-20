@@ -571,7 +571,7 @@
       switch(message.command) {
         case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; reasoningRenderedThisTurn = false; currentTurnResponseCard = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
         case 'user_message': finalizeReasoning(); reasoningRenderedThisTurn = false; currentTurnResponseCard = null; appendUserMessage(message.content); break;
-        case 'restored_message': appendRestoredMessage(message.content, message.toolCalls, message.timestamp); break;
+        case 'restored_message': appendRestoredMessage(message.content, message.reasoning, message.toolCalls, message.timestamp); break;
         case 'thinking': showThinkingIndicator(message.message); break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
         case 'thinking_done': hideThinkingIndicator(); break;
@@ -874,11 +874,18 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
       '</div>';
     }
 
-    function appendRestoredMessage(content, toolCalls, timestamp) {
-      const div = document.createElement('div');
-      div.className = 'message restored';
-      div.textContent = content;
-      timeline.appendChild(div);
+    function appendRestoredMessage(content, reasoning, toolCalls, timestamp) {
+      // Restore a historical assistant turn in the same visual order as the live
+      // path: reasoning card first, then tool cards, then the result card.
+      if (reasoning) {
+        try {
+          appendReasoningCard(reasoning);
+          finalizeReasoning();
+          collapseLastReasoningCard();
+        } catch (e) {
+          console.error('[agent-tab] restore reasoning failed', e);
+        }
+      }
       if (toolCalls && toolCalls.length > 0) {
         toolCalls.forEach(function(tc) {
           const cardHTML = createToolCardHTML(tc.toolName, tc.args, tc.result, tc.durationMs, !!tc.error, tc.toolCallId);
@@ -886,6 +893,19 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
           card.innerHTML = cardHTML;
           timeline.appendChild(card.firstElementChild);
         });
+      }
+      // Render the final result as a finished response card (markdown, copy button)
+      // instead of a plain message div — this is what was missing on reload.
+      if (content) {
+        const card = document.createElement('div');
+        card.className = 'response-card done';
+        card.innerHTML = '<div class="response-card-body"></div><div class="response-card-footer" style="display:flex;justify-content:flex-end;padding:2px 6px;"><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
+        const body = card.querySelector('.response-card-body');
+        if (body) {
+          body.dataset.rawText = content;
+          body.innerHTML = renderMarkdown(content);
+        }
+        timeline.appendChild(card);
       }
     }
     

@@ -391,6 +391,12 @@
     let streamingElement = null;
     let reasoningElement = null;
     let thinkingEl = null;
+    // Per-turn tracking. reasoningRenderedThisTurn guards the assistant_response
+    // fallback so a turn's reasoning renders exactly once (not once per SESSION).
+    // currentTurnResponseCard is the response card created during the CURRENT
+    // turn; reasoning is anchored above it instead of above a previous turn's card.
+    let reasoningRenderedThisTurn = false;
+    let currentTurnResponseCard = null;
     let isProcessing = false;
     const streamingEnabled = {streamingEnabled};
     const showThinkingSetting = {showThinking};
@@ -553,6 +559,7 @@
       if (message && message.type === 'stream-token') {
         if (message.kind === 'reasoning') {
           appendReasoningCard(message.token);
+          reasoningRenderedThisTurn = true;
         } else if (message.kind === 'result' || message.kind === 'text') {
           // Do NOT finalize reasoning on every token: finalizeReasoning() clears
           // the reasoningElement reference, so the next reasoning token would
@@ -562,8 +569,8 @@
         return;
       }
       switch(message.command) {
-        case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
-        case 'user_message': finalizeReasoning(); appendUserMessage(message.content); break;
+        case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; reasoningRenderedThisTurn = false; currentTurnResponseCard = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
+        case 'user_message': finalizeReasoning(); reasoningRenderedThisTurn = false; currentTurnResponseCard = null; appendUserMessage(message.content); break;
         case 'restored_message': appendRestoredMessage(message.content, message.toolCalls, message.timestamp); break;
         case 'thinking': showThinkingIndicator(message.message); break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
@@ -574,6 +581,7 @@
           // renderer throw is logged instead of silently swallowing the card.
           try {
             appendReasoningCard(message.reasoning);
+            reasoningRenderedThisTurn = true;
           } catch (e) {
             console.error('[agent-tab] appendReasoningCard failed', e);
           }
@@ -603,7 +611,7 @@
           if (!streamingElement && message.content) appendStreamingText(message.content);
           // Guard against a duplicate/ghost reasoning card: in streaming mode the
           // reasoning was already rendered by the 'reasoning' handler.
-          if (message.reasoning && !timeline.querySelector('.reasoning-card')) {
+          if (message.reasoning && !reasoningRenderedThisTurn) {
             appendReasoningCard(message.reasoning);
           }
           finalizeReasoning();
@@ -763,10 +771,13 @@
       // back to the last finalized response card in the timeline. Late
       // reasoning chunks (emitted after the final text) must never render
       // below the result card.
+      // Anchor the reasoning card above THIS turn's response card. Never fall
+      // back to the last .response-card in the whole timeline: at the start of a
+      // turn that is the PREVIOUS turn's card, which made new reasoning render
+      // inside an old turn (the "reasoning shown once per session" bug).
       let anchor = streamingElement;
       if (!anchor || !timeline.contains(anchor)) {
-        const responseCards = timeline.querySelectorAll('.response-card');
-        if (responseCards.length > 0) anchor = responseCards[responseCards.length - 1];
+        anchor = currentTurnResponseCard;
       }
       if (anchor && timeline.contains(anchor)) {
         timeline.insertBefore(card, anchor);
@@ -972,6 +983,8 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
         streamingElement.className = 'response-card streaming';
         streamingElement.innerHTML = '<div class="response-card-body"></div><div class="response-card-footer" style="display:flex;justify-content:flex-end;padding:2px 6px;"><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
         timeline.appendChild(streamingElement);
+        // Remember this turn's response card so late reasoning can anchor above it.
+        currentTurnResponseCard = streamingElement;
         scrollToBottom();
       }
       const body = streamingElement.querySelector('.response-card-body');

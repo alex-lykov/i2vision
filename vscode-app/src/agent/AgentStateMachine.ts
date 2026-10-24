@@ -25,7 +25,7 @@
 
 import {detectUserDirectedQuestion} from './UserYieldDetector';
 import { ProviderProfile } from '../providers/ProviderProfile';
-import { TokenBudgetPolicy, CostCapPolicy, UsageSample } from './policies/BudgetPolicies';
+import { TokenBudgetPolicy, CostCapPolicy, RateLimitPolicy, UsageSample } from './policies/BudgetPolicies';
 
 export enum AgentState {
   /** Initial state, waiting for user input */
@@ -1112,6 +1112,7 @@ export class AgentStateMachine {
   // Reads ONLY Layer-B ProviderProfile data; never branches on provider name.
   private _tokenBudget?: TokenBudgetPolicy;
   private _costCap?: CostCapPolicy;
+  private _rateLimit?: RateLimitPolicy;
   private _spentUsd = 0;
 
   constructor() {
@@ -1183,6 +1184,18 @@ export class AgentStateMachine {
   attachBudgetPolicies(profile: ProviderProfile, budgetUsd: number): void {
     this._tokenBudget = new TokenBudgetPolicy(profile);
     this._costCap = new CostCapPolicy(budgetUsd, profile);
+    this._rateLimit = new RateLimitPolicy(30);
+  }
+
+  /**
+   * Gate a request against the provider's RPM ceiling.
+   * Returns true when the request may be issued now; when false, `msUntilAllowed`
+   * tells the caller how long to wait before retrying.
+   */
+  tryAcquireRateLimit(now: number = Date.now()): { allowed: boolean; msUntilAllowed: number } {
+    if (!this._rateLimit) return { allowed: true, msUntilAllowed: 0 };
+    const allowed = this._rateLimit.allowRequest(now);
+    return { allowed, msUntilAllowed: allowed ? 0 : this._rateLimit.msUntilAllowed(now) };
   }
 
   /**

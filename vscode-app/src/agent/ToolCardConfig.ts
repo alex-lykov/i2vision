@@ -176,6 +176,21 @@ export const DEFAULT_TOOL_CARD_CONFIG: ToolCardConfig = {
             showDuration: true,
             collapseOnSuccess: true
         },
+        // Web search card — reflects server-side web search calls.
+        // Covers the generic web_search tool and the FreeDeepSeek provider's
+        // `search` option (mapped to deepseek-chat-search / deepseek-reasoner-search).
+        'web_search': {
+            maxLines: 30,
+            maxChars: 4000,
+            foldThreshold: 8,
+            foldDefault: 'expanded',   // Search results are the point — show them
+            format: 'markdown',
+            showLineNumbers: false,
+            syntaxHighlight: false,
+            showArgs: true,            // Show the query
+            showDuration: true,
+            collapseOnSuccess: false
+        },
         'get_file_context': {
             maxLines: 30,
             maxChars: 8000,

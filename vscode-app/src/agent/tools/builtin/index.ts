@@ -9,3 +9,4 @@ export { gitTools } from './GitTools';
 export { terminalTools } from './TerminalTools';
 export { editTools } from './EditTools';
 export { buildTools } from './BuildTools';
+export { webSearchTools, webSearchTool } from './WebSearchTool';

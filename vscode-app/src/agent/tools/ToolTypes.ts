@@ -4,7 +4,7 @@ import { TerminalManager } from '../TerminalManager';
 /**
  * Tool categories for organization and filtering
  */
-export type ToolCategory = 'file' | 'git' | 'build' | 'terminal' | 'edit';
+export type ToolCategory = 'file' | 'git' | 'build' | 'terminal' | 'edit' | 'search';
 
 /**
  * UI metadata for tool categories
@@ -23,7 +23,8 @@ export const CATEGORY_ICONS: Record<ToolCategory, CategoryUiConfig> = {
   git: { icon: 'git-commit', displayName: 'Git Operations', color: 'purple' },
   build: { icon: 'gear', displayName: 'Build & Compile', color: 'orange' },
   terminal: { icon: 'terminal', displayName: 'Terminal', color: 'green' },
-  edit: { icon: 'edit', displayName: 'Edit Operations', color: 'yellow' }
+  edit: { icon: 'edit', displayName: 'Edit Operations', color: 'yellow' },
+  search: { icon: 'search', displayName: 'Web Search', color: 'blue' }
 };
 
 /**

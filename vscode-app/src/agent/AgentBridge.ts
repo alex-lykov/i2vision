@@ -790,6 +790,47 @@ export class AgentBridge {
     return this.llmAdapter.extractReasoning(text);
   }
 
+  // ---- DSML streaming gate ----
+  // DeepSeek emits tool calls as a DSML block (<｜｜DSML｜｜ calls> ... </｜｜DSML｜｜ calls>).
+  // While inside that block the model can degenerate into emitting runs of empty
+  // </｜｜DSML｜｜> close tags (a tokenizer repetition loop). Those chunks must never
+  // reach the webview or the conversation history. These helpers track block
+  // depth and strip DSML tag filler from text before it is forwarded.
+  private _dsmlSuppress = false;
+  private _dsmlBuf = '';
+  private _dsmlFillerChunks = 0;
+
+  private _trackDsml(text: string): void {
+    // Maintain a small rolling window so we can detect open/close tags that
+    // straddle chunk boundaries.
+    this._dsmlBuf = (this._dsmlBuf + text).slice(-64);
+    const openRe = /<\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*(?:calls|invoke)\b/i;
+    const closeCallsRe = /<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*calls>/i;
+    const closeInvokeRe = /<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*invoke>/i;
+    if (openRe.test(this._dsmlBuf)) this._dsmlSuppress = true;
+    if (closeCallsRe.test(this._dsmlBuf) || closeInvokeRe.test(this._dsmlBuf)) {
+      // Keep suppression on; the parser still needs the buffered raw text. A
+      // fresh open tag will re-arm it. We only release when the model produces
+      // a non-tag character run after the close (handled by _stripDsml).
+    }
+  }
+
+  private _stripDsml(text: string): string {
+    // Remove whole DSML blocks, then any stray/partial DSML tags or delimiter
+    // runs. Return '' when nothing but tag filler remains so callers can skip
+    // emitting an empty chunk.
+    let s = text;
+    s = s.replace(/<\uFF5C\uFF5CDSML\uFF5C\uFF5C[\s\S]*?<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*calls>/gi, '');
+    s = s.replace(/<\uFF5C\uFF5CDSML\uFF5C\uFF5C[\s\S]*?<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*invoke>/gi, '');
+    s = s.replace(/<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C[^>]*>/gi, '');
+    s = s.replace(/<\uFF5C\uFF5CDSML\uFF5C\uFF5C[^>]*>/gi, '');
+    s = s.replace(/\uFF5C\uFF5CDSML\uFF5C\uFF5C/gi, '');
+    // Collapse leftover whitespace-only filler.
+    if (s.trim().length === 0) return '';
+    return s;
+  }
+
+
   private extractFinalResponse(text: string): string {
     return this.llmAdapter.extractFinalResponse(text);
   }
@@ -1561,6 +1602,23 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               gotAnything = true;
               responseText += chunk.text;
               textBuffer.push(chunk.text);
+              // DSML-aware streaming gate: track whether we are inside a DSML
+              // block so raw tag filler (</｜｜DSML｜｜>, <｜｜DSML｜｜ invoke> ...) is
+              // never forwarded to the webview. See _dsmlDepth/_dsmlFillerRun.
+              this._trackDsml(chunk.text);
+              // EARLY-ABORT: if the outer DSML close tag has already been seen and
+              // the model is now just re-emitting close-tag filler (tokenizer
+              // repetition loop), stop reading the upstream stream immediately.
+              // The buffered responseText already contains the real invoke blocks.
+              if (this._dsmlSuppress && this._stripDsml(chunk.text).length === 0) {
+                this._dsmlFillerChunks = (this._dsmlFillerChunks || 0) + 1;
+                if (this._dsmlFillerChunks >= 12) {
+                  this.log('DSML filler repetition detected — aborting upstream stream early');
+                  break;
+                }
+              } else {
+                this._dsmlFillerChunks = 0;
+              }
               
               // Capture reasoning before tool calls
               if (!reasoningCaptured && !toolCallDetected) {
@@ -1576,7 +1634,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                   }
                   if (beforeToolCall) {
                     textAlreadyStreamed = true;
-                    yield { type: 'text', text: beforeToolCall, timestamp: Date.now() };
+                    const clean = this._stripDsml(beforeToolCall);
+                    if (clean) yield { type: 'text', text: clean, timestamp: Date.now() };
                   }
                   streamBuffer = '';
                 } else if (streamBuffer.length > 20) {
@@ -1585,7 +1644,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                   streamBuffer = streamBuffer.substring(safeLength);
                   if (textToStream) {
                     textAlreadyStreamed = true;
-                    yield { type: 'text', text: textToStream, timestamp: Date.now() };
+                    // Suppress tag filler while inside a DSML block.
+                    if (!this._dsmlSuppress) {
+                      const clean = this._stripDsml(textToStream);
+                      if (clean) yield { type: 'text', text: clean, timestamp: Date.now() };
+                    }
                   }
                 }
               }

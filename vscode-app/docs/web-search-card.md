@@ -1,6 +1,6 @@
 # Web Search Card — Design & Implementation Doc
 
-Status: **proposal / to-follow before coding**
+Status: **IMPLEMENTED** (2026-10-25) — synthetic `web_search` card wired end-to-end. See §8 for the as-built design.
 
 ## 1. Goal
 
@@ -108,6 +108,78 @@ If the proxy returns references/citations in the stream (e.g. `references`, `cit
 
 - Unit: `resolveProxyAlias` search branches (already covered by provider tests).
 - Unit: synthetic emit called when `search_enabled=true`, NOT called when false.
+
+## 8. Implementation (as-built)
+
+> Status: **done**. Differs from the proposal where noted. The provider does
+> **not** hold a webview/formatter reference — routing happens in the bridge's
+> chunk drain loop, and the provider only annotates its terminal stream chunk.
+
+### 8.1 Registry + card config (steps 3–4 — already in place)
+
+- `vscode-app/src/agent/tools/builtin/WebSearchTool.ts` — display/metadata-only
+  `ToolDefinition` named `web_search`, `category: 'search'`, no-op handler.
+- Registered once in `AgentBridge` via `this.toolRegistry.registerAll(webSearchTools)`.
+- `ToolCardConfig.ts` `'web_search'` entry: markdown, expanded, `showArgs: true`
+  (renders the query), `showDuration: true`.
+- Note: there is **no** `CATEGORY_ICONS` map in this codebase; the category icon
+  comes from the tool's `category` via `ToolCardFormatter`, so the plan's
+  `CATEGORY_ICONS ('web')` sub-task was moot.
+
+### 8.2 Provider: parse sources + expose on terminal chunk (steps 5–7)
+
+`FreeDeepSeekProvider.streamResponse`:
+- New `sources: Array<{title?,url?,snippet?}>` accumulator.
+- On each SSE chunk, harvest `chunk.references || chunk.citations ||
+  chunk.choices[0].references || chunk.choices[0].citations` into `sources`
+  (accepts both field names + both nesting shapes).
+- Terminal chunk now carries `sources` when non-empty.
+- `callAPI` also has an optional `onActivity` wrapper (fires start/end when the
+  caller supplies a callback); **the bridge currently does not supply it** — the
+  working path is the terminal-chunk `sources` annotation below. The wrapper is
+  retained for providers/callers that want callback-style activity.
+
+### 8.3 Activity type (step 10)
+
+`AgentBridge.ts` `AgentChunk` union:
+- `tool_call_started` gains `synthetic?: boolean`.
+- `tool_call_completed` gains `synthetic?: boolean; sources?: Array<{title?,url?,snippet?}>`.
+
+### 8.4 Bridge routing (step 9)
+
+`AgentBridge.processStreaming` drain loop — on the terminal chunk (`chunk.done`),
+when `this.config.model.searchEnabled` is true, it yields a synthetic pair:
+1. `tool_call_started` `{ toolName: 'web_search', args: { query }, synthetic: true }`
+2. `tool_call_completed` `{ toolName: 'web_search', result, synthetic: true, sources }`
+
+`result` is a markdown list built from `sources`, or the fallback string when
+`sources` is empty. The query is derived from the last `user` message (first 200
+chars). `AgentTabManager` already maps these chunk types to `tool_start` /
+`tool_complete` webview messages, so the card renders with no consumer change.
+
+### 8.5 Adapter/CLI threading (step 8)
+
+`onActivity` is threaded `LLMAdapterConfig → AgentBridge.LLMAdapter.callLLM(Streaming)
+→ cliIntegration.callLLM options → LLMOptions.onActivity`. It is currently only
+consumed by the provider's optional wrapper (8.2); harmless when unused.
+
+### 8.6 Fallback text (verbatim)
+
+When `search_enabled` is true but the proxy returns no citations (the observed
+default), the card result is:
+
+```
+Web search enabled (server-side) — no structured citations returned by proxy.
+```
+
+Real sources render as `- <title>: <url> — <snippet>` lines when the proxy
+supplies a references/citations field.
+
+### 8.7 Verification
+
+- `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` → clean.
+- Runtime (step 12) still needs a manual toggle-search + send-query check to
+  confirm the card appears and the fallback/sources text is correct.
 - Integration: FreeDeepSeek stream with search → exactly one `web_search` card with query + references.
 - Regression: no search → no card; other tool cards unaffected.
 

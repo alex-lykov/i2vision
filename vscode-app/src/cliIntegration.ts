@@ -71,6 +71,18 @@ export interface LLMOptions {
   user?: string;
   onToken?: (token: string) => void;
   onReasoning?: (token: string) => void;
+  /**
+   * Synthetic tool activity (e.g. server-side web_search). Emitted by providers
+   * that perform work the client cannot see as a discrete tool call. Forwarded
+   * untouched to the provider's request options.
+   */
+  onActivity?: (evt: {
+    phase: 'start' | 'end';
+    tool?: string;
+    query?: string;
+    sources?: Array<{ title?: string; url?: string; snippet?: string }>;
+    fallback?: string;
+  }) => void;
 }
 
 export interface LLMToolCall {
@@ -751,6 +763,7 @@ export class CLI {
         timeoutSeconds: options?.timeoutSeconds,
         onToken: options?.onToken,
         onReasoning: options?.onReasoning,
+        onActivity: options?.onActivity,
         tools: tools
       });
 

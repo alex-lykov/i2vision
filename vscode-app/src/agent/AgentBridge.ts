@@ -150,8 +150,8 @@ export type AgentChunk =
   | { type: 'reasoning'; reasoning: string; timestamp: number }
   | { type: 'thinkingChunk'; text: string; timestamp: number }
   | { type: 'thinkingComplete'; timestamp: number }
-  | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number }
-  | { type: 'tool_call_completed'; toolName: string; result: string; timestamp: number }
+  | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number; synthetic?: boolean }
+  | { type: 'tool_call_completed'; toolName: string; result: string; timestamp: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'text'; text: string; timestamp: number }
   | { type: 'done'; outcome: 'success' | 'error'; timestamp: number; iterations?: number; durationMs?: number; tokenUsage?: { prompt: number; completion: number; total: number } }
   | { type: 'iteration_complete'; iteration: number; timestamp: number }
@@ -1606,7 +1606,42 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 }
               }
             }
-            if (chunk.done) break;
+            if (chunk.done) {
+              // Synthetic web_search card: the proxy performs search server-side,
+              // so there is no client tool call to render. When search is enabled,
+              // surface a web_search card — with real sources if the proxy attached
+              // any, otherwise a truthful fallback (the observed default).
+              if (this.config.model.searchEnabled) {
+                const sources = Array.isArray((chunk as any).sources) ? (chunk as any).sources : [];
+                const query = (() => {
+                  for (let mi = messages.length - 1; mi >= 0; mi--) {
+                    const m: any = messages[mi];
+                    if (m?.role === 'user' && typeof m.content === 'string') return m.content.slice(0, 200);
+                  }
+                  return undefined;
+                })();
+                const startedAt = Date.now();
+                yield {
+                  type: 'tool_call_started',
+                  toolName: 'web_search',
+                  args: query ? { query } : {},
+                  timestamp: startedAt,
+                  synthetic: true,
+                } as AgentChunk;
+                const resultText = sources.length > 0
+                  ? sources.map((s: any) => `- ${s.title ? s.title + ': ' : ''}${s.url || ''}${s.snippet ? ' — ' + s.snippet : ''}`).join('\n')
+                  : 'Web search enabled (server-side) — no structured citations returned by proxy.';
+                yield {
+                  type: 'tool_call_completed',
+                  toolName: 'web_search',
+                  result: resultText,
+                  timestamp: Date.now(),
+                  synthetic: true,
+                  sources,
+                } as AgentChunk;
+              }
+              break;
+            }
           }
 
           // Emit thinkingComplete if reasoning was streamed

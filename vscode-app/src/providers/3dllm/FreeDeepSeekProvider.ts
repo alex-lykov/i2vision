@@ -263,7 +263,40 @@ export class FreeDeepSeekProvider implements LLMProvider {
               return this.toResponse(text, alias, reasoning, json.usage);
             }
 
-            return this.streamResponse(response, alias);
+            const innerStream = this.streamResponse(response, alias);
+
+            // Synthetic web_search activity: the proxy performs search
+            // server-side, so there is no client tool call to render. Emit a
+            // start/end pair around the stream so the web_search card can show
+            // the query and any returned sources (with a truthful fallback when
+            // the proxy returns none).
+            const searchEnabled = body.search_enabled === true;
+            const onActivity = reqOpts.onActivity as
+              | ((evt: { phase: 'start' | 'end'; query?: string; sources?: Array<{ title?: string; url?: string; snippet?: string }>; fallback?: string }) => void)
+              | undefined;
+            if (!searchEnabled || typeof onActivity !== 'function') {
+              return innerStream;
+            }
+            const lastUser = [...messages].reverse().find((m: any) => m.role === 'user');
+            const query = typeof lastUser?.content === 'string' ? lastUser.content.slice(0, 500) : undefined;
+            const provider = this;
+            return (async function* () {
+              onActivity({ phase: 'start', query });
+              let sources: Array<{ title?: string; url?: string; snippet?: string }> | undefined;
+              try {
+                for await (const chunk of innerStream) {
+                  if (chunk && chunk.done && Array.isArray(chunk.sources)) {
+                    sources = chunk.sources;
+                  }
+                  yield chunk;
+                }
+              } finally {
+                const fallback = sources && sources.length > 0
+                  ? undefined
+                  : `Web search enabled (alias=${alias}) — no structured citations returned by proxy.`;
+                onActivity({ phase: 'end', query, sources, fallback });
+              }
+            })();
           },
           'FreeDeepSeek',
           context,
@@ -298,6 +331,9 @@ export class FreeDeepSeekProvider implements LLMProvider {
     let fullContent = '';
     let fullReasoning = '';
     let usage: any = undefined;
+    // Server-side web search: the proxy MAY attach references/citations to a
+    // chunk. Collect them; empty if the proxy returns none (observed case).
+    const sources: Array<{ title?: string; url?: string; snippet?: string }> = [];
 
     // Streamed tool calls arrive as OpenAI-style deltas keyed by `index`.
     const toolCallAcc = new Map<number, { id: string; name: string; arguments: string }>();
@@ -349,6 +385,19 @@ export class FreeDeepSeekProvider implements LLMProvider {
               completionTokens: chunk.usage.completion_tokens || 0,
               totalTokens: chunk.usage.total_tokens || 0,
             };
+          }
+          // Harvest references/citations if the proxy supplies them. Accept
+          // both top-level and choices[0] shapes, and both field names.
+          const refs = chunk.references || chunk.citations || chunk.choices?.[0]?.references || chunk.choices?.[0]?.citations;
+          if (Array.isArray(refs)) {
+            for (const r of refs) {
+              if (!r) continue;
+              sources.push({
+                title: r.title || r.name || undefined,
+                url: r.url || r.link || r.href || undefined,
+                snippet: r.snippet || r.text || r.content || undefined,
+              });
+            }
           }
         } catch (e) {
           // ignore malformed SSE line
@@ -421,6 +470,7 @@ export class FreeDeepSeekProvider implements LLMProvider {
       tokenUsage: usage
         ? { prompt: usage.promptTokens, completion: usage.completionTokens }
         : undefined,
+      sources: sources.length > 0 ? sources : undefined,
     };
   }
 

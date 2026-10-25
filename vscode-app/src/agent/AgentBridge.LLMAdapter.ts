@@ -154,7 +154,8 @@ export class LLMAdapter {
       thinking_enabled: config.thinkingEnabled,
       search_enabled: config.searchEnabled,
       user: config.user,
-      timeoutSeconds: config.timeoutSeconds
+      timeoutSeconds: config.timeoutSeconds,
+      onActivity: (config as any).onActivity
     }, tools, false, config.provider);
     if (Symbol.asyncIterator in result) throw new Error('Expected non-streaming response but got streaming generator');
     return result as LLMResponse;
@@ -176,7 +177,8 @@ export class LLMAdapter {
       user: config.user,
       timeoutSeconds: config.timeoutSeconds,
       onToken: (config as any).onToken,
-      onReasoning: (config as any).onReasoning
+      onReasoning: (config as any).onReasoning,
+      onActivity: (config as any).onActivity
     }, tools, true, config.provider);
   }
 

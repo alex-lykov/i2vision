@@ -99,7 +99,13 @@ export const fileTools: ToolDefinition[] = [
         }
 
         // Apply offset/limit if specified
-        const lines = content.split('\n');
+        let lines = content.split('\n');
+        // A trailing newline yields a phantom empty final element; drop it so
+        // totalLines reflects the real line count and we don't emit a bogus
+        // empty numbered line at EOF.
+        if (lines.length > 1 && lines[lines.length - 1] === '') {
+          lines = lines.slice(0, -1);
+        }
         const totalLines = lines.length;
         const startIdx = offset !== undefined ? Math.max(0, offset - 1) : 0;
         const requested = limit !== undefined && limit > 0 ? limit : READ_FILE_DEFAULT_LINES;
@@ -117,6 +123,10 @@ export const fileTools: ToolDefinition[] = [
 
         let body = numberedLines.join('\n');
 
+        // Track exactly how many numbered lines survive the char budget so
+        // the truncation footer/offset math is accurate (no re-splitting).
+        let emittedLines = sliced.length;
+
         // Character-level cap: cut at the last newline within budget so a
         // line is never split from its number.
         let charTruncated = false;
@@ -124,11 +134,12 @@ export const fileTools: ToolDefinition[] = [
           const cut = body.lastIndexOf('\n', READ_FILE_MAX_CHARS);
           body = body.slice(0, cut === -1 ? READ_FILE_MAX_CHARS : cut);
           charTruncated = true;
+          // Number of complete numbered lines kept == count of '\n' + 1.
+          emittedLines = body.split('\n').length;
         }
-        
-        const shownEnd = charTruncated
-          ? startIdx + body.split('\n').length
-          : endIdx;
+
+        // Last source line actually shown (1-based, inclusive).
+        const shownEnd = startIdx + emittedLines;
 
         if (shownEnd >= totalLines && !charTruncated) {
           return { result: body };
@@ -166,11 +177,21 @@ export const fileTools: ToolDefinition[] = [
     },
     async handler(args, ctx) {
       const filePath = ctx.resolvePath(args.path);
-      let content = args.content;
-      if (!content && args.content_b64) {
-        content = Buffer.from(args.content_b64, 'base64').toString('utf-8');
-      }
-      if (!content) {
+
+      // Resolve content: prefer explicit `content` (including empty string,
+      // which is a valid request to write/truncate to an empty file). Only
+      // fall back to `content_b64` when `content` is entirely absent.
+      let content: string;
+      if (typeof args.content === 'string') {
+        content = args.content;
+      } else if (typeof args.content_b64 === 'string') {
+        // Reject malformed base64 instead of silently decoding garbage.
+        const b64 = args.content_b64.replace(/\s+/g, '');
+        if (b64.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(b64)) {
+          return { result: '', error: 'Invalid content_b64: not valid base64 encoding' };
+        }
+        content = Buffer.from(b64, 'base64').toString('utf-8');
+      } else {
         return { result: '', error: 'Either "content" or "content_b64" is required' };
       }
       
@@ -233,7 +254,8 @@ export const fileTools: ToolDefinition[] = [
 
       // Format detailed results with line numbers and snippets
       const formatResult = (result: any): string => {
-        const relativePath = result.path.replace(ctx.workspaceRoot, '').replace(/^[/\\]/, '');
+        const rawPath = typeof result.path === 'string' ? result.path : String(result.path ?? '(unknown)');
+        const relativePath = rawPath.replace(ctx.workspaceRoot, '').replace(/^[/\\]/, '');
         let output = `📄 ${relativePath}`;
         if (result.matchedByName) {
           output += ' (name match)';
@@ -245,10 +267,13 @@ export const fileTools: ToolDefinition[] = [
           const snippetCount = Math.min(result.matches.length, MAX_SNIPPETS_PER_FILE);
           for (let i = 0; i < snippetCount; i++) {
             const match = result.matches[i];
-            const truncatedText = match.text.length > MAX_SNIPPET_LENGTH
-              ? match.text.substring(0, MAX_SNIPPET_LENGTH) + '...'
-              : match.text;
-            output += `\n  L${match.line}: ${truncatedText}`;
+            // `text` is not guaranteed (name-only or column-only matches);
+            // guard so the formatter never throws on undefined.
+            const text = typeof match?.text === 'string' ? match.text : '';
+            const truncatedText = text.length > MAX_SNIPPET_LENGTH
+              ? text.substring(0, MAX_SNIPPET_LENGTH) + '...'
+              : text;
+            output += `\n  L${match?.line ?? '?'}: ${truncatedText}`;
           }
           if (result.matches.length > MAX_SNIPPETS_PER_FILE) {
             output += `\n  +${result.matches.length - MAX_SNIPPETS_PER_FILE} more`;

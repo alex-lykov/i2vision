@@ -33,7 +33,8 @@ import {
   terminalTools,
   ToolConfigLoader,
   ToolRegistry,
-  VslfcLayer
+  VslfcLayer,
+  webSearchTools
 } from './tools';
 
 /**
@@ -319,6 +320,11 @@ export class AgentBridge {
   private _lastToolResultLength: number = 0;
   
   private static readonly MAX_TOOL_RESULT_LENGTH = 2000;
+  // read_file needs a much larger cap: 2000 chars = ~47 lines, which truncates
+  // nearly every real source file and starves the model (causing repeated
+  // identical read_file calls that never advance). 32000 chars ≈ 800 lines —
+  // enough for a full file at the 64k-token budget.
+  private static readonly MAX_READ_FILE_RESULT_LENGTH = 32000;
   private static readonly MAX_LIST_FILES_RESULTS = 100;
   private static readonly MAX_APPLY_EDITS = 50;
   private static readonly MAX_SEARCH_ITERATIONS = 3; // Max iterations searching for same pattern
@@ -450,6 +456,9 @@ export class AgentBridge {
     this.toolRegistry.registerAll(terminalTools);
     this.toolRegistry.registerAll(editTools);
     this.toolRegistry.registerAll(buildTools);
+    // web_search: server-side search is surfaced synthetically by the provider
+    // (see docs/web-search-card.md). Registered for metadata + card rendering.
+    this.toolRegistry.registerAll(webSearchTools);
     
     this.log(`Tool registry initialized with ${this.toolRegistry.getToolNames().length} tools: ${this.toolRegistry.getToolNames().join(', ')}`);
     
@@ -2497,7 +2506,27 @@ Do NOT call ${loopTool} again with similar arguments.`;
         
         // CRITICAL: Add tool result to conversation history so model sees it
         if (toolResult && !toolResult.error) {
-          const resultContent = toolResult.result.substring(0, AgentBridge.MAX_TOOL_RESULT_LENGTH);
+          // FIX: read_file needs a much larger cap than other tools. The default
+          // MAX_TOOL_RESULT_LENGTH (2000) truncates every file to its first ~47
+          // lines, which starves the model and causes an infinite exploration
+          // loop (see session 2026-10-25: 10x read_file on FreeDeepSeekProvider.ts
+          // returning identical 2000-char prefix each time).
+          const capForTool = toolCall.name === 'read_file'
+            ? AgentBridge.MAX_READ_FILE_RESULT_LENGTH
+            : AgentBridge.MAX_TOOL_RESULT_LENGTH;
+          const fullLen = toolResult.result.length;
+          let resultContent: string;
+          if (fullLen > capForTool) {
+            // Explicit truncation marker so the model knows it can request a
+            // narrower range instead of re-issuing the same call.
+            resultContent =
+              toolResult.result.substring(0, capForTool) +
+              `\n\n[TRUNCATED: showing ${capForTool} of ${fullLen} chars. ` +
+              `Call read_file with offset/limit to read the rest.]`;
+            this.log(`Tool result TRUNCATED for ${toolCall.name}: ${fullLen} → ${capForTool} chars (marker appended)`);
+          } else {
+            resultContent = toolResult.result;
+          }
           messages.push({
             role: 'tool',
             content: resultContent,

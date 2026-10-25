@@ -415,7 +415,19 @@ function validateConstraints(toolCalls: Array<{ toolName: string; args: Record<s
       const command = args.command || '';
       safetyFlags.runsExternalProcess = true;
 
-      if (command.includes('rm -rf') || command.includes('del /F') || command.includes('format')) {
+      // Detect genuinely destructive commands. Previously `command.includes('format')`
+      // false-positived on any URL query (e.g. `curl "...?format=3"`), blocking
+      // all network reads. Match `format` only as an actual command token
+      // (start-of-line or after a shell separator), and cover rm -rf/-fr variants
+      // plus case-insensitive Windows del.
+      const destructivePatterns: RegExp[] = [
+        /(^|[;&|]\s*)rm\s+-[a-z]*r[a-z]*f/i,   // rm -rf, rm -fr, rm -Rf
+        /(^|[;&|]\s*)del\s+\/f/i,             // Windows del /F
+        /(^|[;&|]\s*)del\s+\/s/i,             // Windows del /S
+        /(^|[;&|]\s*)format\s+[a-z]:/i,       // Windows FORMAT C:  (not ?format=3)
+        /(^|[;&|]\s*)mkfs(\.|\s)/i,          // mkfs / mkfs.ext4
+      ];
+      if (destructivePatterns.some((re) => re.test(command))) {
         violations.push(`Destructive command blocked: ${command}`);
         safetyFlags.isDestructive = true;
         safetyFlags.requiresConfirmation = true;

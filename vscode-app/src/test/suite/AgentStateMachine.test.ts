@@ -418,6 +418,28 @@ suite('AgentStateMachine', () => {
       assert.strictEqual(validation.safetyFlags.isDestructive, true);
     });
 
+    test('should NOT block network reads whose URL contains ?format=', () => {
+      // Regression: `command.includes('format')` used to flag any URL query
+      // (e.g. `curl "...?format=3"`) as destructive, starving the agent.
+      for (const command of [
+        'curl -s "https://wttr.in/Brussels?format=3"',
+        'curl https://wttr.in/Brussels?format=3',
+        'powershell -Command "(Invoke-RestMethod -Uri \'https://wttr.in/Brussels?format=3\')"',
+      ]) {
+        const validation = stateMachine.validateConstraints([{ toolName: 'run_terminal', args: { command } }]);
+        assert.strictEqual(validation.passed, true, `should allow: ${command}`);
+        assert.strictEqual(validation.violations.length, 0, `no violations for: ${command}`);
+      }
+    });
+
+    test('should still block a real disk-format command', () => {
+      const validation = stateMachine.validateConstraints([
+        { toolName: 'run_terminal', args: { command: 'format C: /fs:ntfs' } },
+      ]);
+      assert.strictEqual(validation.passed, false);
+      assert.ok(validation.violations.some(v => v.includes('Destructive command blocked')));
+    });
+
     test('should detect excessive edits', () => {
       const toolCalls = [
         { 

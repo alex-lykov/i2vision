@@ -168,13 +168,19 @@ export class ContextMeter {
   ): void {
     this.provider = provider;
     this.modelId = modelId;
-    this.contextLength = contextLength;
     this.customLimits = customLimits;
 
     const baseLimits = DEFAULT_LIMITS[provider] || DEFAULT_LIMITS.ollama;
+    // Resolve effective context window: provider table wins over a stale
+    // caller default (e.g. 8192) unless an explicit custom limit is given.
+    const providerContext = baseLimits.maxContextTokens;
+    const resolvedContext =
+      customLimits?.maxContextTokens ??
+      (providerContext && providerContext > 0 ? providerContext : contextLength);
+    this.contextLength = resolvedContext;
     this.limits = {
       ...baseLimits,
-      maxContextTokens: contextLength,
+      maxContextTokens: resolvedContext,
       ...customLimits,
     };
 
@@ -290,7 +296,9 @@ export class ContextMeter {
     // Token calculations
     const tokenUsed = this.currentTokens.total || 0;
     const tokenTotal = this.contextLength;
-    const tokenPercentage = tokenTotal > 0 ? (tokenUsed / tokenTotal) * 100 : 0;
+    const rawPercentage = tokenTotal > 0 ? (tokenUsed / tokenTotal) * 100 : 0;
+    // Clamp so the UI never renders values like 106.6%.
+    const tokenPercentage = Math.min(100, Math.max(0, rawPercentage));
     const tokenRemaining = Math.max(0, tokenTotal - tokenUsed);
 
     // Message calculations

@@ -153,7 +153,7 @@ export type AgentChunk =
   | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number; synthetic?: boolean }
   | { type: 'tool_call_completed'; toolName: string; result: string; timestamp: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'text'; text: string; timestamp: number }
-  | { type: 'done'; outcome: 'success' | 'error'; timestamp: number; iterations?: number; durationMs?: number; tokenUsage?: { prompt: number; completion: number; total: number } }
+  | { type: 'done'; outcome: 'success' | 'error'; timestamp: number; iterations?: number; durationMs?: number; tokenUsage?: { prompt: number; completion: number; total: number }; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'iteration_complete'; iteration: number; timestamp: number }
   | { type: 'token_usage'; tokenUsage: { prompt: number; completion: number; total: number }; timestamp: number }
   | { type: 'error'; error: string; timestamp: number }

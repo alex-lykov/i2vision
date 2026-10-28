@@ -45,6 +45,31 @@
             .copy-card-button:hover { opacity:1; }
             .copy-card-button svg { display:inline-block; width:14px; height:14px; fill:currentColor; stroke:currentColor; pointer-events:none; }
 
+            /* ===== Dedicated web-search card ===== */
+            .search-section { margin: 10px 0; }
+            .search-card {
+                border: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border, #444));
+                border-radius: 6px;
+                padding: 8px 10px;
+                margin: 6px 0;
+                background: var(--vscode-editor-background);
+            }
+            .search-card-header {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                font-weight: 600;
+                margin-bottom: 6px;
+                color: var(--vscode-foreground);
+            }
+            .search-card-icon { font-size: 13px; }
+            .search-card-results { list-style: none; margin: 0; padding: 0; }
+            .search-card-results li { margin: 4px 0; line-height: 1.4; }
+            .search-card-results a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+            .search-card-results a:hover { text-decoration: underline; }
+            .search-card-snippet { font-size: 12px; opacity: .8; margin-top: 2px; }
+            .search-card-empty { opacity: .6; font-style: italic; }
+
             /* Typography */
             h1, h2, h3, h4, h5, h6 {
                 color: var(--vscode-foreground);

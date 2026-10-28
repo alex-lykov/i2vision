@@ -1,6 +1,6 @@
 # FreeDeepSeek Contract — Progress Tracker
 
-Status: **IN PROGRESS** (2026-10-27) — all 6 client edits (C-a/C-b/C-c/C-e/C-f/C-g) applied, `tsc --noEmit` clean; proxy steps (P1–P3) remain external.
+Status: **IN PROGRESS** (2026-10-28) — client edits C-a…C-i applied; **C-j** identified (live SSE parser must forward `sources`) and pending. Proxy steps (P1–P3) remain external. Live webview = `agent-tab.html`.
 
 Plan: [`free-deepseek-contract-migration.md`](./free-deepseek-contract-migration.md)
 
@@ -19,7 +19,10 @@ Plan: [`free-deepseek-contract-migration.md`](./free-deepseek-contract-migration
 | **C-e** | after L437 | Empty-200 guard → typed `session_expired` | ✅ done | manual (expired cookie) |
 | **C-f** | L245–255 | Parse `code` from `errorText` → `err.code` | ✅ done | manual (401) |
 | **C-g** | L220–222 | Mirror alias fallback onto `search_enabled` (parity with L216) | ✅ done | unit |
-| **E2E** | runtime | search + thinking → reasoning deltas, content deltas, terminal `sources` | ⬜ pending | manual |
+| **C-h** | `resources/webview.js` L493–516, L615 | Dedicated `.search-card` renderer (splits `web_search` out of generic tool cards) | ✅ done | manual |
+| **C-i** | `resources/webview-styles.js` L48–71 | `.search-card` / `.search-section` CSS | ✅ done | manual (inert for agent-tab view — see C-j) |
+| **C-j** | `src/cliIntegration.ts` L663–673 | Live SSE parser drops `sources`: forward terminal-frame `sources` into the yielded chunk so `AgentTabManager` case `done` (L451–456) can emit the synthetic `web_search` card | ⬜ pending (client) | tsc + runtime: `.search-card` appears |
+| **E2E** | runtime | search + thinking → reasoning deltas, content deltas, terminal `sources` | ⚠️ blocked | live UI `agent-tab.html` already renders `.search-card` (L1089/L1124); blocked on **C-j** (client parser forwards `sources`) + **P2** (proxy emits `sources`) |
 
 Legend: ⬜ pending ·  in-progress · ✅ done · ⚠️ blocked
 
@@ -64,6 +67,9 @@ vscode-app/src/providers/3dllm/__tests__/FreeDeepSeekProvider.test.ts
 | 2026-10-27 | Request `model:"deepseek-chat"` | Real logical model is `deepseek-v4.1-flash` (L34); alias is derived. |
 | 2026-10-27 | Plan §4 session cache contradicts `session-management.md` | No contradiction — proxy web-session cache is orthogonal to AgentBridge `SessionManager`. |
 | 2026-10-27 | "~95% implemented" | Stream **response** contract is close; **request** contract, non-stream `sources`, and `err.code` are not. |
+| 2026-10-28 | "Search card invisible = external P2 only" | **Wrong.** `resources/webview.js::renderResponseCard` had **no** dedicated search card — only generic `.tool-call-card`. Added **C-h** (renderer L493–516, injection L615) + **C-i** (styles L48–71). Card renders when `web_search` with `sources` reaches `response.toolCards`; real citations still need external **P2**. |
+| 2026-10-28 | "C-h/C-i in `webview.js` fixed the card" | **Wrong file for the runtime view.** Live agent-tab webview is `resources/agent-tab.html` (inline script); it already special-cases `web_search` in `appendToolCard` L1089–1097 / `updateToolCard` L1124–1148. `webview.js` edits are inert here. |
+| 2026-10-28 | "Card invisible = external P2 only" (again) | **Also wrong.** Live SSE path is `cliIntegration.ts` (log `[SSE-DIAG]` lives only there); its yield L663–673 omits `sources` → `chunk.sources` in `AgentTabManager` is always `undefined` → producer guard L451 never fires. Client fix **C-j** is required regardless of P2. |
 
 ---
 
@@ -71,3 +77,4 @@ vscode-app/src/providers/3dllm/__tests__/FreeDeepSeekProvider.test.ts
 
 - **2026-10-27** — Plan + progress docs created. No code changed yet. All 6 client anchors verified against source.
 - **2026-10-27** — Cross-reference added to `session-management.md` (NullSessionManager section) clarifying that the proxy web-session cache is orthogonal to the AgentBridge `SessionManager`; the DeepSeek ❌ row remains accurate.
+- **2026-10-28** — Re-analysis after runtime test. Verified: live webview = `agent-tab.html` (search-card renderer already present L1089/L1124); producer `AgentTabManager` case `done` (L451–456) and consumers `tool_start`/`tool_complete` (L726–733) match. Root cause of invisible card = `sources` never reaches `AgentTabManager`: the live SSE parser in `cliIntegration.ts` (L663–673) yields no `sources`. Added **C-j**; E2E remains gated on C-j + P2.

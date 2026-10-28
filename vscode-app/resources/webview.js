@@ -490,12 +490,44 @@
             const status = response.error ? 'error' : 'success';
             const statusIcon = response.error ? '❌' : '✓';
             
-            // Build tool cards HTML
+            // Split web_search activity into a dedicated search card
+            const allCards = response.toolCards || [];
+            const searchCards = allCards.filter(function(t) { return t.toolName === 'web_search'; });
+            const genericCards = allCards.filter(function(t) { return t.toolName !== 'web_search'; });
+
+            let searchCardsHtml = '';
+            if (searchCards.length > 0) {
+                searchCardsHtml = '<div class="search-section"><div class="section-header"><span class="section-icon"></span><span class="section-label">Web Search</span></div>';
+                searchCards.forEach(function(s) {
+                    const q = (s.args && s.args.query) || '';
+                    let sources = [];
+                    try {
+                        sources = typeof s.result === 'string' ? JSON.parse(s.result) : (s.sources || s.result || []);
+                    } catch (e) { sources = []; }
+                    if (!Array.isArray(sources)) { sources = []; }
+                    searchCardsHtml += '<div class="search-card">'
+                        + '<div class="search-card-header"><span class="search-card-icon"></span><span>' + escapeHtml(q) + '</span></div>'
+                        + '<ul class="search-card-results">';
+                    sources.forEach(function(src) {
+                        searchCardsHtml += '<li><a href="' + escapeHtml(src.url || '#') + '" target="_blank" rel="noopener noreferrer">'
+                            + escapeHtml(src.title || src.url || 'result') + '</a>'
+                            + (src.snippet ? '<div class="search-card-snippet">' + escapeHtml(src.snippet) + '</div>' : '')
+                            + '</li>';
+                    });
+                    if (sources.length === 0) {
+                        searchCardsHtml += '<li class="search-card-empty">No sources returned</li>';
+                    }
+                    searchCardsHtml += '</ul></div>';
+                });
+                searchCardsHtml += '</div>';
+            }
+
+            // Build generic tool cards HTML
             let toolCardsHtml = '';
-            if (response.toolCards && response.toolCards.length > 0) {
+            if (genericCards.length > 0) {
                 toolCardsHtml = '<div class="tool-section"><div class="section-header"><span class="section-icon">🛠️</span><span class="section-label">Tools Used</span></div><div class="tool-calls-list">';
                 
-                response.toolCards.forEach(function(tool) {
+                genericCards.forEach(function(tool) {
                     const toolStatus = tool.error ? 'error' : 'success';
                     const toolStatusIcon = tool.error ? '✗' : '✓';
                     const argsJson = tool.args ? JSON.stringify(tool.args, null, 2) : '{}';
@@ -580,6 +612,7 @@
                     <div class="response-text-section">
                         <div class="response-text">${formattedText}</div>
                     </div>
+                    ${searchCardsHtml}
                     ${toolCardsHtml}
                 </div>
                 <div class="output-card-footer">

@@ -445,6 +445,15 @@ export class AgentTabManager {
               hasAgentError = true;
               break;
             }
+            // Synthetic web_search card: the proxy performs search server-side, so
+            // there is no discrete tool call. Surface the returned citations as a
+            // web_search tool_start/tool_complete pair (rendered as a search card).
+            if (chunk.sources && Array.isArray(chunk.sources) && chunk.sources.length > 0) {
+              const wsQuery = (tabState.history.filter(m => m.role === 'user').pop() || ({} as any)).content || '';
+              this.sendToWebview({ command: 'tool_start', toolName: 'web_search', args: { query: wsQuery }, timestamp: chunk.timestamp });
+              this.sendToWebview({ command: 'tool_complete', toolName: 'web_search', result: chunk.sources, timestamp: chunk.timestamp });
+              tabState.accumulatedToolCalls.push({ toolName: 'web_search', args: { query: wsQuery }, result: chunk.sources } as any);
+            }
             if (chunk.tokenUsage) {
               // Fallback: if token_usage wasn't emitted, update on done
               tabState.contextMeter.recordTokenUsage({

@@ -1086,6 +1086,16 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
       if (reasoningElement) {
         finalizeReasoning();
       }
+      if (toolName === 'web_search') {
+        const q = (args && args.query) || '';
+        const sc = document.createElement('div');
+        sc.className = 'search-card running';
+        sc.dataset.toolName = 'web_search';
+        sc.style.cssText = 'border:1px solid var(--vscode-panel-border,#444);border-radius:6px;padding:8px 10px;margin:6px 0;background:var(--vscode-editor-background);';
+        sc.innerHTML = '<div style="display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:6px;">&#128269; <span class="search-card-query">' + escapeHtml(q) + '</span> <span class="search-card-status">&#9203;</span></div><ul class="search-card-results" style="list-style:none;margin:0;padding:0;"></ul>';
+        timeline.appendChild(sc);
+        return;
+      }
       const card = document.createElement('div');
       card.innerHTML = createToolCardHTML(toolName, args, null, 0, false, null);
       const cardEl = card.firstElementChild;
@@ -1111,6 +1121,32 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
     }
 
     function updateToolCard(toolName, result) {
+      if (toolName === 'web_search') {
+        const scs = timeline.querySelectorAll('.search-card.running');
+        const target = scs.length ? scs[scs.length - 1] : null;
+        if (target) {
+          target.classList.remove('running');
+          target.classList.add('done');
+          let sources = [];
+          try {
+            sources = typeof result === 'string' ? JSON.parse(result)
+                    : (Array.isArray(result) ? result : (result && result.sources) || []);
+          } catch (e) { sources = []; }
+          if (!Array.isArray(sources)) sources = [];
+          const ul = target.querySelector('.search-card-results');
+          if (ul) {
+            ul.innerHTML = sources.length
+              ? sources.map(function(s) {
+                  return '<li style="margin:4px 0;"><a href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
+                    + (s.snippet ? '<div style="font-size:12px;opacity:.8;margin-top:2px;">' + escapeHtml(s.snippet) + '</div>' : '') + '</li>';
+                }).join('')
+              : '<li style="opacity:.6;font-style:italic;">No sources returned</li>';
+          }
+          const st = target.querySelector('.search-card-status');
+          if (st) st.textContent = '\u2713';
+        }
+        return;
+      }
       const cards = timeline.querySelectorAll('.tool-call-card.running');
       let targetCard = null;
       for (let i = cards.length - 1; i >= 0; i--) {

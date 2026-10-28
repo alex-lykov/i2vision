@@ -217,8 +217,28 @@ export class FreeDeepSeekProvider implements LLMProvider {
             if (thinkingEnabled !== undefined) {
               body.thinking_enabled = thinkingEnabled;
             }
-            if (reqOpts.search !== undefined || reqOpts.search_enabled !== undefined) {
-              body.search_enabled = reqOpts.search ?? reqOpts.search_enabled;
+            // Mirror the alias fallback onto `search_enabled` (parity with the
+            // `thinking_enabled` line above). Without this a `*-search` alias could
+            // be sent with no `search_enabled` field at all.
+            const searchEnabled = reqOpts.search ?? reqOpts.search_enabled ?? /search/i.test(alias);
+            if (searchEnabled !== undefined) {
+              body.search_enabled = searchEnabled;
+            }
+
+            // New contract: explicit capability flags alongside the legacy alias.
+            // The proxy normalizes `options.*` first, falling back to the legacy
+            // `*_enabled` fields and finally the alias, so this is purely additive.
+            body.options = {
+              search: searchEnabled,
+              thinking: thinkingEnabled,
+              vision: (reqOpts as any).vision ?? false,
+            };
+
+            // Reuse one proxy-side web session across continuations/retries.
+            // Absent -> the proxy derives a key from the message prefix.
+            const sessionId = (reqOpts as any).session_id ?? (request as any).sessionId;
+            if (sessionId) {
+              body.session_id = sessionId;
             }
             if (request.tools && request.tools.length > 0) {
               body.tools = request.tools;
@@ -251,8 +271,25 @@ export class FreeDeepSeekProvider implements LLMProvider {
               } else if (response.status === 429) {
                 errorMessage = 'FreeDeepSeek API error: 429 Too Many Requests - rate limited.';
               }
+              // Surface the proxy's structured error code (e.g. `session_expired`)
+              // so callers can react to a stale web session instead of a generic 401.
+              let errorCode: string | undefined;
+              if (errorText) {
+                try {
+                  const parsed = JSON.parse(errorText);
+                  if (parsed && typeof parsed.code === 'string') {
+                    errorCode = parsed.code;
+                  }
+                } catch {
+                  // errorText is not JSON — keep the raw text only.
+                }
+              }
+              if (!errorCode && response.status === 401) {
+                errorCode = 'session_expired';
+              }
               const err: any = new Error(errorMessage + (errorText ? ` - ${errorText}` : ''));
               err.status = response.status;
+              if (errorCode) err.code = errorCode;
               throw err;
             }
 
@@ -260,7 +297,8 @@ export class FreeDeepSeekProvider implements LLMProvider {
               const json: any = await response.json();
               const text = json.choices?.[0]?.message?.content || '';
               const reasoning = json.choices?.[0]?.message?.reasoning_content || '';
-              return this.toResponse(text, alias, reasoning, json.usage);
+              const jsonSources = this.extractSources(json);
+              return this.toResponse(text, alias, reasoning, json.usage, jsonSources);
             }
 
             const innerStream = this.streamResponse(response, alias);
@@ -270,11 +308,11 @@ export class FreeDeepSeekProvider implements LLMProvider {
             // start/end pair around the stream so the web_search card can show
             // the query and any returned sources (with a truthful fallback when
             // the proxy returns none).
-            const searchEnabled = body.search_enabled === true;
+            const searchOn = body.search_enabled === true;
             const onActivity = reqOpts.onActivity as
               | ((evt: { phase: 'start' | 'end'; query?: string; sources?: Array<{ title?: string; url?: string; snippet?: string }>; fallback?: string }) => void)
               | undefined;
-            if (!searchEnabled || typeof onActivity !== 'function') {
+            if (!searchOn || typeof onActivity !== 'function') {
               return innerStream;
             }
             const lastUser = [...messages].reverse().find((m: any) => m.role === 'user');
@@ -461,6 +499,24 @@ export class FreeDeepSeekProvider implements LLMProvider {
       }
     }
 
+    // Empty-200 guard: a stale proxy web session answers 200 with an empty
+    // body. Treat "no text, no reasoning, no tool calls, no sources" as a typed
+    // `session_expired` error so callers can re-authenticate instead of
+    // rendering an empty card.
+    const hasAnyOutput =
+      streamedText ||
+      streamedReasoning ||
+      fullContent.length > 0 ||
+      fullReasoning.length > 0 ||
+      finalToolCalls.length > 0 ||
+      sources.length > 0;
+    if (!hasAnyOutput) {
+      const err: any = new Error('FreeDeepSeek API error: empty response body (likely a stale proxy session).');
+      err.status = 401;
+      err.code = 'session_expired';
+      throw err;
+    }
+
     // Terminal chunk. MUST use camelCase `toolCalls` and MUST NOT be an
     // LLMResponse — that object uses `text`/`tool_calls` and the bridge drain
     // loop would re-append the whole body and drop the tool calls.
@@ -474,7 +530,29 @@ export class FreeDeepSeekProvider implements LLMProvider {
     };
   }
 
-  private toResponse(text: string, model: string, reasoning: string, usage: any): LLMResponse {
+  /** Harvest references/citations from a non-stream JSON body (top-level or choices[0]). */
+  private extractSources(json: any): Array<{ title?: string; url?: string; snippet?: string }> | undefined {
+    const refs = json?.references || json?.citations || json?.choices?.[0]?.references || json?.choices?.[0]?.citations;
+    if (!Array.isArray(refs)) return undefined;
+    const out: Array<{ title?: string; url?: string; snippet?: string }> = [];
+    for (const r of refs) {
+      if (!r) continue;
+      out.push({
+        title: r.title || r.name || undefined,
+        url: r.url || r.link || r.href || undefined,
+        snippet: r.snippet || r.text || r.content || undefined,
+      });
+    }
+    return out.length > 0 ? out : undefined;
+  }
+
+  private toResponse(
+    text: string,
+    model: string,
+    reasoning: string,
+    usage: any,
+    sources?: Array<{ title?: string; url?: string; snippet?: string }>,
+  ): LLMResponse {
     const response: LLMResponse = {
       text,
       model,
@@ -482,6 +560,7 @@ export class FreeDeepSeekProvider implements LLMProvider {
     };
     if (reasoning) response.reasoning = reasoning;
     if (usage) response.usage = usage;
+    if (sources && sources.length > 0) (response as any).sources = sources;
 
     try {
       const extracted = extractToolCallFromText(text);

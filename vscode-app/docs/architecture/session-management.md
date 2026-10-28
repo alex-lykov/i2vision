@@ -40,6 +40,8 @@ Provider-Specific Session Proxy
 - Stateless conversations
 - No session persistence
 
+> **Proxy-side web-session cache (FreeDeepSeek):** the FreeDeepSeek chrome-extension proxy keeps its own web-session cache (`session_id` -> cookie/tab/recent turns), orthogonal to this `SessionManager` interface. The DeepSeek row below stays accurate at the AgentBridge layer. See `free-deepseek-contract-migration.md` section 3.
+
 ## Provider Capabilities
 
 | Provider | Session Management | Context Compaction | Token Tracking |

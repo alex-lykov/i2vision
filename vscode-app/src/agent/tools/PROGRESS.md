@@ -56,6 +56,7 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 | — | Flow defect: question to user did not yield (model kept reasoning) | — | ✅ Fixed this session (`587fcf0`) |
 | — | Deferred legacy prompt path | — | Documented, NOT STARTED |
 | 9 | **Cross-workspace cache leakage on resume** — `loadConversationData` restored `history` + `sessionState` (visitedPaths, searchCache, resolvedDomain, proxySession) with no workspace check; saved record stored only the folder *name* | High | ✅ Fixed this session |
+| 11 | **Silent session rotation destroys model memory** — `syncSession` resets the proxy session at 90/100 messages or ~90% TTL with no event; the agent is then re-fed a lossy reconstruction (`substring(0,50)` per old message, `toolCalls`/`reasoning` dropped, 2000-char cap). Post-reset turn additionally bypasses compaction entirely | High | ⏳ NOT STARTED — see Step 11 |
 | 10 | **`AgentTabManager` is not rebuilt on workspace change** — `historyManager.storageDir` is captured once in the constructor, so a reused singleton keeps writing/reading the *old* project's `.vision-ai/history`. Tier 1 remains unscoped until this is wired to `onDidChangeWorkspaceFolders` | High | ⏳ NOT STARTED — see Step 10 |
 
 ---
@@ -70,6 +71,30 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 - [x] On unverifiable/legacy records, `sessionState.proxySession` and `sessionManagerState` are dropped so the LLM cannot continue another project's server-side history.
 - [x] Documented the three cache tiers and the review checklist in `PROXYAI.md`.
 - [x] Verified: `npx tsc --noEmit` → clean.
+
+### Step 11 — Session-generation continuity across provider rotation ⏳ NOT STARTED
+> **Observed failure.** The proxy sticky session (Tier 3) hit the provider limit; `ProxySessionManager.syncSession()` detected `nearLimit` (>= `maxMessages * 0.9` = 90) and called `resetSession()`, zeroing `proxySession.id / messageCount / history / continuityCounter`. The LLM's native memory was destroyed silently. What it received next was the extension's reconstruction of `tabState.history` via `compactMessages()` — system prompt + last ~52 messages + a summary truncating each older message to `substring(0, 50)` (2000-char total cap), built from `ChatMessage.content` only. Result: the agent re-asked for files it had already read and lost the thread of the active task.
+
+**Root causes**
+
+| # | Cause | Location |
+|---|-------|----------|
+| a | Rotation is silent — no event reaches the webview or the user | `ProxySessionManager.syncSession` L160–171 |
+| b | `proxySession.history` (Tier 3 mirror) and `tabState.history` (Tier 2) maintained independently; reset clears only the former | `recordMessage` L286 vs `AgentTabManager.tabState.history` |
+| c | Compaction is lossy and drops `toolCalls` / `reasoning`, keeping 50–100 chars per old message | `compactMessages` L431–437, `compactMessagesByTokens` L475–486 |
+| d | Compaction summary is transient — never persisted, so loss compounds every turn and is unrecoverable | `compactMessages*` (return value only) |
+| e | Post-reset turn early-returns from `processMessages` **before** compaction, sending the full raw history and bypassing `maxPromptTokens` at the moment the prompt is largest | `processMessages` L374–379 |
+| f | New tab after rotation sets `isFirstUserInput = true`; first input triggers `forceFreshSession` → `resetSession` → full amnesia. `loadConversationData` guards the *resumed* case, not this one | `AgentTabManager` L298–303, `createTab` L244 |
+| g | No session-generation marker; `tabId` reused across rotations and not workspace-scoped; `continuityCounter` zeroed by the reset it should count | `ProxySessionState.continuityCounter` |
+
+**Proposed work**
+- [ ] Add `sessionGeneration: number` to `ProxySessionState`; increment on every `resetSession()`; persist in `AgentSessionState.proxySession`.
+- [ ] On generation change, write a durable compaction summary back into `tabState.history` and save to `.vision-ai/history/{tabId}.json` — loss once, not every turn.
+- [ ] Extend the summary to carry `toolCalls[].toolName`, `args.path`, and the head of `toolCalls[].result`, so file-read provenance survives rotation.
+- [ ] Emit a `session_rotated` webview event with reason (`message_limit` / `age_limit` / `token_limit` / `manual`).
+- [ ] Fix `processMessages` early-return: still run `compactMessages` when `!proxySession.id` (it is exactly when the prompt is largest).
+- [ ] Do not set `isFirstUserInput = true` when `sessionState.proxySession` shows a prior generation — treat as continuation.
+- [ ] Regression test: fill to 90 messages, force rotation, assert the next prompt still contains file paths from turns 1–10.
 
 ### Step 10 — Recreate workspace-bound state on folder change ⏳ NOT STARTED
 > **Remaining gap after Step 9.** Step 9 prevents *restoring* a foreign conversation, but the singleton itself is still bound to the workspace that was open when `AgentTabManager` was constructed (`AgentTabManager.ts` ctor, `const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath`). If the extension process survives a folder switch, `historyManager.storageDir` still points at the old project: new conversations are written to the wrong `.vision-ai/history`, and the new project's own history is invisible.

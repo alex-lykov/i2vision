@@ -26,3 +26,34 @@ The subproject keeps its docs inside `vscode-app/`:
 4. **Verify docs build with the code.** Run the TypeScript check above before committing docs alongside code changes so examples (tool names, paths, config keys) match the real implementation.
 5. **Use relative, forward-slash paths** in examples (`vscode-app/...`) — never absolute Windows paths.
 6. **Commit docs with the change.** Documentation updates belong in the same commit as the code they describe; use clear messages (e.g. `docs: document new apply_edits tool`).
+
+## Code tags
+
+Greppable inline tags connect code to tasks and docs. `search_files` finds them as plain text (no extra tooling needed).
+
+| Tag | Purpose | Example |
+|---|---|---|
+| `@task:TNNN` | link code to `tasks/TNNN-*.md` | `// @task:T4` |
+| `@doc:FILE#anchor` | code that must stay in sync with a doc section | `// @doc:README.md#tool-calling` |
+| `@stage:<name>` | pipeline stage (matches TOOL_CALL_ANALYSIS §1) | `// @stage:validator` |
+| `@symptom:<name>` | link to a known symptom row | `// @symptom:search_files-INVALID_ARGS` |
+| `@anchor:<name>` | stable handle for a non-obvious location (replaces `L2535`-style refs) | `// @anchor:result-compression` |
+| `@verify:YYYY-MM-DD` | last re-verified date (analysis docs) | `// @verify:2026-10-18` |
+
+Rules:
+- Add `@task:TNNN` at every code touch point when a task starts; remove it at close or convert to `@anchor:` if the location is long-lived.
+- `@doc:` is mandatory where code implements behaviour described in README/changelog.
+- Replace line-number refs (`File.ts L2535`) with `@anchor:` — lines rot, anchors don't.
+- Refresh `@verify:` when re-checking an analysis doc.
+
+Use `search_files("@task:T4")`, `search_files("@stage:validator")`, `search_files("@doc:README.md")` to slice the codebase.
+
+## Task lifecycle
+
+The tracker lives in `vscode-app/tasks/` (tasks-as-code + append-only journal). See `tasks/README.md` for the full procedure and Definition of Done.
+
+- **Start** — copy `tasks/_template.md` to `tasks/TNNN-slug.md`, fill frontmatter, add `@task:TNNN` in code.
+- **Checkpoint** — bump `progress:`, prepend a `## Log` entry, keep tags, commit `wip(TNNN): ...`.
+- **Close** — run the Definition of Done: remove `@task:` tags, verify `@doc:` anchors, update `README.md` and `changelog.md`, set `status: done`, `git mv` to `tasks/done/`, prepend `journal.md`, update `progress.md`, run `npm run sync:check` + `tsc --noEmit`, commit `feat(TNNN): ...`.
+- **Never** mark a task done with a failing `sync:check` or `tsc`.
+- **Never** rewrite history in `journal.md` or past changelog sections — append only.

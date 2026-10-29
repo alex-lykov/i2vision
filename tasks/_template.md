@@ -10,6 +10,8 @@ docs:
 tags:
   - "@task:TNNN"
 created: YYYY-MM-DD
+commits: []              # append SHAs at close
+# closed: YYYY-MM-DD     # uncomment when status: done
 ---
 
 ## Goal

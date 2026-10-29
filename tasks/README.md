@@ -36,6 +36,9 @@ tags:                    # code tags this task plants
   - "@task:T4"
   - "@stage:formatter"
 created: 2026-10-29
+commits:                 # appended at close (DoD #6); oldest first
+  - "<sha>"
+closed: YYYY-MM-DD       # set together with status: done
 ---
 ```
 
@@ -73,8 +76,9 @@ Run the Definition of Done below **before** setting `status: done`.
    match the code.
 5. **Changelog updated** — bullet under `## [Unreleased]`, prefixed with the
    task id: `- (TNNN) ...`.
-6. **Task file closed** — `status: done`, `progress: 100`, final `## Log`
-   entry with commit SHA, touched files, doc refs, removed tags.
+6. **Task file closed** — `status: done`, `progress: 100`, `commits:` list
+   appended with the SHAs, `closed: YYYY-MM-DD` set, final `## Log` entry
+   with touched files, doc refs, removed tags.
 7. **Moved** — `git mv tasks/TNNN-*.md tasks/done/`.
 8. **Journal** — prepend one entry to `vscode-app/journal.md`.
 9. **Progress** — update `vscode-app/progress.md` (table + Mermaid).

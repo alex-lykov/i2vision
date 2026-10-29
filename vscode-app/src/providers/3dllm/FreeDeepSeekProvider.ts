@@ -310,16 +310,23 @@ export class FreeDeepSeekProvider implements LLMProvider {
             // the proxy returns none).
             const searchOn = body.search_enabled === true;
             const onActivity = reqOpts.onActivity as
-              | ((evt: { phase: 'start' | 'end'; query?: string; sources?: Array<{ title?: string; url?: string; snippet?: string }>; fallback?: string }) => void)
+              | ((evt: { phase: 'start' | 'end'; query?: string; sources?: Array<{ title?: string; url?: string; snippet?: string }>; fallback?: string; callId?: string; toolName?: string }) => void)
               | undefined;
             if (!searchOn || typeof onActivity !== 'function') {
               return innerStream;
             }
             const lastUser = [...messages].reverse().find((m: any) => m.role === 'user');
             const query = typeof lastUser?.content === 'string' ? lastUser.content.slice(0, 500) : undefined;
-            const provider = this;
+            // Unique id shared by the start/end pair so the UI can key exactly
+            // one web_search card and never merge/split it with other events.
+            const callId = `websearch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+            const toolName = 'web_search';
             return (async function* () {
-              onActivity({ phase: 'start', query });
+              // Do NOT wrap the stream: interleaving a long-lived start/end pair
+              // with the assistant token stream causes the web_search card to
+              // swallow unrelated model text and to split surrounding result
+              // cards. Instead, collect sources while streaming and emit a
+              // single self-contained start+end pair AFTER the stream ends.
               let sources: Array<{ title?: string; url?: string; snippet?: string }> | undefined;
               try {
                 for await (const chunk of innerStream) {
@@ -329,10 +336,13 @@ export class FreeDeepSeekProvider implements LLMProvider {
                   yield chunk;
                 }
               } finally {
-                const fallback = sources && sources.length > 0
+                const hasSources = Array.isArray(sources) && sources.length > 0;
+                const fallback = hasSources
                   ? undefined
                   : `Web search enabled (alias=${alias}) — no structured citations returned by proxy.`;
-                onActivity({ phase: 'end', query, sources, fallback });
+                // Emit as an atomic pair so the UI renders exactly one card.
+                onActivity({ phase: 'start', query, callId, toolName });
+                onActivity({ phase: 'end', query, sources: hasSources ? sources : undefined, fallback, callId, toolName });
               }
             })();
           },

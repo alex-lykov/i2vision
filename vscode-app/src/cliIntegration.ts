@@ -79,6 +79,8 @@ export interface LLMOptions {
   onActivity?: (evt: {
     phase: 'start' | 'end';
     tool?: string;
+    toolName?: string;
+    callId?: string;
     query?: string;
     sources?: Array<{ title?: string; url?: string; snippet?: string }>;
     fallback?: string;

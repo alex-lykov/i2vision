@@ -140,8 +140,10 @@ export interface SavedConversation {
  */
 export class ConversationHistoryManager {
   private storageDir: string;
+  private workspaceRoot: string;
 
   constructor(workspaceRoot: string) {
+    this.workspaceRoot = workspaceRoot;
     this.storageDir = path.join(workspaceRoot, '.vision-ai', 'history');
     if (!fs.existsSync(this.storageDir)) {
       fs.mkdirSync(this.storageDir, { recursive: true });
@@ -156,7 +158,10 @@ export class ConversationHistoryManager {
     const filePath = path.join(this.storageDir, `${tabId}.json`);
     const data: SavedConversation = {
       id: tabId,
-      workspace: vscode.workspace.workspaceFolders?.[0]?.name || 'unknown',
+      // Absolute workspace path (not just the folder name) so a resumed
+      // conversation can be validated against the active workspace; storing
+      // only the name let history/sessionState leak across projects.
+      workspace: this.workspaceRoot || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || 'unknown',
       layer,
       messages,
       createdAt: Date.now(),

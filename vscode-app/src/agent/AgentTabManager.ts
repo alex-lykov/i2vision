@@ -268,8 +268,31 @@ export class AgentTabManager {
     if (!saved) { this.log('No saved conversation found for ' + tabId); return; }
     const tabState = this.tabs.get(tabId);
     if (!tabState) { this.log('Tab ' + tabId + ' not found for loading conversation'); return; }
+    // Workspace guard: never restore a conversation that belongs to a different
+    // project. Without this, history + sessionState (visitedPaths, searchCache,
+    // resolvedDomain, proxySession) leak across workspaces when a tab is resumed
+    // while another folder is active.
+    const savedWorkspace = saved.workspace;
+    const isAbsoluteSaved = !!savedWorkspace && path.isAbsolute(savedWorkspace);
+    if (isAbsoluteSaved && savedWorkspace !== tabState.workspaceRoot) {
+      this.log('Skipping conversation ' + tabId + ': saved workspace=' + savedWorkspace + ' != active=' + tabState.workspaceRoot);
+      return;
+    }
     tabState.history = saved.messages;
     tabState.sessionState = saved.sessionState; // Restore session state
+    if (tabState.sessionState) {
+      // Filter cross-workspace searchCache entries, and when the saved
+      // workspace could not be verified (legacy name-only record), drop the
+      // proxy sticky-session so the LLM does not continue another project's
+      // server-side history.
+      const current = tabState.workspaceRoot;
+      const cache = tabState.sessionState.searchCache || [];
+      tabState.sessionState.searchCache = cache.filter(e => !e.workspaceRoot || e.workspaceRoot === current);
+      if (!isAbsoluteSaved || savedWorkspace !== current) {
+        delete (tabState.sessionState as any).proxySession;
+        delete (tabState.sessionState as any).sessionManagerState;
+      }
+    }
     tabState.lastActivityAt = saved.updatedAt;
     tabState.lastAutoSaveAt = saved.updatedAt;
     // A resumed conversation is NOT a new chat — the first user input must not

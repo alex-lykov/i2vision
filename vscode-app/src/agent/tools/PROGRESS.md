@@ -55,10 +55,31 @@ UI cards: category badges, codicons, tooltips, color coding (via `ToolCardFormat
 | 8 | State-machine transition table hard-coded in comments — no schema validation | Low | ✅ Validators added this session (`AgentStateSchema.ts`) |
 | — | Flow defect: question to user did not yield (model kept reasoning) | — | ✅ Fixed this session (`587fcf0`) |
 | — | Deferred legacy prompt path | — | Documented, NOT STARTED |
+| 9 | **Cross-workspace cache leakage on resume** — `loadConversationData` restored `history` + `sessionState` (visitedPaths, searchCache, resolvedDomain, proxySession) with no workspace check; saved record stored only the folder *name* | High | ✅ Fixed this session |
+| 10 | **`AgentTabManager` is not rebuilt on workspace change** — `historyManager.storageDir` is captured once in the constructor, so a reused singleton keeps writing/reading the *old* project's `.vision-ai/history`. Tier 1 remains unscoped until this is wired to `onDidChangeWorkspaceFolders` | High | ⏳ NOT STARTED — see Step 10 |
 
 ---
 
 ## Improvement plan (ordered, low-risk first)
+
+### Step 9 — Workspace-scoped session cache ✅ DONE (this session)
+> **Defect:** resuming a `tabId` while a different workspace folder was active restored the *other* project's history and sessionState, and `syncSession(tabId)` re-attached the proxy sticky session to the old project's server-side history (Tier 3 is keyed by `tabId`, never by workspace).
+- [x] `ConversationHistoryManager` now stores `workspaceRoot` (a private field) and persists the **absolute** workspace path in `SavedConversation.workspace` instead of `workspaceFolders[0].name`.
+- [x] `AgentTabManager.loadConversationData` rejects the restore when `saved.workspace` is absolute and differs from `tabState.workspaceRoot`.
+- [x] Restored `sessionState.searchCache` is filtered to the current workspace (entries already carried their own `workspaceRoot`).
+- [x] On unverifiable/legacy records, `sessionState.proxySession` and `sessionManagerState` are dropped so the LLM cannot continue another project's server-side history.
+- [x] Documented the three cache tiers and the review checklist in `PROXYAI.md`.
+- [x] Verified: `npx tsc --noEmit` → clean.
+
+### Step 10 — Recreate workspace-bound state on folder change ⏳ NOT STARTED
+> **Remaining gap after Step 9.** Step 9 prevents *restoring* a foreign conversation, but the singleton itself is still bound to the workspace that was open when `AgentTabManager` was constructed (`AgentTabManager.ts` ctor, `const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath`). If the extension process survives a folder switch, `historyManager.storageDir` still points at the old project: new conversations are written to the wrong `.vision-ai/history`, and the new project's own history is invisible.
+
+- [ ] Register a listener for `vscode.workspace.onDidChangeWorkspaceFolders` in the extension activation path.
+- [ ] On change: flush all tabs (`dispose()`-equivalent save loop), then rebuild `historyManager = new ConversationHistoryManager(newRoot)`.
+- [ ] Clear per-tab `sessionState` (`visitedPaths`, `searchCache`, `resolvedDomain`, `proxySession`, `sessionManagerState`) for tabs that do not belong to the new workspace, or drop those tabs entirely.
+- [ ] Reset `currentAgentBridge` and re-`syncSession` only for tabs whose `workspaceRoot` matches the new root (Tier 3 is keyed by `tabId` and is never workspace-scoped).
+- [ ] Optional: namespace `tabId` as `{workspaceHash}:{conversationId}` so Tier 3 cannot collide across projects by construction.
+- [ ] Add a regression test: create tab in A, switch to B, resume same `tabId` → history must be empty and no proxy session reused.
 
 ### Step 1 — Cleanup (safe) ✅ DONE
 - [x] Delete `vscode-app/src/agent/AgentBridge.ts.bak` (removed manually)

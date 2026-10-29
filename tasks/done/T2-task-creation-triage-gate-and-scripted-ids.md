@@ -11,7 +11,8 @@ docs:
 tags:
   - "@task:T2"
 created: 2026-10-29
-commits: []              # filled below once committed
+commits:
+  - "45ac754"
 closed: 2026-10-29
 ---
 

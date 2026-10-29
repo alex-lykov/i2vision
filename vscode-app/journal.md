@@ -20,7 +20,7 @@ Format:
 ## 2026-10-29 — T2: task creation — triage gate and scripted ids
 - Outcome: tasks are no longer hand-copied. `_inbox.md` captures candidates; `npm run task:new -- "title" --type ...` allocates `max(TNNN)+1` across `tasks/` + `tasks/done/` and scaffolds the file.
 - Key decision: not every question is a task — promote only when it spans more than one turn **and** yields an artifact. Analysis work uses `type: spike`, whose DoD is a written `## Outcome` plus a link to where the decision landed durably; a spike whose answer lives only in its own file is not done.
-- Commit: pending
+- Commit: 45ac754
 - Task: tasks/done/T2-task-creation-triage-gate-and-scripted-ids.md
 
 ## 2026-10-29 — docs: task lifecycle & tag vocabulary

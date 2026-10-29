@@ -8,7 +8,13 @@
  *   1. --root <path> / --root=<path> CLI argument
  *   2. SYNC_ROOT environment variable
  *   3. process.cwd()  (the folder opened in VSCode / the repo root)
- *   4. nearest ancestor of cwd that contains tasks/ or .git
+ *   4. nearest ancestor of cwd that contains .git (repository root);
+ *      only if no .git exists up-tree, fall back to the nearest ancestor
+ *      that contains tasks/
+ *
+ * Ordering matters: .git is checked FIRST so that a stray `<subdir>/tasks/`
+ * folder inside a git repo cannot silently redefine the tracker root to a
+ * subproject. `tasks/` is only used as a fallback when there is no repo.
  *
  * Likewise, the source directory defaults to `<root>/src` when it exists,
  * otherwise to `<root>` itself (excluding node_modules, out, dist, .git).
@@ -18,8 +24,11 @@
  *  1. Every @task:TNNN in the source tree points to an existing task file
  *     (in <root>/tasks/ or <root>/tasks/done/).
  *  2. No @task:TNNN tag references a task that is already done.
- *  3. Every @doc:FILE#anchor points to an existing '##' or '###' heading
+ *  3. Every @doc:<FILE>#<anchor> points to an existing '##' or '###' heading
  *     in that file (resolved relative to <root>).
+ *
+ * Only code files (.ts/.tsx/.js/.jsx) are scanned. Markdown files are the
+ * documentation targets, not tag hosts — see the file-scope note on readFiles().
  *
  * Exit code 1 on any violation. Run via `npm run sync:check`.
  */
@@ -37,13 +46,27 @@ function argValue(name) {
 }
 
 function nearestRoot(start) {
-  let dir = path.resolve(start);
+  const origin = path.resolve(start);
+  // Pass 1: prefer the git repository root. This is the authoritative
+  // project root — a stray `tasks/` folder in a subproject must never
+  // win over the actual `.git` directory.
+  let dir = origin;
   while (true) {
-    if (fs.existsSync(path.join(dir, 'tasks')) || fs.existsSync(path.join(dir, '.git'))) return dir;
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
     const parent = path.dirname(dir);
-    if (parent === dir) return path.resolve(start);
+    if (parent === dir) break;
     dir = parent;
   }
+  // Pass 2: no git repo anywhere up-tree — fall back to the nearest
+  // ancestor that has a `tasks/` directory (non-git projects).
+  dir = origin;
+  while (true) {
+    if (fs.existsSync(path.join(dir, 'tasks'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return origin;
 }
 
 const ROOT = path.resolve(
@@ -74,8 +97,17 @@ function walk(dir, out) {
   return out;
 }
 
+// Scan ONLY code files. Markdown is the *target* of @doc: anchors and the
+// place where the tag vocabulary is documented — .md files legitimately
+// contain `@task:T4` / `@doc:FILE#anchor` as format examples, so scanning
+// them produces false positives. Real tags belong in code.
+const SELF = path.resolve(__filename);
 function readFiles(dir) {
-  return walk(dir, []).filter(f => /\.(ts|tsx|js|jsx|md)$/.test(f));
+  return walk(dir, [])
+    .filter(f => /\.(ts|tsx|js|jsx)$/.test(f))
+    // Skip this script: its header comment documents the tag vocabulary
+    // (`@task:TNNN`, `@doc:FILE#anchor`) and would otherwise self-flag.
+    .filter(f => path.resolve(f) !== SELF);
 }
 
 const taskIds = new Map();

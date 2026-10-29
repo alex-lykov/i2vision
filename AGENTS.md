@@ -48,27 +48,30 @@ Rules:
 
 Use `search_files("@task:T4")`, `search_files("@stage:validator")`, `search_files("@doc:README.md")` to slice the codebase.
 
-### Project-agnostic root resolution
+### Docs root resolution (current layout + override)
 
-All docs artefacts (`tasks/`, `journal.md`, `progress.md`) and the `sync:check`
-script are resolved **relative to the project root**, not to `vscode-app/`.
-This keeps the same procedure working when the extension is opened on a
-different project.
+**Current layout (this repo):** docs artefacts — `tasks/`, `journal.md`,
+`progress.md` — live inside `vscode-app/`, next to the extension source. That
+is why `npm run sync:check` (run from `vscode-app/`) reports
+`root=<repo>/vscode-app`. The tracker described in the next section lives in
+`vscode-app/tasks/`; the two statements are the same location.
 
-`sync:check` resolves the root in this order:
+The procedure is also **project-agnostic**: the same `sync:check` works when
+the extension is opened on a *different* project, by resolving the target root
+in this order:
 
 1. `--root <path>` / `--root=<path>` CLI argument
 2. `SYNC_ROOT` environment variable
-3. `process.cwd()` — the folder opened in VSCode
+3. `process.cwd()` — the folder opened in VSCode (here: `vscode-app/`)
 4. nearest ancestor of `cwd` that contains `tasks/` or `.git`
 
 Source tree defaults to `<root>/src` when present, otherwise `<root>` itself
 (`node_modules`, `out`, `dist`, `build`, `.git` skipped). Override with
 `--src <path>` or `SYNC_SRC`.
 
-When adapting this to a new project, place `tasks/`, `journal.md`,
+To adopt the procedure in another project, place `tasks/`, `journal.md`,
 `progress.md` at that project's root and either copy `scripts/sync-check.js`
-into the project or invoke it from the extension with `--root <project>`.
+into it or invoke the extension's script with `--root <project>`.
 
 ## Task lifecycle
 

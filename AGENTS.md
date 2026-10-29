@@ -48,6 +48,28 @@ Rules:
 
 Use `search_files("@task:T4")`, `search_files("@stage:validator")`, `search_files("@doc:README.md")` to slice the codebase.
 
+### Project-agnostic root resolution
+
+All docs artefacts (`tasks/`, `journal.md`, `progress.md`) and the `sync:check`
+script are resolved **relative to the project root**, not to `vscode-app/`.
+This keeps the same procedure working when the extension is opened on a
+different project.
+
+`sync:check` resolves the root in this order:
+
+1. `--root <path>` / `--root=<path>` CLI argument
+2. `SYNC_ROOT` environment variable
+3. `process.cwd()` — the folder opened in VSCode
+4. nearest ancestor of `cwd` that contains `tasks/` or `.git`
+
+Source tree defaults to `<root>/src` when present, otherwise `<root>` itself
+(`node_modules`, `out`, `dist`, `build`, `.git` skipped). Override with
+`--src <path>` or `SYNC_SRC`.
+
+When adapting this to a new project, place `tasks/`, `journal.md`,
+`progress.md` at that project's root and either copy `scripts/sync-check.js`
+into the project or invoke it from the extension with `--root <project>`.
+
 ## Task lifecycle
 
 The tracker lives in `vscode-app/tasks/` (tasks-as-code + append-only journal). See `tasks/README.md` for the full procedure and Definition of Done.

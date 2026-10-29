@@ -26,5 +26,5 @@ Format:
 ## 2026-10-29 — docs: task lifecycle & tag vocabulary
 - Outcome: introduced `tasks/` tracker, code-tag vocabulary, and `sync:check`.
 - Key decision: tasks-as-code + append-only journal; no external kanban required.
-- Commit: pending
+- Commit: 5389805
 - Task: `tasks/README.md`

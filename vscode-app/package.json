@@ -456,6 +456,7 @@
         }
     },
     "scripts": {
+        "task:new": "node ./scripts/task-new.js",
         "sync:check": "node ./scripts/sync-check.js",
         "compile": "tsc -p ./ && node scripts/copy-resources.js",
         "watch": "tsc -watch -p ./",

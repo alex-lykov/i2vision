@@ -26,6 +26,7 @@ Frontmatter (YAML):
 ---
 id: T4
 title: "read_file: no silent truncation by default"
+type: feat              # spike | feat | fix | chore
 status: in-progress      # pending | in-progress | blocked | done
 priority: P1
 progress: 40             # 0..100
@@ -47,9 +48,27 @@ Body sections: `## Goal`, `## Plan`, `## Log` (append-only, newest on top),
 
 ## Lifecycle
 
+### Triage (does this become a task?)
+
+Not every question is a task. Capture candidates in `tasks/_inbox.md` (one line
+each), then promote at a checkpoint. Promote only when **both** hold:
+
+1. it needs more than one turn, and
+2. an artifact will exist at the end (a decision, a diff, a doc section).
+
+Otherwise answer it in the conversation and drop it. Two kinds of task:
+
+| type | deliverable | typical DoD |
+|---|---|---|
+| `spike` | a decision | `## Outcome` + link to the durable doc where it landed |
+| `feat` / `fix` / `chore` | a diff | full DoD below |
+
 ### Start
 
-1. Copy `_template.md` to `tasks/TNNN-slug.md`, fill frontmatter.
+1. `npm run task:new -- "Short imperative title" --type spike|feat|fix|chore`
+   — allocates the next free `TNNN` by scanning `tasks/` + `tasks/done/`, stamps
+   `created:`, and writes `tasks/TNNN-slug.md` from `_template.md`. Never
+   hand-copy the template: that is how duplicate ids happen.
 2. Add `@task:TNNN` comments at every code touch point.
 3. Add `@doc:` tags where behaviour must stay in sync with README/changelog.
 
@@ -85,6 +104,18 @@ Run the Definition of Done below **before** setting `status: done`.
 10. **Sync check** — `npm run sync:check` exits 0.
 11. **Commit** — `feat(TNNN): ...` (code + docs together; `docs(TNNN): ...`
     may be a second commit in the same PR).
+
+### Definition of Done — `type: spike`
+
+A spike ships a decision, not code. Its DoD replaces items 1–3, 5 and 7 above:
+
+1. **Outcome written** — `## Outcome` section states the decision in one paragraph.
+2. **Promoted** — the decision links to where it now lives durably: an ADR
+   (`docs/adr/NNNN-*.md`), a README section, or a journal entry. A spike whose
+   answer exists only inside the task file is **not** done — that is a dead
+   conversation in `tasks/done/`.
+3. **Journal** — entry prepended to `vscode-app/journal.md`.
+4. **Commit** — `docs(TNNN): ...`, listing the task file and the promoted doc.
 
 Never mark a task done with a red `sync:check` or a failing `tsc`.
 

@@ -1,6 +1,7 @@
 ---
 id: TNNN
 title: "Short imperative title"
+type: feat              # spike | feat | fix | chore
 status: pending         # pending | in-progress | blocked | done
 priority: P2
 progress: 0

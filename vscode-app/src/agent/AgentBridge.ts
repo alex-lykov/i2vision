@@ -854,6 +854,11 @@ export class AgentBridge {
     const startTime = Date.now();
     try {
       const templateVars = { ...this.config.templateVariables, currentFile: currentFile || this.config.templateVariables.currentFile || '', task: userInput };
+      // @task:T4 process() always begins a new synchronous run — bust caches before
+      // building the prompt so the run re-reads AGENTS.md/.i2vision/goal.md from disk.
+      this._projectContextBlock = undefined;
+      this._fileReadCache.clear();
+      this._searchCache.clear();
       const systemPrompt = await this.buildSystemPrompt(templateVars);
       
       const chunks: AgentChunk[] = [];
@@ -901,6 +906,13 @@ export class AgentBridge {
     try {
       const templateVars = { ...this.config.templateVariables, currentFile: currentFile || this.config.templateVariables.currentFile || '', task: userInput };
       this.log(`processStreaming: building system prompt (provider=${this.config.model.provider})...`);
+      // @task:T4 Bust project-context & related caches BEFORE building the prompt on a
+      // fresh session; otherwise the first turn of a new session receives the stale block.
+      if (forceFreshSession) {
+        this._projectContextBlock = undefined;
+        this._fileReadCache.clear();
+        this._searchCache.clear();
+      }
       let systemPrompt: string;
       try {
         systemPrompt = await withTimeout(
@@ -929,9 +941,6 @@ export class AgentBridge {
       this.log('Forcing fresh session as requested (forceFreshSession=true)');
       try {
         const resetSuccess = await this.sessionManager.resetSession(this.id);
-    // Bust the cached AGENTS.md / .i2vision/goal.md block so a fresh session
-    // re-reads project context instead of serving a stale in-memory copy.
-    this._projectContextBlock = undefined;
         if (resetSuccess) {
           this.log('Fresh session initialized - old session context cleared');
         } else {
@@ -1011,6 +1020,12 @@ export class AgentBridge {
 
       // CRITICAL: Reset proxy session on fresh conversation so stale history
       // doesn't teach the model wrong formats (DSML XML, "Calling:", etc.)
+      // @task:T4 Clear the cached project-context block unconditionally (including
+      // 'Null' session managers) BEFORE resetting the session, so the new session
+      // re-reads fresh AGENTS.md/.i2vision/goal.md from disk.
+      this._projectContextBlock = undefined;
+      this._fileReadCache.clear();
+      this._searchCache.clear();
       if (this.sessionManager && this.sessionManager.name !== 'Null') {
         this.log('Fresh conversation - resetting proxy session');
         await this.sessionManager.resetSession(this.id);

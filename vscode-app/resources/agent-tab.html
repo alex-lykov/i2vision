@@ -5,7 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://*; font-src 'self' https://* data: blob: vscode-resource:; script-src 'unsafe-inline'; img-src 'self' https: data:;">
   <title>i2-Vision Agent</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codicons/0.0.36/codicon.min.css">
+  <!-- @task:T5 — self-contained codicon replacement. The codicon font used to be
+       fetched from cdnjs.cloudflare.com; when that request is blocked
+       (proxy/offline/firewall) every `<span class="codicon codicon-*">` collapsed
+       to a blank box — the reported symptom. Each codicon used in this webview is
+       now rendered as an inline SVG mask tinted by currentColor, so icons are
+       always visible with zero network dependency. Unknown/dynamic codicon names
+       fall back to a visible dot instead of an empty box. -->
+  <style id="codicon-inline-fallback">
+    .codicon { display:inline-block; width:16px; height:16px; vertical-align:text-bottom;
+               background-color:currentColor; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat;
+               -webkit-mask-position:center; mask-position:center;
+               -webkit-mask-size:contain; mask-size:contain; }
+    .codicon-folder { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1 3.5h4.5L7 5.2H15v7.8H1z' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-reply { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M7 3L2 8l5 5M2 8h12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-loading { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 2a6 6 0 106-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); animation:spin 1s linear infinite; }
+    .codicon-error { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='2'/><path d='M5.5 5.5l5 5M10.5 5.5l-5 5' stroke='black' stroke-width='2' stroke-linecap='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-debug-stop { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='3.5' y='3.5' width='9' height='9' rx='1' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-play { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2.5l9 5.5-9 5.5z' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-check { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2.5 8.5l3.5 3.5 7.5-8' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-question { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.6'/><path d='M6 6.2a2 2 0 114 0c0 1.2-2 1.4-2 3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><circle cx='8' cy='11.8' r='1' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    /* Generic fallback for dynamic codicon names (e.g. categoryInfo.icon): a dot,
+       so an unknown icon is still visibly present instead of an empty box. */
+    .codicon:not([class*="codicon-"]) , .codicon[class*="codicon-"]:not(.codicon-folder):not(.codicon-reply):not(.codicon-loading):not(.codicon-error):not(.codicon-debug-stop):not(.codicon-play):not(.codicon-check):not(.codicon-question) { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.2' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+  </style>
   <style>
     /* ===== COMMON WEBVIEW STYLES (shared with Settings UI) ===== */
     body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background-color: var(--vscode-editor-background); padding: 0; margin: 0; line-height: 1.6; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }

@@ -3175,6 +3175,28 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     return out;
   }
 
+  /**
+   * @anchor:tool-call-repair Normalise the near-miss tool-call shape the model
+   * occasionally emits in the text channel:
+   *   {"name":"search_files":{...}}     <-- missing "arguments" key, invalid JSON
+   * into the canonical shape the downstream parser understands:
+   *   {"name":"search_files","arguments":{...}}
+   * Without this, brace-balancing skips the block (it requires both
+   * "name" and "arguments") and the turn ends as TEXT_ONLY with 0 tools.
+   */
+  private repairNameColonBraceShape(text: string): string {
+    if (!text) return text;
+    if (!/"(?:name|tool)"\s*:\s*"[^"]+"\s*:\s*\{/.test(text)) return text;
+    const repaired = text.replace(
+      /("(?:name|tool)"\s*:\s*"[^"]+")\s*:\s*(\{)/g,
+      '$1,"arguments":$2'
+    );
+    if (repaired !== text) {
+      this.log('[TOOL-CALL-REPAIR] name:brace shape normalised to name+arguments');
+    }
+    return repaired;
+  }
+
   private safeParseJson(raw: string, tag: string): any {
     try {
       return JSON.parse(raw);
@@ -3281,6 +3303,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
     // A4: strip DSML/XML tool-call tokens BEFORE parsing.
     responseText = this.stripDSMLTokens(responseText);
+    // T5-repair: normalise malformed {"name":"X":{...}} shape so brace-balancer can extract it.
+    responseText = this.repairNameColonBraceShape(responseText);
     const toolCalls: LLMToolCall[] = [];
 
     // Strategy 1: tool_call: JSON format

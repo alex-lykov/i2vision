@@ -27,12 +27,12 @@ function getSectionIcon(type: string): string {
     case 'tool':
       return ICONS.toolCalls;
     case 'apply':
-      // @task:T5 — use the shared SVG icon instead of the platform-dependent ✏️ emoji
+      // @anchor:agent-output-card — use the shared SVG icon instead of the platform-dependent ✏️ emoji
       return ICONS.apply;
     case 'diff':
       return ICONS.codeBlocks;
     case 'error':
-      // @task:T5 — use the shared SVG icon instead of the platform-dependent ❌ emoji
+      // @anchor:agent-output-card — use the shared SVG icon instead of the platform-dependent ❌ emoji
       return ICONS.error;
     default:
       return '•';

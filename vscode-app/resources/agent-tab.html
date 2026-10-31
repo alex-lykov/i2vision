@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline' https://*; font-src 'self' https://* data: blob: vscode-resource:; script-src 'unsafe-inline'; img-src 'self' https: data:;">
   <title>i2-Vision Agent</title>
-  <!-- @task:T5 — self-contained codicon replacement. The codicon font used to be
+  <!-- @anchor:agent-icons — self-contained codicon replacement. The codicon font used to be
        fetched from cdnjs.cloudflare.com; when that request is blocked
        (proxy/offline/firewall) every `<span class="codicon codicon-*">` collapsed
        to a blank box — the reported symptom. Each codicon used in this webview is
@@ -84,7 +84,7 @@
 .copy-card-button:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.2))}
 .copy-card-button.copied{color:var(--vscode-testing-iconPassed,#4caf50);opacity:1}
 .copy-card-button svg{display:inline-block;width:14px;height:14px;color:var(--vscode-descriptionForeground,#ccc);pointer-events:none}
-    /* @task:T5 — single deterministic rule for every inline agent SVG.
+    /* @anchor:agent-icons — single deterministic rule for every inline agent SVG.
        Presentation attributes (fill="none" stroke="currentColor") are lower
        priority than any CSS declaration, so without this rule an ancestor
        style such as .copy-card-button svg{fill:currentColor} blanks outline
@@ -92,7 +92,13 @@
     svg.agent-icon{display:inline-block;width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;color:inherit;vertical-align:-2px;pointer-events:none}
     svg.agent-icon path,svg.agent-icon circle,svg.agent-icon line,svg.agent-icon polyline,svg.agent-icon polygon,svg.agent-icon rect{fill:none;stroke:currentColor}
     .section-icon,span.tool-status-icon,span.expand-toggle-icon{display:inline-flex;align-items:center;justify-content:center;color:var(--vscode-foreground)}
-    .btn-icon{width:28px;height:28px;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:4px;cursor:pointer;color:var(--vscode-foreground);transition:all 0.2s ease;font-size:1.2em;font-weight:bold}
+    .btn-icon{width:28px;height:28px;padding:0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:4px;cursor:pointer;color:var(--vscode-foreground);transition:all 0.2s ease;font-size:1.2em;font-weight:bold}
+    /* @anchor:agent-icons — guarantee header-button SVGs render: the global
+       button{padding:6px 16px} rule otherwise crushes a 16px icon inside a
+       28px box to zero visible width. Pin size/fill explicitly. */
+    .btn-icon svg{width:16px;height:16px;display:block;fill:currentColor;stroke:none;pointer-events:none}
+    /* Cleaner outline icons for the 4 header buttons (New Chat/Settings/Tasks/History). Higher specificity than `.btn-icon svg` so they render as strokes. */
+    .btn-icon svg.agent-icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
     .center-panel{flex:1 1 auto;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
@@ -299,10 +305,10 @@
         <span class="codicon codicon-arrow-down" style="font-size:14px;margin-right:4px"></span>
         <span style="font-size:0.85em">Auto-scroll</span>
       </div>
-      <button class="btn-icon" onclick="newChat()" title="New Chat"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.25 2h1.5v5.25H14v1.5H8.75V14h-1.5V8.75H2v-1.5h5.25z"/></svg></button>
-      <button class="btn-icon" onclick="openSettings()" title="Settings (S)"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6.5 8a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0zm1.5-6.9h1l.28 1.66c.34.09.66.22.96.39l1.36-.97.7.7-.97 1.36c.17.3.3.62.39.96L14.4 7.5v1l-1.66.28c-.09.34-.22.66-.39.96l.97 1.36-.7.7-1.36-.97c-.3.17-.62.3-.96.39L10 15.4H9l-.28-1.66a4.5 4.5 0 0 1-.96-.39l-1.36.97-.7-.7.97-1.36a4.5 4.5 0 0 1-.39-.96L4.6 9.5v-1l1.66-.28c.09-.34.22-.66.39-.96l-.97-1.36.7-.7 1.36.97c.3-.17.62-.3.96-.39L9 1.1zM8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg></button>
-      <button class="btn-icon" onclick="toggleTaskViewer()" title="Agent Tasks (T)"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.5 3.5l-1 .9-2.3 2.3-.6-.6-.9.9 1.5 1.5 3.2-3.2.1-.8zM5.5 10l-1 .9-2.3 2.3-.6-.6-.9.9 1.5 1.5L5.4 12l.1-.8zM8 4h6v1.4H8zM8 10.6h6V12H8z"/></svg></button>
-      <button class="btn-icon" onclick="toggleHistorySidebar()" title="History (H)"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM7.3 4.7h1.4v3.7l2.15 1.28-.7 1.2L7.3 8.9z"/></svg></button>
+      <button class="btn-icon" onclick="newChat()" title="New Chat"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="11" x2="15" y2="11"/><line x1="12" y1="8" x2="12" y2="14"/></svg></button>
+      <button class="btn-icon" onclick="openSettings()" title="Settings (S)"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <button class="btn-icon" onclick="toggleTaskViewer()" title="Agent Tasks (T)"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l2 2 4-4"/><path d="M3 7l2 2 4-4"/><line x1="13" y1="6" x2="21" y2="6"/><line x1="13" y1="12" x2="21" y2="12"/><line x1="13" y1="18" x2="21" y2="18"/></svg></button>
+      <button class="btn-icon" onclick="toggleHistorySidebar()" title="History (H)"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/></svg></button>
     </div>
   </div>
   

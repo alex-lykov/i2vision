@@ -41,16 +41,16 @@
             }
 
             /* Copy icon-button: force inline SVG to render
-               @task:T5 — do NOT set fill:currentColor here. Presentation attributes
+               @anchor:agent-icons — do NOT set fill:currentColor here. Presentation attributes
                (fill="none") are lower priority than any CSS declaration, so a
                fill:currentColor rule blanks stroke-only outline icons. Pin
                fill:none / stroke:currentColor instead — that's what the icon
                markup already assumes. */
             .copy-card-button { display:inline-flex; align-items:center; justify-content:center; padding:2px 4px; border:none; background:transparent; color:var(--vscode-descriptionForeground,#999); cursor:pointer; border-radius:3px; opacity:.6; line-height:1; }
             .copy-card-button:hover { opacity:1; }
-            .copy-card-button svg { display:inline-block; width:14px; height:14px; fill:none; stroke:currentColor; pointer-events:none; }
+            .copy-card-button svg { display:inline-block; width:14px; height:14px; pointer-events:none; }
 
-            /* @task:T5 — deterministic rule for every inline agent SVG injected by
+            /* @anchor:agent-icons — deterministic rule for every inline agent SVG injected by
                AgentIcons.ts. Every icon carries class="agent-icon" + explicit
                xmlns, so it renders identically in every container regardless of
                the parent's fill/stroke overrides. */

@@ -11,7 +11,7 @@
  * Replaces emoji and CSS-based icons with clean, consistent SVG icons.
  * All SVGs use currentColor for theming and are sized 14x14 by default.
  *
- * @task:T5 Every icon carries `class="agent-icon"` and an explicit
+ * @anchor:agent-icons Every icon carries `class="agent-icon"` and an explicit
  *          `xmlns="http://www.w3.org/2000/svg"` so the webview keeps a
  *          properly namespaced element on re-serialisation / cloneNode,
  *          and so a single `.agent-icon` CSS rule can pin
@@ -42,7 +42,7 @@ export const ICONS = {
 
   thinking: `<svg ${NS} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Thinking"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/><line x1="12" y1="6" x2="12" y2="8"/><line x1="12" y1="16" x2="12" y2="18"/><line x1="6" y1="12" x2="8" y2="12"/><line x1="16" y1="12" x2="18" y2="12"/></svg>`,
 
-  // Apply / edit icon (@task:T5 — replaces the ✏️ emoji so section headers render identically across platforms)
+  // Apply / edit icon (@anchor:agent-icons — replaces the ✏️ emoji so section headers render identically across platforms)
   apply: `<svg ${NS} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Apply edits"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
 
   // Expand/collapse icons

@@ -193,14 +193,32 @@
     .btn-secondary:hover{opacity:0.9}
     .history-sidebar{position:fixed;right:0;top:0;bottom:0;width:320px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);transform:translateX(100%);transition:transform 0.2s ease;z-index:100;display:flex;flex-direction:column;box-shadow:-2px 0 8px rgba(0,0,0,0.3)}
     .history-sidebar.visible{transform:translateX(0)}
-    .task-sidebar{position:fixed;right:0;top:0;bottom:0;width:320px;background:var(--vscode-editorWidget-background);border-left:1px solid var(--vscode-editorWidget-border);transform:translateX(100%);transition:transform .2s ease;z-index:1000;display:flex;flex-direction:column}
+    .task-sidebar{position:fixed;right:0;top:0;bottom:0;width:360px;background:var(--vscode-editorWidget-background);border-left:1px solid var(--vscode-editorWidget-border);transform:translateX(100%);transition:transform .2s ease;z-index:1000;display:flex;flex-direction:column;box-shadow:-2px 0 8px rgba(0,0,0,0.3)}
     .task-sidebar.visible{transform:translateX(0)}
-    .task-sidebar-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--vscode-editorWidget-border)}
+    .task-sidebar-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--vscode-editorWidget-border);background:var(--vscode-sideBarSectionHeader-background)}
+    .task-sidebar-header .card-title{font-weight:600;display:flex;align-items:center;gap:8px}
+    .task-toolbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--vscode-editorWidget-border);flex-wrap:wrap;background:var(--vscode-sideBar-background)}
+    .task-toolbar .task-filter{flex:1 1 auto;min-width:0;padding:4px 8px;border:1px solid var(--vscode-input-border);border-radius:4px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font-size:0.8em}
+    .task-toolbar .task-tool-btn{padding:4px 8px;border:1px solid var(--vscode-button-secondaryBackground);border-radius:4px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);cursor:pointer;font-size:0.78em;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+    .task-toolbar .task-tool-btn:hover{opacity:0.9}
+    .task-toolbar .task-tool-btn.active{background:var(--vscode-button-background);color:var(--vscode-button-foreground)}
     .task-sidebar-body{flex:1 1 auto;overflow-y:auto;padding:12px}
-    .task-item{padding:8px 10px;border:1px solid var(--vscode-widget-border);border-radius:4px;margin-bottom:8px;font-size:0.85em}
-    .task-item .task-title{font-weight:600;margin-bottom:4px}
+    .task-item{padding:10px 12px;border:1px solid var(--vscode-widget-border);border-radius:6px;margin-bottom:8px;font-size:0.85em;background:var(--vscode-editor-background);transition:border-color .15s ease}
+    .task-item:hover{border-color:var(--vscode-focusBorder)}
+    .task-item-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+    .task-item .task-title{font-weight:600;margin-bottom:4px;word-break:break-word}
     .task-item .task-status{font-size:0.8em;color:var(--vscode-descriptionForeground)}
-    .task-empty{padding:16px;color:var(--vscode-descriptionForeground);font-size:0.85em;text-align:center}
+    .task-badge{font-size:0.68em;text-transform:uppercase;font-weight:700;letter-spacing:0.03em;padding:2px 7px;border-radius:10px;white-space:nowrap;flex:0 0 auto}
+    .task-badge.pending{background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
+    .task-badge.running{background:var(--vscode-charts-blue,#3794ff);color:#fff}
+    .task-badge.completed,.task-badge.done{background:var(--vscode-charts-green,#89d185);color:#0b2e0b}
+    .task-badge.failed,.task-badge.error{background:var(--vscode-errorForeground);color:#fff}
+    .task-badge.cancelled,.task-badge.stopped{background:var(--vscode-descriptionForeground);color:var(--vscode-editor-background)}
+    .task-meta{font-size:0.72em;color:var(--vscode-descriptionForeground);margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
+    .task-tools-row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+    .task-tools-row .task-tool-btn{font-size:0.72em;padding:3px 8px}
+    .task-empty{padding:24px 16px;color:var(--vscode-descriptionForeground);font-size:0.85em;text-align:center}
+    .task-summary{font-size:0.75em;color:var(--vscode-descriptionForeground);padding:6px 12px;border-bottom:1px solid var(--vscode-editorWidget-border)}
     .history-header{padding:12px;border-bottom:1px solid var(--vscode-sideBar-border);display:flex;justify-content:space-between;align-items:center;background:var(--vscode-sideBarSectionHeader-background)}
     .history-title{font-weight:600;font-size:0.9em;color:var(--vscode-sideBarSectionHeader-foreground);display:flex;align-items:center;gap:8px}
     .history-list{flex:1;overflow-y:auto;padding:8px}
@@ -380,6 +398,14 @@
       <span class="card-title"><span class="codicon codicon-checklist"></span> Agent Tasks</span>
       <button class="btn-icon" onclick="toggleTaskViewer()" title="Close">&#10005;</button>
     </div>
+    <div class="task-toolbar" id="taskToolbar">
+      <input type="text" class="task-filter" id="taskFilterInput" placeholder="Filter tasks…" oninput="applyTaskFilter()" />
+      <button class="task-tool-btn active" id="taskFilterAll" onclick="setTaskFilter('all')" title="Show all">All</button>
+      <button class="task-tool-btn" id="taskFilterActive" onclick="setTaskFilter('active')" title="Show active">Active</button>
+      <button class="task-tool-btn" id="taskRefreshBtn" onclick="refreshAgentTasks()" title="Refresh"><span class="codicon codicon-refresh"></span></button>
+      <button class="task-tool-btn" id="taskClearBtn" onclick="clearCompletedTasks()" title="Clear completed"><span class="codicon codicon-clear-all"></span></button>
+    </div>
+    <div class="task-summary" id="taskSummary">No active agent tasks.</div>
     <div class="task-sidebar-body" id="taskSidebarBody">
       <div class="task-empty">No active agent tasks.</div>
     </div>
@@ -483,29 +509,152 @@
       updateAutoScrollUI();
     });
     
-    function toggleTaskViewer() {
-  const el = document.getElementById('taskSidebar');
-  if (!el) return;
-  el.classList.toggle('visible');
-  if (el.classList.contains('visible')) renderAgentTasks();
-}
+    // ---- Agent Tasks viewer state ----
+    var __taskFilterMode = 'all'; // 'all' | 'active'
+    var __taskQuery = '';
 
-function renderAgentTasks() {
-  const body = document.getElementById('taskSidebarBody');
-  if (!body) return;
-  const tasks = (window.__agentTasks && Array.isArray(window.__agentTasks)) ? window.__agentTasks : [];
-  if (!tasks.length) {
-    body.innerHTML = '<div class="task-empty">No active agent tasks.</div>';
-    return;
-  }
-  body.innerHTML = tasks.map(function(t){
-    const title = (t && (t.title || t.name || t.id)) || 'Task';
-    const status = (t && t.status) || 'running';
-    const detail = (t && t.detail) ? '<div class="task-status">' + t.detail + '</div>' : '';
-    return '<div class="task-item"><div class="task-title">' + title + '</div><div class="task-status">' + status + '</div>' + detail + '</div>';
-  }).join('');
-}
-window.__refreshAgentTasks = renderAgentTasks;
+    function toggleTaskViewer() {
+      const el = document.getElementById('taskSidebar');
+      if (!el) return;
+      el.classList.toggle('visible');
+      if (el.classList.contains('visible')) {
+        refreshAgentTasks();
+      }
+    }
+
+    function setTaskFilter(mode) {
+      __taskFilterMode = mode;
+      var allBtn = document.getElementById('taskFilterAll');
+      var activeBtn = document.getElementById('taskFilterActive');
+      if (allBtn) allBtn.classList.toggle('active', mode === 'all');
+      if (activeBtn) activeBtn.classList.toggle('active', mode === 'active');
+      renderAgentTasks();
+    }
+
+    function applyTaskFilter() {
+      var input = document.getElementById('taskFilterInput');
+      __taskQuery = input ? input.value.trim().toLowerCase() : '';
+      renderAgentTasks();
+    }
+
+    function refreshAgentTasks() {
+      // Ask the extension host for the latest task list; fall back to render.
+      try { vscode.postMessage({ command: 'fetch_tasks' }); } catch (e) { /* ignore */ }
+      renderAgentTasks();
+    }
+
+    function clearCompletedTasks() {
+      try { vscode.postMessage({ command: 'clear_completed_tasks' }); } catch (e) { /* ignore */ }
+      if (Array.isArray(window.__agentTasks)) {
+        window.__agentTasks = window.__agentTasks.filter(function(t){
+          var s = String((t && t.status) || '').toLowerCase();
+          return !(s === 'completed' || s === 'done' || s === 'failed' || s === 'error' || s === 'cancelled' || s === 'stopped');
+        });
+      }
+      renderAgentTasks();
+    }
+
+    function isActiveStatus(status) {
+      var s = String(status || '').toLowerCase();
+      return !(s === 'completed' || s === 'done' || s === 'failed' || s === 'error' || s === 'cancelled' || s === 'stopped');
+    }
+
+    function escapeHtmlTask(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function renderAgentTasks() {
+      const body = document.getElementById('taskSidebarBody');
+      if (!body) return;
+      const allTasks = (window.__agentTasks && Array.isArray(window.__agentTasks)) ? window.__agentTasks : [];
+
+      // Apply status filter + text query.
+      var filtered = allTasks.filter(function(t){
+        var status = (t && t.status) || 'running';
+        if (__taskFilterMode === 'active' && !isActiveStatus(status)) return false;
+        if (__taskQuery) {
+          var hay = ((t && (t.title || t.name || '')) || '') + ' ' + ((t && t.detail) || '') + ' ' + status;
+          if (hay.toLowerCase().indexOf(__taskQuery) === -1) return false;
+        }
+        return true;
+      });
+
+      // Summary line.
+      var summary = document.getElementById('taskSummary');
+      if (summary) {
+        var activeCount = allTasks.filter(function(t){ return isActiveStatus((t && t.status) || 'running'); }).length;
+        var doneCount = allTasks.length - activeCount;
+        summary.textContent = allTasks.length
+          ? (activeCount + ' active \u2022 ' + doneCount + ' finished \u2022 ' + allTasks.length + ' total')
+          : 'No active agent tasks.';
+      }
+
+      if (!allTasks.length) {
+        body.innerHTML = '<div class="task-empty">No active agent tasks.</div>';
+        return;
+      }
+      if (!filtered.length) {
+        body.innerHTML = '<div class="task-empty">No tasks match the current filter.</div>';
+        return;
+      }
+
+      body.innerHTML = filtered.map(function(t){
+        var title = escapeHtmlTask((t && (t.title || t.name || t.id)) || 'Task');
+        var status = String((t && t.status) || 'running');
+        var statusClass = escapeHtmlTask(status.toLowerCase());
+        var detail = (t && t.detail) ? '<div class="task-status">' + escapeHtmlTask(t.detail) + '</div>' : '';
+
+        // Meta: id, started, elapsed, tool name, progress.
+        var metaBits = [];
+        if (t && t.id) metaBits.push('<span>#' + escapeHtmlTask(t.id) + '</span>');
+        if (t && t.tool) metaBits.push('<span>\u2699 ' + escapeHtmlTask(t.tool) + '</span>');
+        if (t && typeof t.progress === 'number') metaBits.push('<span>' + Math.max(0, Math.min(100, t.progress)) + '%</span>');
+        if (t && t.startedAt) metaBits.push('<span>started ' + escapeHtmlTask(new Date(t.startedAt).toLocaleTimeString()) + '</span>');
+        var meta = metaBits.length ? '<div class="task-meta">' + metaBits.join('') + '</div>' : '';
+
+        // Per-task tools.
+        var tools = [];
+        if (t && t.id) {
+          tools.push('<button class="task-tool-btn" onclick="taskAction(\'focus\',\'' + escapeHtmlTask(t.id) + '\')" title="Focus"><span class="codicon codicon-go-to-file"></span>Focus</button>');
+          if (isActiveStatus(status)) {
+            tools.push('<button class="task-tool-btn" onclick="taskAction(\'cancel\',\'' + escapeHtmlTask(t.id) + '\')" title="Cancel"><span class="codicon codicon-stop-circle"></span>Cancel</button>');
+          } else {
+            tools.push('<button class="task-tool-btn" onclick="taskAction(\'retry\',\'' + escapeHtmlTask(t.id) + '\')" title="Retry"><span class="codicon codicon-debug-restart"></span>Retry</button>');
+          }
+        }
+        var toolsRow = tools.length ? '<div class="task-tools-row">' + tools.join('') + '</div>' : '';
+
+        return '<div class="task-item" data-task-id="' + escapeHtmlTask((t && t.id) || '') + '">' +
+          '<div class="task-item-header"><div class="task-title">' + title + '</div>' +
+          '<span class="task-badge ' + statusClass + '">' + escapeHtmlTask(status) + '</span></div>' +
+          detail + meta + toolsRow + '</div>';
+      }).join('');
+    }
+
+    function taskAction(action, id) {
+      try { vscode.postMessage({ command: 'task_action', action: action, taskId: id }); } catch (e) { /* ignore */ }
+    }
+
+    window.__refreshAgentTasks = renderAgentTasks;
+    window.__setAgentTasks = function(tasks) {
+      window.__agentTasks = Array.isArray(tasks) ? tasks : [];
+      renderAgentTasks();
+    };
+
+    // Handle task list pushed from the extension host.
+    window.addEventListener('message', function(event) {
+      var msg = event.data;
+      if (!msg || !msg.command) return;
+      if (msg.command === 'tasks_list') {
+        window.__agentTasks = Array.isArray(msg.tasks) ? msg.tasks : [];
+        renderAgentTasks();
+      }
+    });
 
 function toggleHistorySidebar() {
       historySidebarVisible = !historySidebarVisible;

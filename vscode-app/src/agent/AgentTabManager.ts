@@ -385,6 +385,10 @@ export class AgentTabManager {
     const priorHistory = [...tabState.history];
     tabState.history.push(userMessage);
     this.sendToWebview({ command: 'user_message', content: userInput, timestamp: Date.now() });
+    // @anchor:agent-tasks-registry — register this execution as a live task.
+    const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const taskTitle = userInput.length > 80 ? userInput.slice(0, 77) + '…' : userInput;
+    this.registerTask({ id: taskId, title: taskTitle || 'Agent request', status: 'running', detail: 'Processing user input', progress: 5 });
     try {
       tabState.accumulatedToolCalls = [];
       this.cancelTokenSource = new vscode.CancellationTokenSource();
@@ -431,6 +435,8 @@ export class AgentTabManager {
             break;
           case 'tool_call_started':
             this.sendToWebview({ command: 'tool_start', toolName: chunk.toolName, args: chunk.args, timestamp: chunk.timestamp });
+            // @anchor:agent-tasks-registry — surface the running tool in the card.
+            this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
             break;
           case 'tool_call_completed':
             const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result };
@@ -534,6 +540,8 @@ export class AgentTabManager {
         this.sendToWebview({ command: 'thinking_done' });
         this.sendToWebview({ command: 'assistant_response', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, durationMs, timestamp: Date.now() });
         this.log('Complete: ' + tabState.accumulatedToolCalls.length + ' tools, ' + (Date.now() - tabState.lastActivityAt) + 'ms');
+        // @anchor:agent-tasks-registry — mark the execution task complete.
+        this.updateTask(taskId, { status: 'completed', detail: `Completed with ${tabState.accumulatedToolCalls.length} tool call(s)`, progress: 100 });
       } else if (hasAgentError && !this.cancelTokenSource?.token.isCancellationRequested) {
         // Add the error as an assistant message to history so the user sees it on resume.
         // The text-only message will be filtered out when injecting into LLM context
@@ -541,6 +549,8 @@ export class AgentTabManager {
         const errorContent = responseText || 'Agent encountered an error.';
         const assistantMessage: ChatMessage = { role: 'assistant', content: `⚠️ ${errorContent}`, timestamp: Date.now() };
         tabState.history.push(assistantMessage);
+        // @anchor:agent-tasks-registry — mark the execution task as failed.
+        this.updateTask(taskId, { status: 'failed', detail: 'Agent encountered an error', progress: 100 });
         // Save session state even on error so resumed conversations preserve context
         try {
           tabState.sessionState = this.currentAgentBridge.getSessionState();
@@ -558,6 +568,11 @@ export class AgentTabManager {
         this.log('Error processing input: ' + error.message);
         vscode.window.showErrorMessage('Agent error: ' + error.message);
         this.sendToWebview({ command: 'error', error: error.message, timestamp: Date.now() });
+        // @anchor:agent-tasks-registry — record the failure in the task registry.
+        this.updateTask(taskId, { status: 'failed', detail: error.message, progress: 100 });
+      } else {
+        // @anchor:agent-tasks-registry — record cancellation.
+        this.updateTask(taskId, { status: 'cancelled', detail: 'Cancelled by user', progress: 100 });
       }
     } finally {
       this.isProcessing = false;
@@ -658,6 +673,9 @@ export class AgentTabManager {
           }
           break;
         case 'fetch_history': await this.sendHistoryToWebview(); break;
+        case 'fetch_tasks': await this.sendTasksToWebview(); break;
+        case 'clear_completed_tasks': this.clearCompletedTasks(); await this.sendTasksToWebview(); break;
+        case 'task_action': await this.handleTaskAction(message.action, message.taskId); break;
         case 'resume_conversation': await this.resumeConversationFromWebview(message.conversationId); break;
         case 'new_chat':
           const confirmNew = await vscode.window.showWarningMessage(
@@ -713,6 +731,73 @@ export class AgentTabManager {
       }
     }, null, this.context.subscriptions);
     this.webviewPanel.onDidDispose(() => { this.webviewPanel = null; this.log('Webview panel disposed'); }, null, this.context.subscriptions);
+  }
+
+  /** In-memory registry of agent tasks surfaced to the webview. */
+  // @anchor:agent-tasks-registry
+  private agentTasks: Array<{ id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }> = [];
+
+  /**
+   * Register (or replace) a task in the webview-facing registry and push the
+   * updated list. This is the producer that keeps the "Agent Tasks" window
+   * populated from the real execution lifecycle. // @anchor:agent-tasks-registry
+   */
+  private registerTask(task: { id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }): void {
+    const now = Date.now();
+    const existing = this.agentTasks.find(t => t.id === task.id);
+    if (existing) {
+      Object.assign(existing, task, { updatedAt: now });
+    } else {
+      this.agentTasks.push({ startedAt: now, updatedAt: now, ...task });
+    }
+    void this.sendTasksToWebview();
+  }
+
+  /** Patch an existing task by id (no-op if not found) and push the list. // @anchor:agent-tasks-registry */
+  private updateTask(id: string, patch: { status?: string; detail?: string; tool?: string; progress?: number }): void {
+    const task = this.agentTasks.find(t => t.id === id);
+    if (!task) { return; }
+    Object.assign(task, patch, { updatedAt: Date.now() });
+    void this.sendTasksToWebview();
+  }
+
+  private static isActiveTaskStatus(status: string): boolean {
+    const s = String(status || '').toLowerCase();
+    return !(s === 'completed' || s === 'done' || s === 'failed' || s === 'error' || s === 'cancelled' || s === 'stopped');
+  }
+
+  private clearCompletedTasks(): void {
+    this.agentTasks = this.agentTasks.filter(t => AgentTabManager.isActiveTaskStatus(t.status));
+  }
+
+  private async handleTaskAction(action: string, taskId: string): Promise<void> {
+    const task = this.agentTasks.find(t => t.id === taskId);
+    if (!task) { return; }
+    switch (action) {
+      case 'focus':
+        await this.sendTasksToWebview();
+        break;
+      case 'cancel':
+        task.status = 'cancelled';
+        task.updatedAt = Date.now();
+        await this.stopAgent();
+        break;
+      case 'retry':
+        task.status = 'pending';
+        task.updatedAt = Date.now();
+        break;
+      default:
+        break;
+    }
+    await this.sendTasksToWebview();
+  }
+
+  private async sendTasksToWebview(): Promise<void> {
+    try {
+      this.sendToWebview({ command: 'tasks_list', tasks: this.agentTasks });
+    } catch (error: any) {
+      this.log('Error sending tasks: ' + error.message);
+    }
   }
 
   private async sendHistoryToWebview(): Promise<void> {

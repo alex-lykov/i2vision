@@ -43,8 +43,9 @@ closed: YYYY-MM-DD       # set together with status: done
 ---
 ```
 
-Body sections: `## Goal`, `## Plan`, `## Log` (append-only, newest on top),
-`## Definition of Done` (checked off at close).
+Body sections: `## Goal`, `## Plan`, `## Acceptance criteria` (required; see
+below), `## Log` (append-only, newest on top), `## Definition of Done`
+(checked off at close).
 
 ## Lifecycle
 
@@ -82,6 +83,30 @@ Otherwise answer it in the conversation and drop it. Two kinds of task:
 ### Close (done)
 
 Run the Definition of Done below **before** setting `status: done`.
+
+## Acceptance criteria (required before close)
+
+Every task file MUST contain a `## Acceptance criteria` section. A criterion is a
+checkable, evidenced statement about an observable outcome of *this* task — not
+the generic DoD below.
+
+```markdown
+## Acceptance criteria
+- [x] AC1 — <observable outcome> (evidence: <file:line | command output | commit SHA>)
+- [ ] AC2 —
+```
+
+Rules:
+
+- A box is `[x]` **only** when it carries evidence (line cite, pasted command
+  output, test name, or commit SHA). A tick without evidence is a bug.
+- **Gate:** `status: done` requires (a) **every** acceptance criterion `[x]`
+  **and** (b) at least one passing verification recorded in `## Log`
+  (`tsc --noEmit` exit 0, `sync:check` exit 0, or a green test run).
+- The generic DoD below is necessary but **not sufficient** — the acceptance
+  criteria define what "done for this task" means.
+- If a criterion cannot be met, the task stays `blocked`/`in-progress` with the
+  reason in `## Log`. It does not move to `tasks/done/`.
 
 ## Definition of Done
 

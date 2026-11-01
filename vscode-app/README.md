@@ -10,6 +10,7 @@ AI-powered coding assistant with agent-based automation, integrated directly int
 - **Smart Loop Detection**: Prevents infinite loops with intelligent nudging
 - **Plan Detection**: Forces tool execution when LLM describes plans
 - **Safety First**: Path validation, command blocking, workspace isolation
+- **Live Agent Tasks window**: Track every request and tool call in the session with status badges, progress and Focus/Cancel/Retry actions
 
 ## Requirements
 
@@ -101,6 +102,26 @@ npm run package
 - **Purpose**: Visual understanding, UI analysis
 - **Tools**: File operations, search
 
+## Agent Tasks
+
+The agent tab has an **Agent Tasks** window (the tasks button in the tab toolbar,
+tooltip `Agent Tasks (T)`). It lists every agent execution in the current
+session as a card:
+
+- **Status badge** — pending, running, completed, failed or cancelled.
+- **Detail + tool** — what the request is doing, and the tool currently running.
+- **Progress** — percentage through the request.
+- **Meta** — task id, tool, started time.
+- **Per-task tools** — **Focus**, **Cancel** (stops the running agent and marks
+  the task cancelled) and **Retry**.
+
+The toolbar provides a text filter, **All**/**Active** status toggles, a
+**Refresh** button and a **Clear completed** action. The registry lives in
+`AgentTabManager` (`registerTask` / `updateTask`) and is fed from the real
+execution lifecycle in `processUserInput`: a task is registered when a request
+starts, updated as each tool call begins, and closed as completed, failed or
+cancelled — so the window updates live.
+
 ## Configuration
 
 Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:
@@ -136,6 +157,16 @@ toolSelection:
 ```
 
 ## Commands
+
+### Agent tab
+
+| Action | Where |
+|---|---|
+| Agent Tasks | Tab toolbar button (`Agent Tasks (T)`) |
+| New Chat | Tab toolbar |
+| Conversation History | Tab toolbar |
+| Settings | Tab toolbar |
+
 
 | Command | Description |
 |---------|-------------|

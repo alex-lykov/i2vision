@@ -7,7 +7,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Status | Progress | Docs |
 |----|-------|--------|----------|------|
-| —  | —     | —      | —        | —    |
+| T6 | Design & implement Agent Tasks window with live registry | verifying | 80% | tasks/T6-design-implement-agent-tasks-window-with-live-registry.md |
 
 ## Recently done
 
@@ -24,4 +24,5 @@ gantt
     section Now
     scaffolding        :done, 2026-10-29, 1d
     T5 icons           :done, 2026-10-31, 1d
+    T6 agent tasks     :active, 2026-11-01, 3d
 ```

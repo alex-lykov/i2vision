@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-01 — T6: Agent Tasks window with live registry
+- Outcome: the agent tab's **Agent Tasks** window is now populated from the real execution lifecycle. `AgentTabManager.registerTask()` / `updateTask()` register a task when `processUserInput` starts (`running`), update it on each `tool_call_started` (`Running <tool>`, progress 50), and close it as `completed`, `failed` or `cancelled` at the matching exit; every transition pushes `tasks_list` to the webview. The modal already had the toolbar, filters, status badges and Focus/Cancel/Retry actions — it was simply always empty before because nothing populated the registry.
+- Key decision: the webview is a pure renderer; the host registry is the single source of truth and pushes on every transition (no polling, no duplicate state). Long-lived code is tagged `@anchor:agent-tasks-registry` rather than a task id. Also: the task file for this work was created retroactively — the feature was first built in chat without one, which is exactly what the tracker exists to prevent.
+- Commit: pending
+- Task: tasks/done/T6-design-implement-agent-tasks-window-with-live-registry.md
+
 ## 2026-10-31 — T5: Fix blank SVG icons in agent tab
 - Outcome: every inline agent SVG now renders as a visible outline icon in every container (copy button, section headers, status chips, expand toggles), colour driven deterministically by `currentColor`. Root causes fixed: `.copy-card-button svg{fill:currentColor}` overrode the `fill="none"` presentation attribute (removed); every icon string lacked `xmlns` (added via shared `NS` constant + `class="agent-icon"`); emoji fallbacks in `AgentOutputCard.getSectionIcon` replaced with `ICONS.apply` / `ICONS.error`. Follow-up polish: the 4 header buttons (New Chat / Settings / Agent Tasks / History) upgraded from solid-fill custom paths to a coherent Lucide-style outline family (viewBox 0 0 24 24, stroke 1.8, round caps/joins), with a higher-specificity `.btn-icon svg.agent-icon` stroke rule so the global `.btn-icon svg{fill:currentColor;stroke:none}` no longer force-fills them.
 - Blocker fixed en route: a malformed `{"name":"X":{}}` tool-call shape (missing `"arguments"`) ended turns as TEXT_ONLY with 0 tools; repaired in `AgentBridge.parseToolCallsFromText` via `repairNameColonBraceShape()` (`@anchor:tool-call-repair`).

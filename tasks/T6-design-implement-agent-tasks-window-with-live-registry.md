@@ -11,7 +11,8 @@ docs:
 tags:
   - "@task:T6"
 created: 2026-11-01
-commits: []              # append SHAs at close (pending)
+commits:
+  - 96ad518              # wip(T6): window + live registry, reopened as verifying
 ---
 
 ## Goal
@@ -36,6 +37,13 @@ registers tasks from the real execution lifecycle in `AgentTabManager`.
 - [x] Verify typecheck + sync:check
 
 ## Log
+
+### [2026-11-01] — Committed, still `verifying`
+- Commit `96ad518` — `wip(T6): Agent Tasks window live registry; reopen T6 as
+  verifying with acceptance criteria`. Recorded in `commits:`.
+- Deliberately **not** closed: this task is the one that exposed the missing
+  criteria gate, so it will be closed *through* that gate (T7) rather than by
+  hand. Reaching `done` by assertion is precisely the defect being fixed.
 
 ### [2026-11-01] — Reopened as `verifying`
 - T6 had been marked `done` by assertion: no task-specific acceptance
@@ -107,7 +115,7 @@ See `tasks/README.md#definition-of-done`.
 - [x] README updated — `## Agent Tasks` section present
 - [x] changelog `(T6)` bullet added
 - [x] sync:check passes — exit 0 (see AC7)
-- [ ] **commits:** list populated with the wip + final SHAs
+- [x] **commits:** list populated — `96ad518` (implementation + reopen)
 - [ ] moved to `tasks/done/` — **blocked until the commit exists**
 - [x] journal.md updated
 - [x] progress.md updated — T6 shown under Active as `verifying`

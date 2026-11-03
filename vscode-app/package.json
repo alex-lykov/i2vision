@@ -64,6 +64,11 @@
                 "category": "i2-Vision"
             },
             {
+                "command": "i2vision.refreshAgentsMd",
+                "title": "Refresh AGENTS.md (common section)",
+                "category": "i2-Vision"
+            },
+            {
                 "command": "i2vision.helloWorld",
                 "title": "Hello World",
                 "category": "i2-Vision"

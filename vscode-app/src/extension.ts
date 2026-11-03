@@ -105,6 +105,22 @@ export async function activate(context: vscode.ExtensionContext) {
         // Scan workspace on startup (optional)
         scanWorkspaceOnStartup(workspaceRoot);
 
+        // Ensure AGENTS.md exists with an up-to-date COMMON section.
+        // Silent refresh: never wraps or rewrites a hand-written file, and the
+        // user-editable PROJECT section is always preserved.
+        // @doc:README.md#agentsmd
+        try {
+            const { ensureAgentsMd } = require('./providers/AgentsMdGenerator');
+            const agentsResult = ensureAgentsMd(workspaceRoot);
+            if (agentsResult.created) {
+                outputChannel.appendLine(`AGENTS.md created: ${agentsResult.path}`);
+            } else if (agentsResult.updated) {
+                outputChannel.appendLine(`AGENTS.md common section refreshed: ${agentsResult.path}`);
+            }
+        } catch (agentsErr: any) {
+            outputChannel.appendLine(`AGENTS.md generation failed (non-blocking): ${agentsErr.message}`);
+        }
+
         // Show welcome message
         vscode.window.showInformationMessage('i2-Vision extension is now active! 🚀');
 
@@ -146,6 +162,30 @@ function registerCommands(context: vscode.ExtensionContext, workspaceRoot: strin
         await handleInitializeProject(workspaceRoot);
     });
     context.subscriptions.push(initCmd);
+
+    // Refresh AGENTS.md common section (i2vision.refreshAgentsMd)
+    const refreshAgentsCmd = vscode.commands.registerCommand('i2vision.refreshAgentsMd', async () => {
+        if (!workspaceRoot) {
+            vscode.window.showErrorMessage('No workspace folder open. Cannot generate AGENTS.md.');
+            return;
+        }
+        try {
+            const { ensureAgentsMd } = require('./providers/AgentsMdGenerator');
+            const result = ensureAgentsMd(workspaceRoot, { allowWrap: true });
+            if (result.unchanged) {
+                vscode.window.showInformationMessage('AGENTS.md is already up to date.');
+            } else if (result.created) {
+                vscode.window.showInformationMessage('✓ AGENTS.md created at the workspace root.');
+            } else {
+                vscode.window.showInformationMessage('✓ AGENTS.md common section refreshed. Your PROJECT section was preserved.');
+            }
+            outputChannel.appendLine(`AGENTS.md ensured: ${result.path} (created=${result.created}, updated=${result.updated})`);
+        } catch (error: any) {
+            outputChannel.appendLine(`AGENTS.md generation failed: ${error.message}`);
+            vscode.window.showErrorMessage(`Failed to generate AGENTS.md: ${error.message}`);
+        }
+    });
+    context.subscriptions.push(refreshAgentsCmd);
 
     // Open project command
     const openProjectCmd = vscode.commands.registerCommand('i2vision.openProject', async (item?: I2VisionTreeItem) => {
@@ -501,6 +541,20 @@ cli:
         const requirementsDir = require('path').join(visionAiDir, 'vision', 'requirements');
         fs.mkdirSync(requirementsDir, { recursive: true });
         
+        // Initialize AGENTS.md with the common template + a project section.
+        // Explicit init is the only place where a legacy (marker-less) file is
+        // wrapped into the PROJECT section so nothing the user wrote is lost.
+        // @doc:README.md#agentsmd
+        try {
+            const { ensureAgentsMd } = require('./providers/AgentsMdGenerator');
+            const agentsResult = ensureAgentsMd(workspaceRoot, { allowWrap: true });
+            outputChannel.appendLine(
+                `AGENTS.md ensured: ${agentsResult.path} (created=${agentsResult.created}, updated=${agentsResult.updated})`
+            );
+        } catch (agentsErr: any) {
+            outputChannel.appendLine(`AGENTS.md generation failed: ${agentsErr.message}`);
+        }
+
         outputChannel.appendLine('VSLFC structure initialized successfully');
         vscode.window.showInformationMessage('✓ VSLFC structure initialized! Check .vision-ai directory.');
         

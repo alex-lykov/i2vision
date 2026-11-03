@@ -115,12 +115,19 @@ session as a card:
 - **Per-task tools** — **Focus**, **Cancel** (stops the running agent and marks
   the task cancelled) and **Retry**.
 
-The toolbar provides a text filter, **All**/**Active** status toggles, a
-**Refresh** button and a **Clear completed** action. The registry lives in
-`AgentTabManager` (`registerTask` / `updateTask`) and is fed from the real
-execution lifecycle in `processUserInput`: a task is registered when a request
-starts, updated as each tool call begins, and closed as completed, failed or
-cancelled — so the window updates live.
+The toolbar provides a text filter, **All tasks**/**Active only** status
+toggles, a **Refresh** button and a **Clear completed** action. The registry
+lives in `AgentTabManager` (`registerTask` / `updateTask`) and is fed from the
+real execution lifecycle in `processUserInput`: a task is registered when a
+request starts, updated as each tool call begins, and closed as completed,
+failed or cancelled — so the window updates live.
+
+The registry is **persisted in `workspaceState`** on every transition and
+rehydrated when `AgentTabManager` is constructed, so the window survives a
+window reload instead of emptying. It is also pushed to the webview on first
+paint: the webview's `load` handler posts `fetch_tasks`, and `showWebview()`
+re-sends the current list after assigning the panel HTML (both for an existing
+re-rendered panel and for a newly created one) — no manual Refresh needed.
 
 ## Configuration
 

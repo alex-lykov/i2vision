@@ -129,6 +129,10 @@ paint: the webview's `load` handler posts `fetch_tasks`, and `showWebview()`
 re-sends the current list after assigning the panel HTML (both for an existing
 re-rendered panel and for a newly created one) — no manual Refresh needed.
 
+For the full design — registry shape, lifecycle hooks, message protocol,
+persistence semantics and the known gaps in `Focus` / `Retry` — see
+[`docs/guides/agent-tasks.md`](docs/guides/agent-tasks.md).
+
 ## Configuration
 
 Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:

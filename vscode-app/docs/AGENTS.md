@@ -11,7 +11,7 @@ read that first. This file only maps *what lives here*.
 
 - `index.md` — entry point / navigation hub
 - `architecture.md` — system design and data flow
-- `guides/` — task-oriented how-tos (`ollama-setup.md`, `adding-a-tool.md`, `agent-system.md`)
+- `guides/` — task-oriented how-tos (`ollama-setup.md`, `adding-a-tool.md`, `agent-system.md`, `agent-tasks.md`)
 - `journal.md` — append-only chronological log of work
 - `progress.md` — current status snapshot
 - `sync-map.json` — machine map of code ↔ doc anchors

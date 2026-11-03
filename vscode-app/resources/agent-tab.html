@@ -27,7 +27,16 @@
     .codicon-question { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.6'/><path d='M6 6.2a2 2 0 114 0c0 1.2-2 1.4-2 3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><circle cx='8' cy='11.8' r='1' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     /* Generic fallback for dynamic codicon names (e.g. categoryInfo.icon): a dot,
        so an unknown icon is still visibly present instead of an empty box. */
-    .codicon:not([class*="codicon-"]) , .codicon[class*="codicon-"]:not(.codicon-folder):not(.codicon-reply):not(.codicon-loading):not(.codicon-error):not(.codicon-debug-stop):not(.codicon-play):not(.codicon-check):not(.codicon-question) { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.2' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+        /* Icons used by the Agent Tasks window and other panel buttons. Missing
+       masks previously fell through to the generic dot below, which read as a
+       test/placeholder mark in the tasks UI. */
+    .codicon-checklist { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1.5 3.5l1 1 2-2' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/><path d='M6 4h8' stroke='black' stroke-width='1.4' stroke-linecap='round'/><path d='M1.5 7.5l1 1 2-2' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/><path d='M6 8h8' stroke='black' stroke-width='1.4' stroke-linecap='round'/><path d='M1.5 11.5l1 1 2-2' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/><path d='M6 12h8' stroke='black' stroke-width='1.4' stroke-linecap='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-refresh { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M13 8a5 5 0 11-2-4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><path d='M13 2v4h-4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-clear-all { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 4h10M3 8h10M3 12h10' stroke='black' stroke-width='1.6' stroke-linecap='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-go-to-file { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 3h6v10H2z' fill='none' stroke='black' stroke-width='1.4'/><path d='M8 8h6M11 5l3 3-3 3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-stop-circle { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.4'/><rect x='5.5' y='5.5' width='5' height='5' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-debug-restart { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 8a5 5 0 115 5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><path d='M3 13v-4h4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon:not([class*="codicon-"]) , .codicon[class*="codicon-"]:not(.codicon-folder):not(.codicon-reply):not(.codicon-loading):not(.codicon-error):not(.codicon-debug-stop):not(.codicon-play):not(.codicon-check):not(.codicon-question):not(.codicon-checklist):not(.codicon-refresh):not(.codicon-clear-all):not(.codicon-go-to-file):not(.codicon-stop-circle):not(.codicon-debug-restart) { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.2' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
   </style>
   <style>
     /* ===== COMMON WEBVIEW STYLES (shared with Settings UI) ===== */
@@ -400,10 +409,10 @@
     </div>
     <div class="task-toolbar" id="taskToolbar">
       <input type="text" class="task-filter" id="taskFilterInput" placeholder="Filter tasks…" oninput="applyTaskFilter()" />
-      <button class="task-tool-btn active" id="taskFilterAll" onclick="setTaskFilter('all')" title="Show all">All</button>
-      <button class="task-tool-btn" id="taskFilterActive" onclick="setTaskFilter('active')" title="Show active">Active</button>
-      <button class="task-tool-btn" id="taskRefreshBtn" onclick="refreshAgentTasks()" title="Refresh"><span class="codicon codicon-refresh"></span></button>
-      <button class="task-tool-btn" id="taskClearBtn" onclick="clearCompletedTasks()" title="Clear completed"><span class="codicon codicon-clear-all"></span></button>
+      <button class="task-tool-btn active" id="taskFilterAll" onclick="setTaskFilter('all')" title="Show every task (active + finished)">All tasks</button>
+      <button class="task-tool-btn" id="taskFilterActive" onclick="setTaskFilter('active')" title="Show only tasks still running">Active only</button>
+      <button class="task-tool-btn" id="taskRefreshBtn" onclick="refreshAgentTasks()" title="Reload the task list from the extension host"><span class="codicon codicon-refresh"></span>Refresh</button>
+      <button class="task-tool-btn" id="taskClearBtn" onclick="clearCompletedTasks()" title="Remove finished tasks from the list"><span class="codicon codicon-clear-all"></span>Clear</button>
     </div>
     <div class="task-summary" id="taskSummary">No active agent tasks.</div>
     <div class="task-sidebar-body" id="taskSidebarBody">
@@ -500,9 +509,12 @@
     
     window.addEventListener('load', function() {
       vscode.postMessage({ command: 'fetch_models' });
-      // Fetch history on load
+      // Fetch history + tasks on load. `load` fires every time the webview HTML
+      // is (re)assigned, so this also covers panel recreation: the host registry
+      // survives in AgentTabManager, but a disposed panel never re-pushes it.
       setTimeout(() => {
         vscode.postMessage({ command: 'fetch_history' });
+        vscode.postMessage({ command: 'fetch_tasks' });
       }, 500);
 
       // Initialize auto-scroll toggle state

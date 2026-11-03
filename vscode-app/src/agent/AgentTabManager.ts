@@ -64,7 +64,9 @@ export class AgentTabManager {
     if (workspaceRoot) {
       this.historyManager = new ConversationHistoryManager(workspaceRoot);
     }
-    this.log('AgentTabManager initialized');
+    // Rehydrate the task registry so the Agent Tasks window survives reloads.
+    this.agentTasks = this.context.workspaceState.get<Array<{ id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }>>('agentTasks', []);
+    this.log('AgentTabManager initialized (' + this.agentTasks.length + ' persisted task(s))');
   }
 
   async initialize(): Promise<void> {
@@ -611,6 +613,9 @@ export class AgentTabManager {
     if (this.webviewPanel) {
       this.webviewPanel.webview.html = this.getWebviewContent();
       this.webviewPanel.reveal(vscode.ViewColumn.One);
+      // @anchor:agent-tasks-registry — HTML reassignment rebuilds the webview
+      // DOM, so the task list must be re-pushed or the panel renders empty.
+      void this.sendTasksToWebview();
       if (loadConversation && this.activeTabId) {
         this.loadedConversationTimeout = setTimeout(() => { if (this.activeTabId) this.sendLoadedConversation(this.activeTabId); }, 500);
       }
@@ -622,6 +627,9 @@ export class AgentTabManager {
       localResourceRoots: [vscode.Uri.file(path.join(this.context.extensionPath, 'media'))]
     });
     this.webviewPanel.webview.html = this.getWebviewContent();
+    // @anchor:agent-tasks-registry — push the current registry into the fresh
+    // panel so 'Agent Tasks' is populated immediately, not after a manual refresh.
+    void this.sendTasksToWebview();
     if (loadConversation && this.activeTabId) {
       this.loadedConversationTimeout = setTimeout(() => { if (this.activeTabId) this.sendLoadedConversation(this.activeTabId); }, 500);
     }
@@ -673,7 +681,7 @@ export class AgentTabManager {
           }
           break;
         case 'fetch_history': await this.sendHistoryToWebview(); break;
-        case 'fetch_tasks': await this.sendTasksToWebview(); break;
+        case 'fetch_tasks': this.log('fetch_tasks → ' + this.agentTasks.length + ' task(s)'); await this.sendTasksToWebview(); break;
         case 'clear_completed_tasks': this.clearCompletedTasks(); await this.sendTasksToWebview(); break;
         case 'task_action': await this.handleTaskAction(message.action, message.taskId); break;
         case 'resume_conversation': await this.resumeConversationFromWebview(message.conversationId); break;
@@ -750,6 +758,7 @@ export class AgentTabManager {
     } else {
       this.agentTasks.push({ startedAt: now, updatedAt: now, ...task });
     }
+    this.persistTasks();
     void this.sendTasksToWebview();
   }
 
@@ -758,6 +767,7 @@ export class AgentTabManager {
     const task = this.agentTasks.find(t => t.id === id);
     if (!task) { return; }
     Object.assign(task, patch, { updatedAt: Date.now() });
+    this.persistTasks();
     void this.sendTasksToWebview();
   }
 
@@ -768,6 +778,7 @@ export class AgentTabManager {
 
   private clearCompletedTasks(): void {
     this.agentTasks = this.agentTasks.filter(t => AgentTabManager.isActiveTaskStatus(t.status));
+    this.persistTasks();
   }
 
   private async handleTaskAction(action: string, taskId: string): Promise<void> {
@@ -789,7 +800,13 @@ export class AgentTabManager {
       default:
         break;
     }
+    this.persistTasks();
     await this.sendTasksToWebview();
+  }
+
+  /** Persist the registry so a reload does not wipe the Agent Tasks window. */
+  private persistTasks(): void {
+    void this.context.workspaceState.update('agentTasks', this.agentTasks);
   }
 
   private async sendTasksToWebview(): Promise<void> {

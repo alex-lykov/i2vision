@@ -13,6 +13,7 @@ tags:
 created: 2026-11-01
 commits:
   - 96ad518              # wip(T6): window + live registry, reopened as verifying
+  - b8e26b3              # wip(T6): registry persistence, toolbar glyphs, first-paint push
 ---
 
 ## Goal
@@ -37,6 +38,18 @@ registers tasks from the real execution lifecycle in `AgentTabManager`.
 - [x] Verify typecheck + sync:check
 
 ## Log
+
+### [2026-11-01] — Follow-up commit `b8e26b3`, still `verifying`
+- Committed the remaining T6 work: registry rehydration from
+  `workspaceState` on init, `persistTasks()` on every transition, and
+  `sendTasksToWebview()` after HTML reassignment in `showWebview()` so the
+  panel is populated on first paint. Plus the toolbar glyph fixes in
+  `resources/agent-tab.html` (explicit codicon masks + text labels).
+- Corrected the stale DoD line: the `moved to tasks/done/` box blamed a
+  missing commit, but `96ad518` was already recorded. The real blocker is
+  T7's gate.
+- `tsc --noEmit` → `Build successful`; `npm run sync:check` → exit 0
+  (`root=D:\proj\AI\i2-vision, 6 tasks known`).
 
 ### [2026-11-01] — Committed, still `verifying`
 - Commit `96ad518` — `wip(T6): Agent Tasks window live registry; reopen T6 as
@@ -116,6 +129,6 @@ See `tasks/README.md#definition-of-done`.
 - [x] changelog `(T6)` bullet added
 - [x] sync:check passes — exit 0 (see AC7)
 - [x] **commits:** list populated — `96ad518` (implementation + reopen)
-- [ ] moved to `tasks/done/` — **blocked until the commit exists**
+- [ ] moved to `tasks/done/` — **held until T7's acceptance-criteria gate exists** (commit `b8e26b3` is in place; the remaining blocker is the gate, not the SHA)
 - [x] journal.md updated
 - [x] progress.md updated — T6 shown under Active as `verifying`

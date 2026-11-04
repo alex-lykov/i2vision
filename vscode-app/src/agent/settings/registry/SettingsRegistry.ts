@@ -35,12 +35,13 @@ export class SettingsRegistry {
   getSchema(): SettingsSchema {
     const sectionsMap: Map<string, SettingsSection> = new Map();
     for (const desc of this.descriptors) {
-      const sectionId = desc.section.toLowerCase().replace(/\s+/g, '-');
+      const baseSection = desc.provider ? `${desc.provider}/${desc.category || 'General'}` : desc.section;
+    const sectionId = baseSection.toLowerCase().replace(/\s+/g, '-');
       let section = sectionsMap.get(sectionId);
       if (!section) {
         section = {
           id: sectionId,
-          title: desc.section,
+          title: baseSection,
           order: 0,
           settings: []
         };

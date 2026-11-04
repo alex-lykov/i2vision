@@ -11,6 +11,10 @@ export type SettingType = 'boolean' | 'number' | 'string' | 'enum' | 'range';
 export type SettingValidator = (value: any) => string[];
 
 export interface SettingDescriptor {
+  /** Provider identifier (e.g., 'ollama', 'deepseek') – used for hierarchical grouping */
+  provider?: string;
+  /** Category within the provider (e.g., 'Model', 'Authentication') */
+  category?: string;
   /** Unique key used for storage and retrieval */
   key: string;
   /** UI section name (e.g., "Ollama Provider") */

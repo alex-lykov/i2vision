@@ -59,7 +59,20 @@ function renderSection(section: { id: string; title: string; settings: SettingDe
 }
 
 export function buildSettingsView(state: SettingsState): string {
-  const sectionsHtml = state.schema.sections.map((section) => renderSection(section, state.values)).join('');
+    // Build provider selector options from sections (provider/category)
+  const providerSet = new Set<string>();
+  state.schema.sections.forEach(section => {
+    const title = section.title;
+    const slashIdx = title.indexOf('/');
+    if (slashIdx > -1) {
+      const provider = title.substring(0, slashIdx);
+      providerSet.add(provider);
+    }
+  });
+  const providerOptions = ['All', ...Array.from(providerSet).sort()].map(p => `<option value="${p}">${p}</option>`).join('');
+  const providerSelector = `<div class="provider-selector" style="margin: 8px 0;"><label for="providerSelect">Provider:</label> <select id="providerSelect">${providerOptions}</select></div>`;
+  // Render all sections; client‑side script will hide non‑matching ones
+  const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSection(section, state.values)).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -123,6 +136,30 @@ export function buildSettingsView(state: SettingsState): string {
   </div>
   <script>
     const vscode = acquireVsCodeApi();
+
+  // Provider filter logic – run after DOM is ready
+  const providerSelect = document.getElementById('providerSelect');
+  if (!providerSelect) {
+    console.error('Provider selector not found');
+  } else {
+    function filterSections() {
+      const selected = providerSelect.value.toLowerCase();
+      const sections = document.querySelectorAll('.section');
+      sections.forEach(section => {
+        const id = section.dataset.section?.toLowerCase() || '';
+        if (selected === 'all' || id.startsWith(selected + '/')) {
+          section.style.display = '';
+        } else {
+          section.style.display = 'none';
+        }
+      });
+    }
+    providerSelect.addEventListener('change', filterSections);
+    console.log('Provider selector initialized with options:', providerSelect.options.length);
+    console.log('Current selected provider:', providerSelect.value);
+    // Initial filter (show all or selected default)
+    filterSections();
+  }
 
     document.addEventListener('change', (event) => {
       const target = event.target;

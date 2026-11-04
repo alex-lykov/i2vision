@@ -1,0 +1,130 @@
+---
+id: T8
+title: Agent task tracking architecture — disk-backed tracker, candidate flow, continuation policy
+status: in-progress
+progress: 10
+created: 2026-11-04
+updated: 2026-11-04
+---
+
+# T8 — Agent task tracking architecture
+
+## Why
+
+The agent tab "tasks" panel is a **turn log**, not a task tracker. In
+`vscode-app/src/agent/AgentTabManager.ts` (`processUserInput`) every user
+message unconditionally registers a synthetic task (`task-${Date.now()}-...`,
+title = first 80 chars of the message). `agentTasks` is a flat in-memory array
+persisted to `workspaceState`, fully disconnected from the on-disk tracker
+(`tasks/TNNN-*.md`, frontmatter, `## Log`, `@task:TNNN` anchors, `git mv` to
+`done/`). Consequences: noise, no identity across messages, parallel source of
+truth, no real lifecycle, no candidate step.
+
+A task is a **unit of intent** that outlives a chat message: durable record of
+*why* code changed, carries `@task:TNNN` anchors, has progress + log, survives
+restarts. The panel must become a **view over the tracker on disk**, with the
+live session layered on top.
+
+## Plan
+
+1. **`vscode-app/src/agent/TaskTracker.ts`** (new, disk-backed, sole writer):
+   load `tasks/*.md` + `tasks/done/*.md` on init and on a `tasks/**` watcher;
+   parse frontmatter (`id`,`title`,`status`,`progress`,`created`,`updated`) and
+   `## Log`; APIs `list/get/createCandidate/promote/appendLog/setProgress/close`
+   + `createFromTemplate`.
+2. **AgentTabManager**: `registerTask`/`updateTask` become activity rows attached
+   to a task; `agentTasks` replaced by `tracker.list()` + `liveActivity` map;
+   remove `clearCompletedTasks`.
+3. **Task binding policy** at start of `processUserInput`: continuation / new
+   substantive request / trivial, driven by Settings (see below).
+4. **Panel & webview**: `tasks_list` payload `{ tracked, candidates, live }`;
+   real status badges; candidate group; live overlay on current row; focus opens
+   markdown, cancel → stopAgent, retry removed.
+5. **Commands/docs**: `i2vision.tasks.refresh|newCandidate|close`; update
+   `changelog.md` and AGENTS.md task-lifecycle section.
+
+## Continuation policy — Settings-driven (user preference)
+
+```
+i2vision.tasks.continuationPolicy: "auto" | "suggest" | "manual" | "hybrid"
+  default "suggest"
+i2vision.tasks.continuationScope: "panel" | "quickpick" | "inline"
+  default "inline"
+i2vision.tasks.promotionTrigger: "first-edit" | "user-confirm"
+  default "first-edit"
+i2vision.tasks.candidateLocation: "candidates" | "inline"
+  default "candidates"
+```
+
+Explicit `@task:TNNN` anchors always win over any heuristic. Sticky session
+binding with TTL prevents the "5 rows for one task" problem. Split/merge undo
+actions in the panel make misclassification one click away from fixed.
+
+## Modern approaches (research summary)
+
+1. **Settings-driven policy with a default** — Copilot, Cursor, Continue, Aider
+   all expose auto/ask/never toggles for related behaviours. Matches the user's
+   stated preference.
+2. **Confidence-gated hybrid** — fast heuristics + cheap classifier with a
+   confidence score; below threshold → ask. Used by LangGraph `interrupt()` and
+   AutoGen human-in-the-loop.
+3. **Model-as-classifier tool call** — a lightweight
+   `classify_task_intent(message, activeTask)` returning
+   `{ intent, confidence, suggestedTitle }`. Cleaner, costs a round-trip; defer
+   until heuristics' misclassification rate is measurable. Opt-in via
+   `continuationPolicy: "model"`.
+4. **Explicit anchoring** — `@task:TNNN` in message or active file is
+   deterministic, zero-cost, always wins.
+5. **Session-level sticky binding with TTL** — active task stays bound for N
+   messages / M minutes unless a new candidate is promoted.
+6. **Undo / re-bind** — "split from TNNN" / "merge into TNNN" panel actions.
+
+**Recommendation:** default `"suggest"`, explicit anchors win, sticky binding
+with TTL, split/merge undo; model-as-classifier opt-in later.
+
+## Decisions
+
+- Candidate location: `tasks/candidates/TNNN-slug.md` (sync-check ignores it).
+- Promotion trigger: `promotionTrigger` setting, default `first-edit`.
+- Continuation: heuristics + Settings override + explicit `@task:` anchor;
+  `classify_task_intent` tool deferred behind `policy: "model"`.
+
+## Acceptance criteria
+
+- [ ] `TaskTracker.ts` exists, loads from disk, sole writer of `tasks/`.
+- [ ] `AgentTabManager` no longer registers synthetic tasks per message.
+- [ ] Panel payload distinguishes `tracked` / `candidates` / `live`.
+- [ ] Settings contributed in `package.json` and honoured in code.
+- [ ] `clearCompletedTasks` removed; completion filtered by frontmatter status.
+- [ ] Commands `refresh|newCandidate|close` registered.
+- [ ] `changelog.md` + AGENTS.md task-lifecycle updated.
+- [ ] `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` passes.
+
+## Log
+
+- 2026-11-04: Task created. Architectural critique accepted; plan and
+  continuation-policy options captured. Next: implement `TaskTracker.ts`
+  (frontmatter parse + lifecycle APIs) and register settings in `package.json`.
+- 2026-11-04: Implemented first pass.
+  - `vscode-app/src/agent/TaskTracker.ts` created: disk-backed loader for
+    `tasks/*.md`, `tasks/candidates/*.md`, `tasks/done/*.md`; frontmatter +
+    `## Log` parser; `list/get/createCandidate/promote/appendLog/setProgress/
+    setStatus/close/createFromTemplate`; watcher on `tasks/**/*.md`;
+    `onDidChange` event; static helpers `extractAnchor`,
+    `extractAnchorFromFile`, `looksLikeContinuation`,
+    `readContinuationPolicy`.
+  - `vscode-app/src/agent/AgentTabManager.ts`: removed the flat `agentTasks`
+    registry; added `taskTracker`, `liveActivity` map, `activeTaskId`;
+    `bindTaskForTurn()` classifies each message (anchor > continuation >
+    configured policy); `broadcastTasks()` pushes `{tracked, candidates, live,
+    currentTaskId}`; `handleTaskAction` now acts on the tracker
+    (focus/promote/close/cancel/refresh); `updateTask` patches live activity
+    and appends to the task log for real ids.
+  - `vscode-app/package.json`: added commands
+    `i2vision.tasks.refresh|newCandidate|close` and settings
+    `i2vision.tasks.continuationPolicy|continuationScope|continuationThreshold|
+    promotionTrigger|candidateLocation`.
+  - `tsc --noEmit` passes.
+  - Next: register command handlers in `extension.ts`
+    (`i2vision.tasks.refresh|newCandidate|close`), update the webview to
+    render `tracked`/`candidates`/`live`, and document in `changelog.md`.

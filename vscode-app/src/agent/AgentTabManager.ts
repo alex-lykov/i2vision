@@ -19,6 +19,7 @@ import {LocalI2VisionAgent, VslfcLayer} from './LocalI2VisionAgent';
 import {AgentSessionState, ChatMessage, ConversationHistoryManager, HistoryGroup, HistoryGroupKey} from './ConversationHistoryManager';
 import {AgentSettingsManager} from './AgentSettings';
 import {ContextMeter} from './ContextMeter';
+import {TaskTracker} from './TaskTracker'; // @task:T8
 
 interface AgentTabState {
   tabId: string;
@@ -53,6 +54,12 @@ export class AgentTabManager {
   private loadedConversationTimeout: NodeJS.Timeout | null = null;
   private readonly AUTO_SAVE_INTERVAL_MS = 5 * 60 * 1000;
   private readonly PROXY_HEALTH_INTERVAL_MS = 10 * 1000;
+  /** Disk-backed source of truth for the tasks panel. @task:T8 */
+  private taskTracker: TaskTracker | null = null;
+  /** Live activity overlay keyed by task id (tool/progress during a turn). @task:T8 */
+  private liveActivity: Map<string, { tool?: string; progress?: number; startedAt: number }> = new Map();
+  /** Id of the task currently bound to this session, if any. @task:T8 */
+  private activeTaskId: string | null = null;
 
   constructor(context: vscode.ExtensionContext, outputChannel: vscode.OutputChannel, agentProvider: LocalAgentProvider) {
     this.context = context;
@@ -64,9 +71,17 @@ export class AgentTabManager {
     if (workspaceRoot) {
       this.historyManager = new ConversationHistoryManager(workspaceRoot);
     }
-    // Rehydrate the task registry so the Agent Tasks window survives reloads.
-    this.agentTasks = this.context.workspaceState.get<Array<{ id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }>>('agentTasks', []);
-    this.log('AgentTabManager initialized (' + this.agentTasks.length + ' persisted task(s))');
+    // @task:T8 — disk-backed tracker is the source of truth; the old in-memory
+    // `agentTasks` array is kept as a legacy fallback during the transition.
+    try {
+      this.taskTracker = new TaskTracker(workspaceRoot || undefined);
+      this.taskTracker.onDidChange(() => this.broadcastTasks());
+      void this.taskTracker.init().catch((err) => this.log('TaskTracker init failed: ' + err));
+    } catch (err) {
+      this.log('TaskTracker unavailable: ' + err);
+      this.taskTracker = null;
+    }
+    this.log('AgentTabManager initialized (task tracker: ' + (this.taskTracker ? 'disk-backed' : 'unavailable') + ')');
   }
 
   async initialize(): Promise<void> {
@@ -74,6 +89,126 @@ export class AgentTabManager {
     this.startProxyHealthTimer();
     // await this.loadLastConversation(); // DISABLED: new chat should start fresh
     this.log('AgentTabManager initialization complete');
+  }
+
+  /**
+   * @task:T8 — Broadcast the current task list (tracked + candidates + live
+   * activity overlay) to the webview. This is the single source for the
+   * Agent Tasks panel; it reads from the disk-backed TaskTracker, not from
+   * an in-memory turn log.
+   */
+  private broadcastTasks(): void {
+    const tracker = this.taskTracker;
+    const live: Record<string, { tool?: string; progress?: number; startedAt: number }> = {};
+    this.liveActivity.forEach((v, k) => { live[k] = v; });
+    if (!tracker) {
+      this.sendToWebview({ command: 'tasks_list', tracked: [], candidates: [], live, currentTaskId: this.activeTaskId });
+      return;
+    }
+    const tracked = tracker.listActive().map((t) => ({
+      id: t.id, title: t.title, status: t.status, progress: t.progress,
+      created: t.created, updated: t.updated, filePath: t.filePath,
+      detail: t.status, startedAt: Date.parse(t.created) || undefined,
+    }));
+    const candidates = tracker.listCandidates().map((t) => ({
+      id: t.id, title: t.title, status: t.status, progress: t.progress,
+      created: t.created, updated: t.updated, filePath: t.filePath,
+      detail: 'candidate',
+    }));
+    this.sendToWebview({
+      command: 'tasks_list',
+      tracked,
+      candidates,
+      live,
+      currentTaskId: this.activeTaskId,
+    });
+  }
+
+  /**
+   * @task:T8 — Decide how this user message binds to a task.
+   *
+   * Order of precedence:
+   *   1. Explicit @task:TNNN anchor in the prompt or active file -> bind to it.
+   *   2. Deterministic continuation heuristics (short imperative, "it/this/that",
+   *      commit/continue/yes) -> append to the sticky active task.
+   *   3. Otherwise consult the configured continuationPolicy:
+   *        - manual:   no task; return synthetic live id.
+   *        - auto:     create a real task from template immediately.
+   *        - suggest:  create a candidate; do not promote until first edit.
+   *        - hybrid:   auto if confidence high, else suggest.
+   *        - model:    defer to classify_task_intent (not yet implemented -> suggest).
+   * Returns the id used to tag live activity. The tracker is updated as a
+   * side effect; the actual turn proceeds under this id.
+   */
+  private async bindTaskForTurn(userInput: string, currentFile?: string): Promise<string> {
+    const tracker = this.taskTracker;
+    const syntheticId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (!tracker) {
+      // No tracker: fall back to a live-only id (old behaviour degraded to activity).
+      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
+      return syntheticId;
+    }
+    try {
+      // 1. Explicit anchor wins.
+      const anchor = TaskTracker.extractAnchor(userInput) || (currentFile ? TaskTracker.extractAnchorFromFile(currentFile) : undefined);
+      if (anchor) {
+        const t = tracker.get(anchor);
+        if (t) {
+          this.activeTaskId = anchor;
+          this.liveActivity.set(anchor, { startedAt: Date.now() });
+          await tracker.appendLog(anchor, `User: ${this.truncateForLog(userInput)}`);
+          return anchor;
+        }
+      }
+
+      const policy = TaskTracker.readContinuationPolicy();
+
+      // 2. Continuation heuristics.
+      const isContinuation = TaskTracker.looksLikeContinuation(userInput);
+      if (isContinuation && this.activeTaskId) {
+        const t = tracker.get(this.activeTaskId);
+        if (t && !t.isDone) {
+          this.liveActivity.set(t.id, { startedAt: Date.now() });
+          await tracker.appendLog(t.id, `User: ${this.truncateForLog(userInput)}`);
+          return t.id;
+        }
+      }
+
+      // 3. Configured policy.
+      if (policy.policy === 'manual') {
+        this.liveActivity.set(syntheticId, { startedAt: Date.now() });
+        return syntheticId;
+      }
+
+      // auto / suggest / hybrid / model -> create a candidate (or promote for auto).
+      const title = this.titleFromMessage(userInput);
+      const candidate = await tracker.createCandidate({ title, why: this.truncateForLog(userInput, 200) });
+      if (policy.policy === 'auto') {
+        const promoted = await tracker.promote(candidate.id);
+        this.activeTaskId = promoted.id;
+        this.liveActivity.set(promoted.id, { startedAt: Date.now() });
+        return promoted.id;
+      }
+      // suggest / hybrid / model -> keep as candidate; surface it, but proceed
+      // under a synthetic live id so the panel does not claim a real task yet.
+      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
+      this.sendToWebview({ command: 'task_candidate', id: candidate.id, title: candidate.title });
+      return syntheticId;
+    } catch (err) {
+      this.log('bindTaskForTurn failed: ' + err);
+      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
+      return syntheticId;
+    }
+  }
+
+  private titleFromMessage(userInput: string): string {
+    const line = userInput.split(/\r?\n/).find((l) => l.trim().length > 0) || userInput;
+    return this.truncateForLog(line.trim(), 80);
+  }
+
+  private truncateForLog(s: string, n: number = 120): string {
+    const oneLine = s.replace(/\s+/g, ' ').trim();
+    return oneLine.length > n ? oneLine.slice(0, n - 1) + '…' : oneLine;
   }
 
   private async loadLastConversation(): Promise<void> {
@@ -387,10 +522,10 @@ export class AgentTabManager {
     const priorHistory = [...tabState.history];
     tabState.history.push(userMessage);
     this.sendToWebview({ command: 'user_message', content: userInput, timestamp: Date.now() });
-    // @anchor:agent-tasks-registry — register this execution as a live task.
-    const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const taskTitle = userInput.length > 80 ? userInput.slice(0, 77) + '…' : userInput;
-    this.registerTask({ id: taskId, title: taskTitle || 'Agent request', status: 'running', detail: 'Processing user input', progress: 5 });
+    // @task:T8 — classify the message instead of unconditionally creating a task.
+    // continuation / new / trivial are determined by the configured policy; see
+    // TaskTracker.readContinuationPolicy(). Explicit @task:TNNN anchors always win.
+    const taskId = await this.bindTaskForTurn(userInput, currentFile);
     try {
       tabState.accumulatedToolCalls = [];
       this.cancelTokenSource = new vscode.CancellationTokenSource();
@@ -681,8 +816,15 @@ export class AgentTabManager {
           }
           break;
         case 'fetch_history': await this.sendHistoryToWebview(); break;
-        case 'fetch_tasks': this.log('fetch_tasks → ' + this.agentTasks.length + ' task(s)'); await this.sendTasksToWebview(); break;
-        case 'clear_completed_tasks': this.clearCompletedTasks(); await this.sendTasksToWebview(); break;
+        // @task:T8 — tasks are loaded from disk; `fetch_tasks` triggers a reload.
+        case 'fetch_tasks': {
+          if (this.taskTracker) { await this.taskTracker.reload(); }
+          this.broadcastTasks();
+          break;
+        }
+        // Retained for backward compatibility with the old webview; rows are now
+        // filtered by real frontmatter status, so this just re-broadcasts.
+        case 'clear_completed_tasks': this.broadcastTasks(); break;
         case 'task_action': await this.handleTaskAction(message.action, message.taskId); break;
         case 'resume_conversation': await this.resumeConversationFromWebview(message.conversationId); break;
         case 'new_chat':
@@ -741,80 +883,162 @@ export class AgentTabManager {
     this.webviewPanel.onDidDispose(() => { this.webviewPanel = null; this.log('Webview panel disposed'); }, null, this.context.subscriptions);
   }
 
-  /** In-memory registry of agent tasks surfaced to the webview. */
-  // @anchor:agent-tasks-registry
-  private agentTasks: Array<{ id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }> = [];
+  // @task:T8 — the in-memory `agentTasks` registry has been removed. The Agent
+  // Tasks panel is now a view over the disk-backed TaskTracker, with a live
+  // activity overlay for the currently-running turn. See broadcastTasks().
 
   /**
-   * Register (or replace) a task in the webview-facing registry and push the
-   * updated list. This is the producer that keeps the "Agent Tasks" window
-   * populated from the real execution lifecycle. // @anchor:agent-tasks-registry
+   * Patch live activity for a bound task (tool/progress during a turn).
+   * For real (disk-backed) task ids the change is also appended to the task
+   * log; for synthetic `live-*` ids it stays in memory only. // @task:T8
    */
-  private registerTask(task: { id: string; title: string; status: string; detail?: string; tool?: string; progress?: number; startedAt?: number; updatedAt?: number }): void {
-    const now = Date.now();
-    const existing = this.agentTasks.find(t => t.id === task.id);
-    if (existing) {
-      Object.assign(existing, task, { updatedAt: now });
-    } else {
-      this.agentTasks.push({ startedAt: now, updatedAt: now, ...task });
+  private updateTask(id: string, patch: { status?: string; tool?: string; progress?: number; detail?: string }): void {
+    const { status, tool, progress, detail } = patch;
+    const existing = this.liveActivity.get(id) ?? { startedAt: Date.now() };
+    this.liveActivity.set(id, { ...existing, tool: tool ?? existing.tool, progress: progress ?? existing.progress });
+    // Best-effort log to disk if this is a real task.
+    if (this.taskTracker && !id.startsWith('live-')) {
+      const t = this.taskTracker.get(id);
+      if (t) {
+        if (tool) {
+          void this.taskTracker.appendLog(id, `[tool] ${tool}`).catch(() => {});
+        }
+        if (detail) {
+          void this.taskTracker.appendLog(id, detail).catch(() => {});
+        }
+        if (typeof progress === 'number') {
+          void this.taskTracker.setProgress(id, progress).catch(() => {});
+        }
+        if (status) {
+          // Turn-level status (failed/cancelled/running) is an activity signal,
+          // not a durable task status; only map terminal states to the tracker.
+          if (status === 'done' || status === 'completed' || status === 'blocked') {
+            void this.taskTracker.setStatus(id, status as any).catch(() => {});
+          }
+        }
+      }
     }
-    this.persistTasks();
-    void this.sendTasksToWebview();
+    // Clear live activity for terminal states.
+    if (status === 'failed' || status === 'cancelled' || status === 'completed' || status === 'done') {
+      this.liveActivity.delete(id);
+    }
+    this.broadcastTasks();
   }
 
-  /** Patch an existing task by id (no-op if not found) and push the list. // @anchor:agent-tasks-registry */
-  private updateTask(id: string, patch: { status?: string; detail?: string; tool?: string; progress?: number }): void {
-    const task = this.agentTasks.find(t => t.id === id);
-    if (!task) { return; }
-    Object.assign(task, patch, { updatedAt: Date.now() });
-    this.persistTasks();
-    void this.sendTasksToWebview();
-  }
-
-  private static isActiveTaskStatus(status: string): boolean {
-    const s = String(status || '').toLowerCase();
-    return !(s === 'completed' || s === 'done' || s === 'failed' || s === 'error' || s === 'cancelled' || s === 'stopped');
-  }
-
-  private clearCompletedTasks(): void {
-    this.agentTasks = this.agentTasks.filter(t => AgentTabManager.isActiveTaskStatus(t.status));
-    this.persistTasks();
-  }
-
+  /** @task:T8 — panel actions now act on the real tracker, not a log row. */
   private async handleTaskAction(action: string, taskId: string): Promise<void> {
-    const task = this.agentTasks.find(t => t.id === taskId);
-    if (!task) { return; }
+    const tracker = this.taskTracker;
+    if (!tracker) {
+      await this.stopAgent();
+      return;
+    }
     switch (action) {
-      case 'focus':
-        await this.sendTasksToWebview();
+      case 'focus': {
+        const t = tracker.get(taskId);
+        if (t) {
+          try {
+            const doc = await vscode.workspace.openTextDocument(t.filePath);
+            await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside);
+          } catch (err: any) {
+            this.log('open task failed: ' + err.message);
+          }
+        }
+        break;
+      }
+      case 'promote':
+        try { await tracker.promote(taskId); this.activeTaskId = taskId; } catch (err: any) { this.log('promote failed: ' + err.message); }
+        break;
+      case 'close':
+        try { await tracker.close(taskId); if (this.activeTaskId === taskId) this.activeTaskId = null; } catch (err: any) { this.log('close failed: ' + err.message); }
         break;
       case 'cancel':
-        task.status = 'cancelled';
-        task.updatedAt = Date.now();
         await this.stopAgent();
         break;
-      case 'retry':
-        task.status = 'pending';
-        task.updatedAt = Date.now();
+      case 'refresh':
+        await tracker.reload();
         break;
       default:
         break;
     }
-    this.persistTasks();
-    await this.sendTasksToWebview();
-  }
-
-  /** Persist the registry so a reload does not wipe the Agent Tasks window. */
-  private persistTasks(): void {
-    void this.context.workspaceState.update('agentTasks', this.agentTasks);
+    this.broadcastTasks();
   }
 
   private async sendTasksToWebview(): Promise<void> {
     try {
-      this.sendToWebview({ command: 'tasks_list', tasks: this.agentTasks });
+      this.broadcastTasks();
     } catch (error: any) {
       this.log('Error sending tasks: ' + error.message);
     }
+  }
+
+  // ---- Public task commands (wired to i2vision.tasks.* in extension.ts) @task:T8 ----
+
+  /** Reload the task tracker from disk and refresh the panel. */
+  public async refreshTasks(): Promise<void> {
+    if (this.taskTracker) {
+      await this.taskTracker.reload();
+    }
+    this.broadcastTasks();
+  }
+
+  /** Manually create a task candidate from a user prompt (title + optional why). */
+  public async createTaskCandidate(): Promise<void> {
+    if (!this.taskTracker) {
+      vscode.window.showErrorMessage('Task tracker is not available in this workspace.');
+      return;
+    }
+    const title = await vscode.window.showInputBox({
+      prompt: 'Task candidate title',
+      placeHolder: 'e.g. Add disk-backed task tracker',
+      ignoreFocusOut: true,
+    });
+    if (!title || title.trim().length === 0) {
+      return;
+    }
+    const why = await vscode.window.showInputBox({
+      prompt: 'Why does this matter? (optional)',
+      placeHolder: 'Short rationale recorded in the candidate markdown',
+      ignoreFocusOut: true,
+    });
+    try {
+      const candidate = await this.taskTracker.createCandidate({ title: title.trim(), why: why?.trim() });
+      vscode.window.showInformationMessage(`Created task candidate ${candidate.id}.`);
+      this.broadcastTasks();
+    } catch (err: any) {
+      vscode.window.showErrorMessage('Failed to create candidate: ' + err.message);
+    }
+  }
+
+  /** Close a task: pick an active task and move it to tasks/done/. */
+  public async closeTask(): Promise<void> {
+    if (!this.taskTracker) {
+      vscode.window.showErrorMessage('Task tracker is not available in this workspace.');
+      return;
+    }
+    const active = this.taskTracker.listActive();
+    if (active.length === 0) {
+      vscode.window.showInformationMessage('No active tasks to close.');
+      return;
+    }
+    const picked = await vscode.window.showQuickPick(
+      active.map((t) => ({ label: `${t.id} — ${t.title}`, description: t.status, detail: t.filePath, id: t.id })),
+      { placeHolder: 'Select a task to close (move to tasks/done/)' }
+    );
+    if (!picked) {
+      return;
+    }
+    try {
+      await this.taskTracker.close(picked.id);
+      vscode.window.showInformationMessage(`Closed ${picked.id}.`);
+      this.broadcastTasks();
+    } catch (err: any) {
+      vscode.window.showErrorMessage('Failed to close task: ' + err.message);
+    }
+  }
+
+  /** Expose the tracker for command wiring (focus/promote). */
+  public getTaskTracker() {
+    return this.taskTracker;
   }
 
   private async sendHistoryToWebview(): Promise<void> {
@@ -1087,6 +1311,7 @@ export class AgentTabManager {
     const selectedProviderDeepSeek = currentProvider === 'free-deepseek' ? 'selected' : '';
     const selectedProvider3DLlm = currentProvider === '3d-llm' ? 'selected' : '';
     const selectedProviderMistral = currentProvider === 'mistral' ? 'selected' : '';
+    const selectedProviderInception = currentProvider === 'inception' ? 'selected' : '';
 
     // Read HTML template from file
     const templatePath = path.join(this.context.extensionPath, 'resources', 'agent-tab.html');
@@ -1101,6 +1326,7 @@ export class AgentTabManager {
     html = html.replace(/{selectedProviderDeepSeek}/g, selectedProviderDeepSeek);
     html = html.replace(/{selectedProvider3DLlm}/g, selectedProvider3DLlm);
     html = html.replace(/{selectedProviderMistral}/g, selectedProviderMistral);
+    html = html.replace(/{selectedProviderInception}/g, selectedProviderInception);
     html = html.replace(/{streamingEnabled}/g, String(streamingEnabled));
     html = html.replace(/{showThinking}/g, String(showThinking));
     html = html.replace(/{thinkingChecked}/g, thinkingEnabled ? 'checked' : '');

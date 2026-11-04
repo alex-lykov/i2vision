@@ -171,6 +171,21 @@
                 "command": "i2vision.resumeConversation",
                 "title": "Resume Conversation",
                 "category": "i2-Vision Agents"
+            },
+            {
+                "command": "i2vision.tasks.refresh",
+                "title": "Refresh Tasks (reload from disk)",
+                "category": "i2-Vision Tasks"
+            },
+            {
+                "command": "i2vision.tasks.newCandidate",
+                "title": "New Task Candidate",
+                "category": "i2-Vision Tasks"
+            },
+            {
+                "command": "i2vision.tasks.close",
+                "title": "Close Task (move to done/)",
+                "category": "i2-Vision Tasks"
             }
         ],
         "menus": {
@@ -268,6 +283,73 @@
                     "type": "string",
                     "default": "",
                     "description": "Custom system prompt template (overrides default)."
+                },
+                "i2vision.tasks.continuationPolicy": {
+                    "type": "string",
+                    "default": "suggest",
+                    "enum": [
+                        "auto",
+                        "suggest",
+                        "manual",
+                        "hybrid",
+                        "model"
+                    ],
+                    "enumDescriptions": [
+                        "Agent decides silently (fastest)",
+                        "Agent proposes a candidate; user confirms or edits",
+                        "Never auto-create; user creates tasks explicitly",
+                        "Auto-create for high-confidence matches, suggest otherwise",
+                        "Ask the model via a lightweight classify_task_intent tool call"
+                    ],
+                    "description": "How the agent decides whether a user message continues an existing task, starts a new one, or is trivial."
+                },
+                "i2vision.tasks.continuationScope": {
+                    "type": "string",
+                    "default": "inline",
+                    "enum": [
+                        "panel",
+                        "quickpick",
+                        "inline"
+                    ],
+                    "enumDescriptions": [
+                        "Candidate appears in the tasks panel (click to promote)",
+                        "VS Code quick-pick prompt at message time",
+                        "Inline confirmation in the agent chat"
+                    ],
+                    "description": "Where a proposed task candidate is surfaced for confirmation."
+                },
+                "i2vision.tasks.continuationThreshold": {
+                    "type": "number",
+                    "default": 0.7,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Confidence threshold used by the 'hybrid' continuation policy; below it the agent suggests instead of auto-creating."
+                },
+                "i2vision.tasks.promotionTrigger": {
+                    "type": "string",
+                    "default": "first-edit",
+                    "enum": [
+                        "first-edit",
+                        "user-confirm"
+                    ],
+                    "enumDescriptions": [
+                        "Agent self-promotes the candidate when it makes its first edit",
+                        "Wait for explicit user confirmation before promoting"
+                    ],
+                    "description": "When a candidate becomes a real task."
+                },
+                "i2vision.tasks.candidateLocation": {
+                    "type": "string",
+                    "default": "candidates",
+                    "enum": [
+                        "candidates",
+                        "inline"
+                    ],
+                    "enumDescriptions": [
+                        "Store candidates under tasks/candidates/",
+                        "Store candidates inline in tasks/ with status: candidate"
+                    ],
+                    "description": "Where task candidates are written before promotion."
                 },
                 "i2vision.toolCards.defaultMaxLines": {
                     "type": "integer",

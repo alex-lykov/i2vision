@@ -16,6 +16,7 @@ import { MistralProvider } from './mistral/MistralProvider';
 import { DeepSeekProvider } from './deepseek/DeepSeekProvider';
 import { ThreeDLlmProvider } from './3dllm/ThreeDLlmProvider';
 import { FreeDeepSeekProvider, FREE_DEEPSEEK_REAL_MODEL } from './3dllm/FreeDeepSeekProvider';
+import { InceptionProvider } from './inception/InceptionProvider';
 
 export class ProviderFactory {
   private outputChannel?: vscode.OutputChannel;
@@ -121,6 +122,23 @@ export class ProviderFactory {
         const provider = new ThreeDLlmProvider(
           baseUrl,
           defaultModel,
+          this.errorHandler,
+          this.outputChannel,
+        );
+        provider.validateConfiguration();
+        return provider;
+      }
+      case 'inception': {
+        const baseUrl = this.resolveBaseUrl(model, 'inception');
+        if (!baseUrl) {
+          throw new Error(
+            'Inception: base URL is not configured. Set ' +
+            '`vscodeAgent.models[].options.baseUrl` (or the provider profile baseUrl).'
+          );
+        }
+        const defaultModel = model.id || getProviderProfile('inception').defaultModel;
+        const provider = new InceptionProvider(
+          baseUrl,
           this.errorHandler,
           this.outputChannel,
         );

@@ -3,6 +3,14 @@ during each task you can analyze the prompts(messages), state machine, flow and 
 
 ## Build / Verify (canonical)
 
+**Supported LLM providers** (as of this version):
+- Ollama (local)
+- Mistral (cloud)
+- DeepSeek (official API)
+- Free‑DeepSeek / 3D‑LLM (proxy)
+- **Inception** (OpenAI‑compatible, streaming, no auth)
+
+
 Run TypeScript checks with the LOCAL compiler (registry `tsc` / `npx tsc` are hijacked stubs):
 
 ```

@@ -1,4 +1,4 @@
-export type ProviderId = 'mistral' | 'ollama' | 'free-deepseek' | '3dllm';
+export type ProviderId = 'mistral' | 'ollama' | 'free-deepseek' | '3dllm' | 'inception';
 
 export interface ProviderModelSettings {
   temperature: number;
@@ -111,6 +111,17 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
     toolPolicy: { mode: 'prompt', promptRules: '' },
     prompt: { toolRules: '' },  // Empty - toolCallingFormat in 3dllm.yaml is sufficient
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+  },
+  // Inception – a generic OpenAI‑compatible endpoint (no auth, streaming SSE)
+  'inception': {
+    id: 'inception',
+    defaultModel: 'inception-default',
+    maxContextLength: 64000,
+    pricing: null,
+    modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
+    toolPolicy: { mode: 'prompt', promptRules: '' },
+    prompt: { toolRules: '' },
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
 };

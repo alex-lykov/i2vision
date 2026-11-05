@@ -8,6 +8,7 @@
 import type { SettingDescriptor } from '../model/SettingDescriptor';
 import type { SettingsState } from '../viewmodel/SettingsViewModel';
 
+
 function escapeHtml(value: unknown): string {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -59,17 +60,18 @@ function renderSection(section: { id: string; title: string; settings: SettingDe
 }
 
 export function buildSettingsView(state: SettingsState): string {
-    // Build provider selector options from sections (provider/category)
-  const providerSet = new Set<string>();
-  state.schema.sections.forEach(section => {
-    const title = section.title;
-    const slashIdx = title.indexOf('/');
-    if (slashIdx > -1) {
-      const provider = title.substring(0, slashIdx);
-      providerSet.add(provider);
-    }
-  });
-  const providerOptions = ['All', ...Array.from(providerSet).sort()].map(p => `<option value="${p}">${p}</option>`).join('');
+    // Build provider selector options from the sections (provider/category)
+    const providerSet = new Set<string>();
+    state.schema.sections.forEach(section => {
+      const title = section.title;
+      const slashIdx = title.indexOf('/');
+      if (slashIdx > -1) {
+        const provider = title.substring(0, slashIdx);
+        providerSet.add(provider);
+      }
+    });
+    const providerArray = Array.from(providerSet).sort();
+  const providerOptions = providerArray.map((p, idx) => `<option value="${p}"${idx === 0 ? ' selected' : ''}>${p}</option>`).join('');
   const providerSelector = `<div class="provider-selector" style="margin: 8px 0;"><label for="providerSelect">Provider:</label> <select id="providerSelect">${providerOptions}</select></div>`;
   // Render all sections; client‑side script will hide non‑matching ones
   const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSection(section, state.values)).join('');
@@ -147,18 +149,23 @@ export function buildSettingsView(state: SettingsState): string {
       const sections = document.querySelectorAll('.section');
       sections.forEach(section => {
         const id = section.dataset.section?.toLowerCase() || '';
-        if (selected === 'all' || id.startsWith(selected + '/')) {
+        if (!id.includes('/') || id.startsWith(selected + '/')) {
           section.style.display = '';
         } else {
           section.style.display = 'none';
         }
       });
     }
-    providerSelect.addEventListener('change', filterSections);
+    providerSelect.addEventListener('change', () => {
+    filterSections();
+    vscode.postMessage({ type: 'providerChanged', provider: providerSelect.value });
+  });
     console.log('Provider selector initialized with options:', providerSelect.options.length);
     console.log('Current selected provider:', providerSelect.value);
     // Initial filter (show all or selected default)
     filterSections();
+    // Notify host of initial provider selection
+    vscode.postMessage({ type: 'providerChanged', provider: providerSelect.value });
   }
 
     document.addEventListener('change', (event) => {

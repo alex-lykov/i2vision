@@ -14,27 +14,37 @@ import {SettingsRegistry} from '../registry/SettingsRegistry';
 // (BUILTIN_SETTING_DESCRIPTORS import removed: builtins are loaded by SettingsRegistry)
 import {CustomSettingsLoader} from '../registry/customSettingsLoader';
 import {SettingSectionViewModel} from './SettingSectionViewModel';
-import type { ProviderRules } from '../model/ProviderRules';
-import type { ProviderRule } from '../model/ProviderRule';
+import {SettingItemViewModel} from './SettingItemViewModel';
+import type {ProviderRules} from '../model/ProviderRules';
+import type {ProviderRule} from '../model/ProviderRule';
 
 export interface SettingsState {
+  /** Currently selected provider in the UI */
+  selectedProvider: string;
   schema: SettingsSchema;
   values: Record<string, unknown>;
   isDirty: boolean;
   isSaving: boolean;
   validationErrors: Record<string, string[]>;
+  /** Expanded/collapsed state for each section (by id) */
+  expandedSections: Record<string, boolean>;
 }
+
 
 export class SettingsViewModel {
   private readonly store: SettingsStore;
   private readonly rulesStore: ProviderRulesStore;
   private readonly registry: SettingsRegistry;
   private readonly sections: SettingSectionViewModel[];
+  private readonly schema: SettingsSchema;
   private readonly onDidChangeEmitter = new vscode.EventEmitter<SettingsState>();
+  // Keep a reference to the extension context for persisting UI state
+  private readonly context: vscode.ExtensionContext;
   private readonly onDidSaveEmitter = new vscode.EventEmitter<void>();
   private readonly onDidValidationChangeEmitter = new vscode.EventEmitter<Record<string, string[]>>();
   private readonly onRulesChangedEmitter = new vscode.EventEmitter<ProviderRules>();
   private readonly onProviderChangedEmitter = new vscode.EventEmitter<string>();
+  private selectedProvider: string = '';
   private disposables: vscode.Disposable[] = [];
 
   readonly onDidChange = this.onDidChangeEmitter.event;
@@ -44,6 +54,7 @@ export class SettingsViewModel {
   readonly onProviderChanged = this.onProviderChangedEmitter.event;
 
   constructor(context: vscode.ExtensionContext) {
+    this.context = context;
     this.registry = new SettingsRegistry();
     // NOTE: BUILTIN_SETTING_DESCRIPTORS are already loaded by the SettingsRegistry
     // constructor. Re-registering them here duplicated every builtin setting
@@ -63,11 +74,19 @@ export class SettingsViewModel {
       })
     );
     
-    const schema = this.registry.getSchema();
+    this.schema = this.registry.getHierarchicalSchema();
     const initialValues = this.store.getAll();
 
-    this.sections = schema.sections.map(
-      (section) => new SettingSectionViewModel(section, initialValues as unknown as Record<string, unknown>)
+    // Load persisted expanded state if any
+    const persisted = this.context.globalState.get<Record<string, boolean>>('settingsExpandedSections');
+    const expandedMap = persisted ?? {};
+    this.sections = this.schema.sections.map(
+      (section) => {
+        const vm = new SettingSectionViewModel(section, initialValues as unknown as Record<string, unknown>);
+        // Apply persisted expanded flag; default to true if not stored
+        (vm as any).isExpandedFlag = expandedMap[section.id] ?? true;
+        return vm;
+      }
     );
   }
 
@@ -102,37 +121,90 @@ export class SettingsViewModel {
     this.onProviderChangedEmitter.fire(providerId);
   }
 
+
+  /** Set the selected provider from UI */
+  setSelectedProvider(providerId: string): void {
+    this.selectedProvider = providerId;
+    this.emitChange();
+  }
+
   getState(): SettingsState {
     return {
-      schema: this.registry.getSchema(),
+      selectedProvider: this.selectedProvider,
+      schema: this.schema,
       values: this.toValueRecord(),
       isDirty: this.sections.some((section) =>
         section.items.some((item) => item.value.isDirty)
       ),
       isSaving: false,
-      validationErrors: this.toValidationRecord()
+      validationErrors: this.toValidationRecord(),
+      expandedSections: this.sections.reduce((acc, sec) => {
+        acc[sec.id] = (sec as any).isExpanded ?? true;
+        const walk = (s: any) => {
+          for (const c of s.children || []) {
+            acc[c.id] = c.isExpanded ?? true;
+            walk(c);
+          }
+        };
+        walk(sec);
+        return acc;
+      }, {} as Record<string, boolean>)
     };
   }
 
-  getValue(key: string): unknown {
-    for (const section of this.sections) {
-      const item = section.items.find((candidate) => candidate.value.key === key);
-      if (item) {
-        return item.value.value;
+  /** Recursively find a setting item by key */
+  private findItem(key: string): SettingItemViewModel | undefined {
+    const search = (section: SettingSectionViewModel): SettingItemViewModel | undefined => {
+      const direct = section.items.find((item) => item.value.key === key);
+      if (direct) return direct;
+      for (const child of section.children || []) {
+        const found = search(child);
+        if (found) return found;
       }
+      return undefined;
+    };
+    for (const section of this.sections) {
+      const result = search(section);
+      if (result) return result;
+    }
+    return undefined;
+  }
+  private findSection(id: string): SettingSectionViewModel | undefined {
+    const search = (section: SettingSectionViewModel): SettingSectionViewModel | undefined => {
+      if (section.id === id) return section;
+      for (const child of (section as any).children || []) {
+        const found = search(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    for (const section of this.sections) {
+      const result = search(section);
+      if (result) return result;
     }
     return undefined;
   }
 
-  setValue(key: string, value: unknown): void {
-    for (const section of this.sections) {
-      const item = section.items.find((candidate) => candidate.value.key === key);
-      if (item) {
-        item.update(value);
-        break;
-      }
+  /** Toggle a section's expanded state by id */
+  toggleSection(sectionId: string): void {
+    const sec = this.findSection(sectionId);
+    if (sec && (sec as any).toggle) {
+      (sec as any).toggle();
+      this.emitChange();
     }
+  }
 
+
+  getValue(key: string): unknown {
+    const item = this.findItem(key);
+    return item ? item.value.value : undefined;
+  }
+
+  setValue(key: string, value: unknown): void {
+    const item = this.findItem(key);
+    if (item) {
+      item.update(value);
+    }
     this.emitChange();
   }
 
@@ -193,15 +265,35 @@ export class SettingsViewModel {
   }
 
   private emitChange(): void {
-    this.onDidChangeEmitter.fire(this.getState());
+    const state = this.getState();
+    this.onDidChangeEmitter.fire(state);
     this.onDidValidationChangeEmitter.fire(this.toValidationRecord());
+    // Persist expanded sections for the workspace
+    if (this.context) {
+      this.context.globalState.update('settingsExpandedSections', state.expandedSections);
+    }
   }
 
   private toValueRecord(): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     for (const section of this.sections) {
       for (const item of section.items) {
-        result[item.value.key] = item.value.value;
+        // Build nested object based on dot‑notation keys (e.g. "terminal.mode")
+        const parts = item.value.key.split('.');
+        let target = result;
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          if (i === parts.length - 1) {
+            // Last part – assign the value
+            (target as any)[part] = item.value.value;
+          } else {
+            // Intermediate part – ensure an object exists
+            if (!(part in target) || typeof (target as any)[part] !== 'object') {
+              (target as any)[part] = {};
+            }
+            target = (target as any)[part] as Record<string, unknown>;
+          }
+        }
       }
     }
     return result;

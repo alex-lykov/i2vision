@@ -5,16 +5,17 @@
  * SPDX-License-Identifier: MIT
  */
 
-import type { SettingDescriptor } from './SettingDescriptor';
+import type {SettingDescriptor} from './SettingDescriptor';
+import type {ProviderRules} from './ProviderRules';
 
 export interface SettingsSection {
   id: string;
   title: string;
   order: number;
   settings: SettingDescriptor[];
+  /** Optional nested sections for tree view */
+  children?: SettingsSection[];
 }
-
-import type { ProviderRules } from './ProviderRules';
 
 export interface SettingsSchema {
   sections: SettingsSection[];

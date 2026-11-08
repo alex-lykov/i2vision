@@ -5,8 +5,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-import type { SettingDescriptor } from '../model/SettingDescriptor';
-import type { SettingsState } from '../viewmodel/SettingsViewModel';
+import type {SettingDescriptor} from '../model/SettingDescriptor';
+import type {SettingsState} from '../viewmodel/SettingsViewModel';
+import {PROVIDER_PROFILES} from '../../../providers/ProviderProfile';
 
 
 function escapeHtml(value: unknown): string {
@@ -41,7 +42,8 @@ function renderControl(descriptor: SettingDescriptor, currentValue: unknown): st
   }
 }
 
-function renderSection(section: { id: string; title: string; settings: SettingDescriptor[] }, values: Record<string, unknown>): string {
+function renderSectionRecursive(section: { id: string; title: string; settings: SettingDescriptor[]; children?: any[] }, values: Record<string, unknown>, expanded: Record<string, boolean>): string {
+  // Render settings for this section
   const rows = section.settings.map((descriptor) => {
     const currentValue = values[descriptor.key] ?? descriptor.defaultValue;
     return `<div class="setting-row">
@@ -53,28 +55,35 @@ function renderSection(section: { id: string; title: string; settings: SettingDe
     </div>`;
   }).join('');
 
+  // Render child sections recursively inside a <details> element for collapsible UI
+  const childHtml = (section.children ?? []).map((child) => renderSectionRecursive(child, values, expanded)).join('');
+
+  // If there are children, wrap this section in a <details> to allow collapse/expand
+  const hasChildren = (section.children ?? []).length > 0;
+  const content = `${rows}${childHtml}`;
+  if (hasChildren) {
+    const isOpen = expanded[section.id] ?? true;
+    return `<details class="section" data-section="${escapeHtml(section.id)}"${isOpen ? ' open' : ''}>
+      <summary>${escapeHtml(section.title)}</summary>
+      ${content}
+    </details>`;
+  }
+
+  // Leaf section without children – simple container
   return `<div class="section" data-section="${escapeHtml(section.id)}">
     <h2>${escapeHtml(section.title)}</h2>
-    ${rows}
+    ${content}
   </div>`;
 }
 
+
 export function buildSettingsView(state: SettingsState): string {
-    // Build provider selector options from the sections (provider/category)
-    const providerSet = new Set<string>();
-    state.schema.sections.forEach(section => {
-      const title = section.title;
-      const slashIdx = title.indexOf('/');
-      if (slashIdx > -1) {
-        const provider = title.substring(0, slashIdx);
-        providerSet.add(provider);
-      }
-    });
-    const providerArray = Array.from(providerSet).sort();
+    // Build provider selector options from the central ProviderProfile list
+    const providerArray = Object.keys(PROVIDER_PROFILES).sort();
   const providerOptions = providerArray.map((p, idx) => `<option value="${p}"${idx === 0 ? ' selected' : ''}>${p}</option>`).join('');
   const providerSelector = `<div class="provider-selector" style="margin: 8px 0;"><label for="providerSelect">Provider:</label> <select id="providerSelect">${providerOptions}</select></div>`;
   // Render all sections; client‑side script will hide non‑matching ones
-  const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSection(section, state.values)).join('');
+  const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSectionRecursive(section as any, state.values, state.expandedSections)).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -147,14 +156,30 @@ export function buildSettingsView(state: SettingsState): string {
     function filterSections() {
       const selected = providerSelect.value.toLowerCase();
       const sections = document.querySelectorAll('.section');
+      let anyVisible = false;
       sections.forEach(section => {
         const id = section.dataset.section?.toLowerCase() || '';
-        if (!id.includes('/') || id.startsWith(selected + '/')) {
+        // Root section (no slash) is always shown
+        if (!id.includes('/')) {
           section.style.display = '';
+          anyVisible = true;
+          return;
+        }
+        // For provider sections, the id format is "providers/<provider>" (or deeper).
+        const parts = id.split('/');
+        const providerPart = parts[1] || '';
+        const shouldShow = providerPart === selected;
+        if (shouldShow) {
+          section.style.display = '';
+          anyVisible = true;
         } else {
           section.style.display = 'none';
         }
       });
+      // If no sections are visible (e.g., provider has no specific sections), show all
+      if (!anyVisible) {
+        sections.forEach(section => section.style.display = '');
+      }
     }
     providerSelect.addEventListener('change', () => {
     filterSections();
@@ -166,6 +191,16 @@ export function buildSettingsView(state: SettingsState): string {
     filterSections();
     // Notify host of initial provider selection
     vscode.postMessage({ type: 'providerChanged', provider: providerSelect.value });
+    // Attach toggle listeners to collapsible sections
+    const detailsEls = document.querySelectorAll('details.section');
+    detailsEls.forEach(d => {
+      d.addEventListener('toggle', () => {
+        const id = d.dataset.section;
+        if (id) {
+          vscode.postMessage({ type: 'toggleSection', sectionId: id });
+        }
+      });
+    });
   }
 
     document.addEventListener('change', (event) => {

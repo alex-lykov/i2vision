@@ -5,10 +5,11 @@
  * SPDX-License-Identifier: MIT
  */
 
-import type { SettingsState } from '../viewmodel/SettingsViewModel';
-import type { ProviderRule } from '../model/ProviderRule';
+import type {SettingsState} from '../viewmodel/SettingsViewModel';
+import type {ProviderRule} from '../model/ProviderRule';
 
 export type SettingsWebviewMessage =
+  | { type: 'providerChanged'; provider: string }
   | { type: 'settingChanged'; key: string; value: unknown }
   | { type: 'resetGroup'; group: string }
   | { type: 'resetAll' }
@@ -16,6 +17,7 @@ export type SettingsWebviewMessage =
   | { type: 'export' }
   | { type: 'import'; json: string }
   | { type: 'close' }
+  | { type: 'toggleSection'; sectionId: string }
   // Provider rule CRUD
   | { type: 'getProviderRules'; providerId: string }
   | { type: 'setProviderRules'; providerId: string; rules: ProviderRule[] }

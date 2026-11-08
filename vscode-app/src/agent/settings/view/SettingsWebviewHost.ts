@@ -18,6 +18,8 @@ interface WebviewToHostMessage {
     | 'import'
     | 'resetAll'
     | 'close'
+    | 'providerChanged'
+    | 'toggleSection'
     // Provider rule CRUD
     | 'getProviderRules'
     | 'setProviderRules'
@@ -27,8 +29,10 @@ interface WebviewToHostMessage {
   key?: string;
   value?: unknown;
   json?: string;
+  sectionId?: string;
   // Provider rule payloads
   providerId?: string;
+  provider?: string;
   rules?: ProviderRule[];
   rule?: ProviderRule;
   ruleId?: string;
@@ -122,6 +126,18 @@ export class SettingsWebviewHost {
       case 'resetAll':
         this.viewModel.resetAll();
         break;
+      case 'providerChanged': {
+        if (message.provider) {
+          this.viewModel.setSelectedProvider(message.provider);
+        }
+        break;
+      }
+      case 'toggleSection': {
+        if (message.sectionId) {
+          this.viewModel.toggleSection(message.sectionId);
+        }
+        break;
+      }
 
       case 'close':
         this.dispose();

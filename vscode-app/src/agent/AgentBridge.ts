@@ -2012,7 +2012,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // a tool-call counter; a correct answer produced after a single read_file must
       // not be rejected and re-emitted (see 11:21:11/11:21:17 runaway). Keep the 2+
       // threshold for weaker markers ("## Summary", "I have updated...", etc.).
-      const isExplicitFinalAnswer = !!responseText && /^\s*final answer\s*[:.]/im.test(responseText);
+      // T8: accept markdown emphasis (**FINAL ANSWER**), headings (## FINAL ANSWER),
+      // blockquotes, and the marker appearing anywhere in the text — not only at
+      // line start with a trailing colon/period. The old `/^\s*final answer\s*[:.]/im`
+      // missed `**FINAL ANSWER — Task Complete**` and caused 3 redundant LLM
+      // iterations after a single read_file (hasDoneWork requires 2+ tool calls).
+      const isExplicitFinalAnswer = !!responseText && /final\s+answer/i.test(responseText);
 
       // If completion response after sufficient work (2+ tool calls), treat as task complete
       // This prevents rapid violation loop: model does work → summarizes → gets nudged → summarizes → 502

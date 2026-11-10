@@ -91,8 +91,9 @@ with TTL, split/merge undo; model-as-classifier opt-in later.
 
 ## Acceptance criteria
 
-- [ ] `TaskTracker.ts` exists, loads from disk, sole writer of `tasks/`.
-- [ ] `AgentTabManager` no longer registers synthetic tasks per message.
+- [x] `TaskTracker.ts` exists, loads from disk, sole writer of `tasks/`.
+- [x] `AgentTabManager` no longer registers synthetic tasks per message.
+- [x] Messages never create candidates or task-list rows automatically; binding is explicit-anchor or sticky-active-task only.
 - [ ] Panel payload distinguishes `tracked` / `candidates` / `live`.
 - [ ] Settings contributed in `package.json` and honoured in code.
 - [ ] `clearCompletedTasks` removed; completion filtered by frontmatter status.
@@ -128,3 +129,19 @@ with TTL, split/merge undo; model-as-classifier opt-in later.
   - Next: register command handlers in `extension.ts`
     (`i2vision.tasks.refresh|newCandidate|close`), update the webview to
     render `tracked`/`candidates`/`live`, and document in `changelog.md`.
+- 2026-11-08: Per-message candidate noise removed (T10 follow-up).
+  - `bindTaskForTurn` no longer consults `continuationPolicy` to create
+    candidates or tasks. Two binding paths only: (1) explicit `@task:TNNN`
+    anchor in prompt/active file when the task is open; (2) sticky active
+    task within a 15-minute TTL or when `looksLikeContinuation` matches.
+    Everything else returns a synthetic `live-…` id and leaves `tasks/` and
+    the panel untouched.
+  - Added `bindToTask(taskId, syntheticId)` helper that moves the live
+    marker and sets `activeTaskId`; `activeTaskId` reset now assigns `null`
+    (field type is `string | null`).
+  - Candidate creation is explicit only: `i2vision.tasks.newCandidate`
+    command / panel New Candidate action.
+  - `changelog.md` updated: rewrote the T8 continuation bullet and added a
+    `### Changed` entry describing the new binding behaviour.
+  - `tsc --noEmit` passes.
+  - Closes candidate task `T10-rework-tasts-feature-so-each-message-not-going-anymore-direc`.

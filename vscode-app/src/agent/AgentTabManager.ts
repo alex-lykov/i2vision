@@ -127,78 +127,71 @@ export class AgentTabManager {
   /**
    * @task:T8 — Decide how this user message binds to a task.
    *
-   * Order of precedence:
-   *   1. Explicit @task:TNNN anchor in the prompt or active file -> bind to it.
-   *   2. Deterministic continuation heuristics (short imperative, "it/this/that",
-   *      commit/continue/yes) -> append to the sticky active task.
-   *   3. Otherwise consult the configured continuationPolicy:
-   *        - manual:   no task; return synthetic live id.
-   *        - auto:     create a real task from template immediately.
-   *        - suggest:  create a candidate; do not promote until first edit.
-   *        - hybrid:   auto if confidence high, else suggest.
-   *        - model:    defer to classify_task_intent (not yet implemented -> suggest).
-   * Returns the id used to tag live activity. The tracker is updated as a
-   * side effect; the actual turn proceeds under this id.
+   * Messages NEVER create tasks, candidates or task-list rows on their own.
+   * A turn binds to an existing task only when:
+   *   1. the prompt / active file carries an explicit @task:TNNN anchor, or
+   *   2. an already-active task is still fresh (sticky TTL) or the message
+   *      reads like a continuation of it.
+   * Everything else runs under a synthetic live id and leaves the tracker and
+   * the task panel untouched. Candidates are created explicitly via
+   * `i2vision.tasks.newCandidate` or the panel action — never per message.
+   * Returns the id used to tag live activity.
    */
   private async bindTaskForTurn(userInput: string, currentFile?: string): Promise<string> {
+    // Sticky window: an active task keeps absorbing messages for 15 minutes.
+    const STICKY_TTL_MS = 15 * 60 * 1000;
     const tracker = this.taskTracker;
     const syntheticId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    // Default: this turn is live-only. Nothing is written to the tracker and the
+    // task panel gains no row just because the user said something.
+    this.liveActivity.set(syntheticId, { startedAt: Date.now() });
     if (!tracker) {
-      // No tracker: fall back to a live-only id (old behaviour degraded to activity).
-      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
       return syntheticId;
     }
     try {
-      // 1. Explicit anchor wins.
+      // 1. Explicit @task:TNNN anchor in the prompt or active file wins.
       const anchor = TaskTracker.extractAnchor(userInput) || (currentFile ? TaskTracker.extractAnchorFromFile(currentFile) : undefined);
       if (anchor) {
         const t = tracker.get(anchor);
-        if (t) {
-          this.activeTaskId = anchor;
-          this.liveActivity.set(anchor, { startedAt: Date.now() });
-          await tracker.appendLog(anchor, `User: ${this.truncateForLog(userInput)}`);
-          return anchor;
-        }
-      }
-
-      const policy = TaskTracker.readContinuationPolicy();
-
-      // 2. Continuation heuristics.
-      const isContinuation = TaskTracker.looksLikeContinuation(userInput);
-      if (isContinuation && this.activeTaskId) {
-        const t = tracker.get(this.activeTaskId);
         if (t && !t.isDone) {
-          this.liveActivity.set(t.id, { startedAt: Date.now() });
+          this.bindToTask(t.id, syntheticId);
           await tracker.appendLog(t.id, `User: ${this.truncateForLog(userInput)}`);
           return t.id;
         }
       }
 
-      // 3. Configured policy.
-      if (policy.policy === 'manual') {
-        this.liveActivity.set(syntheticId, { startedAt: Date.now() });
-        return syntheticId;
+      // 2. Sticky active task: keep appending to it while it is fresh (TTL) or
+      // when the message reads like a continuation. No candidate, no new row.
+      if (this.activeTaskId) {
+        const t = tracker.get(this.activeTaskId);
+        if (t && !t.isDone) {
+          const boundAt = this.liveActivity.get(t.id)?.startedAt ?? 0;
+          const sticky = boundAt > 0 && Date.now() - boundAt < STICKY_TTL_MS;
+          if (sticky || TaskTracker.looksLikeContinuation(userInput)) {
+            this.bindToTask(t.id, syntheticId);
+            await tracker.appendLog(t.id, `User: ${this.truncateForLog(userInput)}`);
+            return t.id;
+          }
+        } else {
+          this.activeTaskId = null;
+        }
       }
 
-      // auto / suggest / hybrid / model -> create a candidate (or promote for auto).
-      const title = this.titleFromMessage(userInput);
-      const candidate = await tracker.createCandidate({ title, why: this.truncateForLog(userInput, 200) });
-      if (policy.policy === 'auto') {
-        const promoted = await tracker.promote(candidate.id);
-        this.activeTaskId = promoted.id;
-        this.liveActivity.set(promoted.id, { startedAt: Date.now() });
-        return promoted.id;
-      }
-      // suggest / hybrid / model -> keep as candidate; surface it, but proceed
-      // under a synthetic live id so the panel does not claim a real task yet.
-      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
-      this.sendToWebview({ command: 'task_candidate', id: candidate.id, title: candidate.title });
+      // 3. No binding: live-only turn. Candidate creation is explicit
+      // (i2vision.tasks.newCandidate / panel action) — never automatic.
       return syntheticId;
     } catch (err) {
       this.log('bindTaskForTurn failed: ' + err);
-      this.liveActivity.set(syntheticId, { startedAt: Date.now() });
       return syntheticId;
     }
+  }
+
+  /** Move the live marker from a synthetic turn id onto a real task id. */
+  private bindToTask(taskId: string, syntheticId: string): void {
+    this.liveActivity.delete(syntheticId);
+    this.activeTaskId = taskId;
+    this.liveActivity.set(taskId, { startedAt: Date.now() });
   }
 
   private titleFromMessage(userInput: string): string {

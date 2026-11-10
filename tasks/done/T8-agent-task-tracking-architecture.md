@@ -1,10 +1,10 @@
 ---
 id: T8
 title: Agent task tracking architecture — disk-backed tracker, candidate flow, continuation policy
-status: in-progress
-progress: 10
+status: done
+progress: 100
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-11-10
 ---
 
 # T8 — Agent task tracking architecture
@@ -94,12 +94,12 @@ with TTL, split/merge undo; model-as-classifier opt-in later.
 - [x] `TaskTracker.ts` exists, loads from disk, sole writer of `tasks/`.
 - [x] `AgentTabManager` no longer registers synthetic tasks per message.
 - [x] Messages never create candidates or task-list rows automatically; binding is explicit-anchor or sticky-active-task only.
-- [ ] Panel payload distinguishes `tracked` / `candidates` / `live`.
-- [ ] Settings contributed in `package.json` and honoured in code.
-- [ ] `clearCompletedTasks` removed; completion filtered by frontmatter status.
-- [ ] Commands `refresh|newCandidate|close` registered.
-- [ ] `changelog.md` + AGENTS.md task-lifecycle updated.
-- [ ] `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` passes.
+- [x] Panel payload distinguishes `tracked` / `candidates` / `live`.
+- [x] Settings contributed in `package.json` and honoured in code.
+- [x] `clearCompletedTasks` removed; completion filtered by frontmatter status.
+- [x] Commands `refresh|newCandidate|close` registered.
+- [x] `changelog.md` + AGENTS.md task-lifecycle updated.
+- [x] `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` passes.
 
 ## Log
 
@@ -145,3 +145,17 @@ with TTL, split/merge undo; model-as-classifier opt-in later.
     `### Changed` entry describing the new binding behaviour.
   - `tsc --noEmit` passes.
   - Closes candidate task `T10-rework-tasts-feature-so-each-message-not-going-anymore-direc`.
+- 2026-11-10: Commands + webview wiring finished; all acceptance criteria green.
+  - `extension.ts`: registered `i2vision.tasks.refresh`, `i2vision.tasks.newCandidate`,
+    `i2vision.tasks.close` in `registerCommands()`, delegating to
+    `AgentTabManager.refreshTasks()/createTaskCandidate()/closeTask()` via a lazy
+    `requireAgentManager()` guard (commands register before the manager exists).
+  - `resources/agent-tab.html`: `tasks_list` handler now consumes
+    `{ tracked, candidates, live, currentTaskId }` and merges them into rows
+    tagged `group: tracked|candidate|live` (previously it read a non-existent
+    `msg.tasks`, so the panel never showed tracker data). `clearCompletedTasks()`
+    is now a thin alias of `refreshAgentTasks()` — no local filtering.
+  - Verified `TaskTracker.readContinuationPolicy()` still reads
+    `i2vision.tasks.continuationPolicy` (contributed in `package.json`).
+  - `changelog.md` already carried the T8 Added/Changed/Fixed entries.
+  - `tsc --noEmit` passes.

@@ -556,15 +556,13 @@
       renderAgentTasks();
     }
 
+    // Deprecated (T8): completed tasks are filtered by frontmatter status via
+    // the tracker, not by a local "clear" action. Kept as a safe no-op so any
+    // stale UI binding cannot break rendering.
     function clearCompletedTasks() {
-      try { vscode.postMessage({ command: 'clear_completed_tasks' }); } catch (e) { /* ignore */ }
-      if (Array.isArray(window.__agentTasks)) {
-        window.__agentTasks = window.__agentTasks.filter(function(t){
-          var s = String((t && t.status) || '').toLowerCase();
-          return !(s === 'completed' || s === 'done' || s === 'failed' || s === 'error' || s === 'cancelled' || s === 'stopped');
-        });
-      }
-      renderAgentTasks();
+      // T8: no local clearing; ask the host to reload the tracker from disk
+      // and re-render (completed tasks are filtered by frontmatter status).
+      refreshAgentTasks();
     }
 
     function isActiveStatus(status) {
@@ -659,12 +657,45 @@
       renderAgentTasks();
     };
 
-    // Handle task list pushed from the extension host.
+    // Handle task list pushed from the extension host (T8).
+    // Payload: { tracked, candidates, live, currentTaskId }.
     window.addEventListener('message', function(event) {
       var msg = event.data;
       if (!msg || !msg.command) return;
       if (msg.command === 'tasks_list') {
-        window.__agentTasks = Array.isArray(msg.tasks) ? msg.tasks : [];
+        var merged = [];
+        var tracked = Array.isArray(msg.tracked) ? msg.tracked : [];
+        var candidates = Array.isArray(msg.candidates) ? msg.candidates : [];
+        var live = msg.live && typeof msg.live === 'object' ? msg.live : {};
+        tracked.forEach(function(t){
+          if (!t) return;
+          var row = Object.assign({}, t);
+          row.group = 'tracked';
+          if (row.id && msg.currentTaskId === row.id) row.current = true;
+          merged.push(row);
+        });
+        candidates.forEach(function(t){
+          if (!t) return;
+          var row = Object.assign({}, t);
+          row.group = 'candidate';
+          if (!row.status) row.status = 'candidate';
+          merged.push(row);
+        });
+        Object.keys(live).forEach(function(id){
+          var a = live[id] || {};
+          merged.push({
+            id: id,
+            title: a.title || ('Live turn ' + String(id).slice(-6)),
+            status: 'running',
+            tool: a.tool,
+            progress: a.progress,
+            startedAt: a.startedAt,
+            group: 'live',
+            detail: 'live activity'
+          });
+        });
+        window.__agentTasks = merged;
+        window.__currentTaskId = msg.currentTaskId || null;
         renderAgentTasks();
       }
     });

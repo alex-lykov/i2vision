@@ -205,6 +205,32 @@ function registerCommands(context: vscode.ExtensionContext, workspaceRoot: strin
     });
     context.subscriptions.push(showDiscoveryCmd);
 
+    // ---- Task tracker commands (T8) ----
+    // Handlers resolve `agentManager` lazily because commands are registered
+    // before the manager is constructed in activate().
+    const requireAgentManager = (): AgentTabManager | undefined => {
+        if (!agentManager) {
+            vscode.window.showErrorMessage('Agent tab manager is not initialized yet.');
+            return undefined;
+        }
+        return agentManager;
+    };
+
+    const tasksRefreshCmd = vscode.commands.registerCommand('i2vision.tasks.refresh', async () => {
+        await requireAgentManager()?.refreshTasks();
+    });
+    context.subscriptions.push(tasksRefreshCmd);
+
+    const tasksNewCandidateCmd = vscode.commands.registerCommand('i2vision.tasks.newCandidate', async () => {
+        await requireAgentManager()?.createTaskCandidate();
+    });
+    context.subscriptions.push(tasksNewCandidateCmd);
+
+    const tasksCloseCmd = vscode.commands.registerCommand('i2vision.tasks.close', async () => {
+        await requireAgentManager()?.closeTask();
+    });
+    context.subscriptions.push(tasksCloseCmd);
+
     // Analyze architecture command
     const analyzeCmd = vscode.commands.registerCommand('i2vision.analyzeArchitecture', async () => {
         await analyzeArchitecture(workspaceRoot);

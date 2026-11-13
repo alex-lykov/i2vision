@@ -67,6 +67,17 @@ This is the task T6 is waiting on: T6 is complete but deliberately held in
 
 ## Log
 
+### [2026-11-13] — Confirmed as critical path (still `pending`, 0%)
+- Backlog reanalysis: T7 is the only keystone item. T6 is feature-complete and
+  held in `verifying` **solely** because it must be closed through this gate;
+  T4 is now `blocked` on a human check, not on code. Closing T7 drains T6 and
+  leaves only T4's manual verification outstanding.
+- No code written yet — the plan above is unchanged and remains the intended
+  scope (`vscode-app/scripts/sync-check.js` tasks pass + `tasks/README.md` note
+  + changelog bullet).
+- Next action for whoever picks it up: implement the validation pass first, then
+  prove AC1–AC3 on throwaway fixtures under `tasks/done/` before touching T6.
+
 ### [2026-11-01] — Created
 - scaffolded to unblock T6: T6 is complete but must be closed through this gate.
 - scope fixed to the rules already written in `tasks/README.md` L87–109; this

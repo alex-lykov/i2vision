@@ -9,10 +9,16 @@ close (see `tasks/README.md#definition-of-done`).
 |----|-------|--------|----------|------|
 | T7 | Enforce acceptance-criteria gate before task close | pending | 0% | tasks/T7-enforce-acceptance-criteria-gate.md |
 | T6 | Design & implement Agent Tasks window with live registry | verifying | 90% | tasks/T6-design-implement-agent-tasks-window-with-live-registry.md |
-| T4 | Fix stale AGENTS.md context reload on new session | in-progress | 95% | tasks/T4-fix-stale-agents-md-context-reload-on-new-session.md |
+| T4 | Fix stale AGENTS.md context reload on new session | blocked | 95% | tasks/T4-fix-stale-agents-md-context-reload-on-new-session.md |
 
 > **Dependency:** T6 is code-complete but held in `verifying` on purpose — it must
 > be closed *through* the T7 acceptance-criteria gate, not by hand. T7 unblocks it.
+>
+> **T4 is `blocked` (2026-11-13):** the cache-invalidation fix is code-complete and
+> `tsc` was green, but closing it needs a manual real-extension-host check (fresh
+> session picks up edited `AGENTS.md` / `.i2vision/goal.md`, including with a
+> `'Null'` session manager) that no agent can perform. It is waiting on a person,
+> not on code — hence `blocked`, not `in-progress`.
 >
 > **Housekeeping (2026-11-01):** `tasks/T3-*.md` removed — it was an untouched
 > `_template.md` skeleton that duplicated T4. No work was lost.
@@ -36,7 +42,7 @@ gantt
     T2 triage gate     :done, 2026-10-29, 1d
     T5 icons           :done, 2026-10-31, 1d
     section Now
-    T4 context reload  :active, 2026-10-29, 1d
+    T4 context reload  :crit, 2026-10-29, 1d
     T6 agent tasks     :active, 2026-11-01, 3d
     T7 acceptance gate :active, 2026-11-01, 2d
 ```

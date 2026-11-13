@@ -2,7 +2,7 @@
 id: T4
 title: "Fix stale AGENTS.md context reload on new session"
 type: fix
-status: in-progress     # pending | in-progress | blocked | done
+status: blocked         # pending | in-progress | blocked | done
 priority: P2
 progress: 95
 docs:
@@ -35,6 +35,22 @@ Root cause (evidence-backed): `ProjectContextProvider` (`src/providers/ProjectCo
 - [ ] (follow-up) Document cache-invalidation invariant in AGENTS.md if not already covered.
 
 ## Log
+
+### [2026-11-13] — Parked as `blocked` (waiting on human verification)
+- No code work remains: the cache-invalidation fix is in place and
+  `npm run compile` was green on 2026-10-29. The only open item is the manual
+  extension-host check, which cannot be performed from the agent side.
+- `status: in-progress` → `blocked` so the backlog reflects reality: this is not
+  active work, it is waiting on a person.
+- Follow-ups recorded for whoever closes it:
+  1. run the fresh-session check **twice** — once with a real session manager and
+     once with the `'Null'` session manager (root cause #2);
+  2. the `docs:` frontmatter still holds the template placeholder
+     `README.md#section-anchor` — replace it with the real heading anchor (or drop
+     the entry) before `sync:check` at close;
+  3. decide whether the plan item `(follow-up) Document cache-invalidation
+     invariant in AGENTS.md` is in scope or should become its own task.
+- To unblock: confirm in a real extension host, tick the DoD boxes, close.
 
 ### [2026-10-29] — Code complete, awaiting real-environment verification
 - code changes are in place and `npm run compile` is green; DoD items are intentionally deferred until the fix is confirmed in a real extension host.

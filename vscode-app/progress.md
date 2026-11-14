@@ -7,7 +7,6 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Status | Progress | Docs |
 |----|-------|--------|----------|------|
-| T9 | Backfill acceptance criteria on pre-gate closed tasks | in-progress | 80% | tasks/T9-backfill-acceptance-criteria-on-closed-tasks.md |
 | T4 | Fix stale AGENTS.md context reload on new session | blocked | 95% | tasks/T4-fix-stale-agents-md-context-reload-on-new-session.md |
 
 > **T4 is `blocked` (2026-11-13):** the cache-invalidation fix is code-complete and
@@ -23,6 +22,8 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T9 | Backfill acceptance criteria on pre-gate closed tasks | 2026-11-14 | tasks/done/T9-backfill-acceptance-criteria-on-closed-tasks.md |
+| T7 | Enforce acceptance-criteria gate before task close | 2026-11-14 | tasks/done/T7-enforce-acceptance-criteria-gate.md |
 | T6 | Design & implement Agent Tasks window with live registry | 2026-11-14 | tasks/done/T6-design-implement-agent-tasks-window-with-live-registry.md |
 | T8 | Agent task tracking architecture | 2026-11-10 | tasks/done/T8-agent-task-tracking-architecture.md |
 | T5 | Fix blank SVG icon in agent tab | 2026-10-31 | tasks/done/T5-fix-blank-svg-icon-in-agent-tab.md |
@@ -41,7 +42,8 @@ gantt
     T5 icons           :done, 2026-10-31, 1d
     T8 task tracker    :done, 2026-11-04, 6d
     T6 agent tasks     :done, 2026-11-01, 13d
+    T7 acceptance gate :done, 2026-11-01, 13d
+    T9 backlog backfill :done, 2026-11-14, 1d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
-    T9 backlog backfill :active, 2026-11-14, 1d
 ```

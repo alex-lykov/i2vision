@@ -2,16 +2,18 @@
 id: T7
 title: "Enforce acceptance-criteria gate before task close"
 type: feat
-status: in-progress     # pending | in-progress | blocked | done
+status: done
 priority: P1
-progress: 90
+progress: 100
 docs:
   - tasks/README.md#acceptance-criteria-required-before-close
 tags:
   - "@task:T7"
 created: 2026-11-01
-commits: []              # append SHAs at close
-# closed: YYYY-MM-DD     # uncomment when status: done
+commits:                 # oldest first
+  - e758df1              # feat(T7): enforce acceptance-criteria gate in sync:check
+  - ccc2cdd              # chore(T9): drain pre-gate backlog, fix sync-check source scope
+closed: 2026-11-14
 ---
 
 ## Goal
@@ -52,7 +54,9 @@ This is the task T6 is waiting on: T6 is complete but deliberately held in
       violations (if any) and passes once T6 is closed.
       Evidence: real tree exit 1 with 5 gate violations, all pre-gate files
       (`T1`, `T2`, `T5`, `T8`) and zero for T6 — see `## Log` 2026-11-14.
-- [ ] Close T6 **through** this gate (separate commit, `feat(T6): ...`).
+- [x] Close T6 **through** this gate (separate commit, `feat(T6): ...`).
+      Evidence: commit `b1ba539` — `feat(T6): close Agent Tasks window through
+      the acceptance-criteria gate`; gate exit 0 with T6 in `tasks/done/`.
 
 ## Acceptance criteria
 
@@ -89,6 +93,22 @@ This is the task T6 is waiting on: T6 is complete but deliberately held in
       `tasks/README.md:111`; `vscode-app/changelog.md:6` `(T7)` Added bullet.
 
 ## Log
+
+### [2026-11-14] — Closed through its own gate
+- The blocker recorded below is gone. T9 drained the pre-gate backlog
+  (T1/T2/T5/T8 criteria, T8 `commits:`, 15 `@task:T8` → `@anchor:task-tracker`,
+  `@doc:` anchors) and, en route, found that `sync-check` had never scanned
+  `vscode-app/src` at all — the reason those violations were still invisible.
+- T6 was closed first, through the gate: commit `b1ba539`, with its AC1–AC7
+  rewritten against the shipped `TaskTracker` + `liveActivity` code instead of
+  the removed `agentTasks` registry.
+- This task's own final shape: `sync:check` exit 0 from both `vscode-app/` and
+  the repository root; `PROOF OK` for the five fixture cases; `tsc --noEmit`
+  exit 0.
+- `@task:T7` in code: the only occurrence is the section comment in
+  `sync-check.js`, which `readFiles()` skips via `SELF` — nothing to remove.
+  The task carries no `@anchor:` because the gate is a script, not a `src/`
+  symbol.
 
 ### [2026-11-14] — Gate implemented + proven; T6 close still blocked on backlog
 - Rewrote the gate cleanly via `edit_file` against the committed baseline
@@ -193,12 +213,13 @@ This is the task T6 is waiting on: T6 is complete but deliberately held in
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T7` removed from src (or converted to `@anchor:`)
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T7)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green — `tsc --noEmit` exit 0 (AC6)
+- [x] `@task:T7` removed from src — never planted in `src/`; the script comment
+      is skipped by `readFiles()`'s `SELF` guard
+- [x] `@doc:` anchors valid — `sync:check` exit 0
+- [x] README updated — gate paragraph at `tasks/README.md:111`
+- [x] changelog `(T7)` bullet added — `changelog.md:7`
+- [x] sync:check passes — exit 0 (AC4)
+- [x] moved to `tasks/done/`
+- [x] journal.md updated — 2026-11-14 entry
+- [x] progress.md updated — T7 under Recently done

@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-14 — T7 + T9: acceptance gate enforced, source scan fixed
+- Outcome: `sync:check` refuses a closed task that is not evidenced — every acceptance criterion `[x]` with an evidence marker, a non-empty `commits:`, and the file already in `tasks/done/`. The gate exposed that `sync-check` had never scanned `vscode-app/src`: `SRC` defaulted to `<root>/src`, absent at the repo root, so `@task:`/`@doc:` violations in the real source were invisible. T9 fixed the scope and drained the backlog the gate then surfaced (T1/T2/T5/T8 criteria, 15 `@task:T8` → `@anchor:task-tracker`, corrected `@doc:` anchors).
+- Key decision: prove the gate on throwaway fixture roots (`--root`) instead of flipping a real task back and forth, and keep that harness (`scripts/t7-gate-proof.js`) as a self-asserting regression check rather than a throwaway script. T6 was then closed *through* the gate — but only after its ACs were re-cited against the shipped code, since the originals pointed at the `agentTasks` registry T8 removed.
+- Commit: e758df1, ccc2cdd, b1ba539
+- Task: tasks/done/T7-enforce-acceptance-criteria-gate.md, tasks/done/T9-backfill-acceptance-criteria-on-closed-tasks.md
+
 ## 2026-11-14 — T6: closed through the acceptance-criteria gate
 - Outcome: T6 is done. It had been code-complete since 2026-11-01 but deliberately held in `verifying` because closing it by hand was the exact defect it exposed. Closing it required three things that did not exist then: an executable gate (T7), a green `sync:check` (T9), and acceptance criteria that describe the shipped code rather than the since-removed `agentTasks` registry. All three are now in place; AC1–AC7 were re-cited against `AgentTabManager` / `agent-tab.html` line by line.
 - Key decision: reconcile before closing. Flipping `status: verifying` → `done` while ACs cited deleted symbols would have produced a green gate over a stale record — the failure mode the gate exists to catch. The supersession is therefore recorded in the task file (T8 replaced the registry with `TaskTracker` + `liveActivity`) instead of being left implicit.

@@ -2,17 +2,18 @@
 id: T9
 title: "Backfill acceptance criteria on pre-gate closed tasks and clear stale tags"
 type: chore
-status: in-progress     # pending | in-progress | blocked | done
+status: done
 priority: P1
-progress: 80
+progress: 100
 docs:
   - README.md#acceptance-criteria-required-before-close
   - changelog.md#unreleased
 tags:
   - "@task:T9"
 created: 2026-11-14
-commits: []              # append SHAs at close
-# closed: YYYY-MM-DD     # uncomment when status: done
+commits:
+  - ccc2cdd              # chore(T9): drain pre-gate backlog, fix sync-check source scope
+closed: 2026-11-14
 ---
 
 ## Goal
@@ -56,7 +57,9 @@ vscode-app/src/providers/AgentsMdGenerator.ts: @doc:README.md#tool-calling - hea
       `README.md#tool-calling` to real headings, and remove the literal
       `@doc:FILE` placeholder in `AgentsMdGenerator.ts`.
 - [x] `node vscode-app/scripts/sync-check.js` exits 0.
-- [ ] Then close T6 and T7 through the gate (separate commits).
+- [x] Then close T6 and T7 through the gate (separate commits).
+      Evidence: T6 → `b1ba539`; T7 closed in this same commit after the gate
+      went green.
 
 ## Acceptance criteria
 
@@ -71,9 +74,23 @@ vscode-app/src/providers/AgentsMdGenerator.ts: @doc:README.md#tool-calling - hea
       Evidence: the check's `@doc:` pass is silent; `## AGENTS.md` added at
       `README.md:136`, `@doc:FILE` placeholder replaced with
       `@doc:<file>#<anchor>`.
-- [ ] AC4 — T6 and T7 are moved to `tasks/done/` and the check stays green.
+- [x] AC4 — T6 and T7 are moved to `tasks/done/` and the check stays green.
+      Evidence 2026-11-14: T6 → `tasks/done/` in `b1ba539`, T7 → `tasks/done/`
+      in this commit; `sync:check ok (..., 8 tasks known)`, exit 0 with both
+      present.
 
 ## Log
+
+### [2026-11-14] — Closed through the gate
+- T6 closed in `b1ba539` (after its ACs were reconciled with the shipped
+  code), T7 closed in the same commit as this task.
+- Final verification: `sync:check`, exit 0 from `vscode-app/` and from the
+  repo root; `PROOF OK`; `tsc --noEmit` exit 0.
+- Review corrections made before closing: T8's `AgentTabManager.ts:881`
+  evidence cite pointed at a comment line; the real range is `:879-881`.
+  The root-cause wording above was also corrected — the npm path did scan
+  `vscode-app/src`, it was the repo-root invocation that scanned
+  `<repo>/src`.
 
 ### [2026-11-14] — Backlog drained; `sync:check` green
 - Found a second defect while proving the cleanup: `sync-check.js` never
@@ -118,12 +135,12 @@ vscode-app/src/providers/AgentsMdGenerator.ts: @doc:README.md#tool-calling - hea
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T9` removed from src
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T9)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green — `tsc --noEmit` exit 0
+- [x] `@task:T9` removed from src — never planted; the fix lives in `scripts/`
+- [x] `@doc:` anchors valid — `sync:check` exit 0
+- [x] README updated — `## AGENTS.md` added; `sync-check.js` header corrected
+- [x] changelog `(T9)` bullet added — `changelog.md:6`
+- [x] sync:check passes — exit 0 (AC1)
+- [x] moved to `tasks/done/`
+- [x] journal.md updated — 2026-11-14 entry
+- [x] progress.md updated — T9 under Recently done

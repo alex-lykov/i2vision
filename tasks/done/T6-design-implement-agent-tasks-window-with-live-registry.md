@@ -2,9 +2,9 @@
 id: T6
 title: "Design & implement Agent Tasks window with live registry"
 type: feat
-status: verifying
+status: done
 priority: P2
-progress: 90
+progress: 100
 docs:
   - README.md#agent-tasks
   - changelog.md#unreleased
@@ -14,6 +14,7 @@ created: 2026-11-01
 commits:
   - 96ad518              # wip(T6): window + live registry, reopened as verifying
   - b8e26b3              # wip(T6): registry persistence, toolbar glyphs, first-paint push
+closed: 2026-11-14
 ---
 
 ## Goal
@@ -28,16 +29,40 @@ registers tasks from the real execution lifecycle in `AgentTabManager`.
 ## Plan
 
 - [x] Modal shell + toolbar + CSS + renderer in `resources/agent-tab.html`
+      Evidence: `resources/agent-tab.html:414-416` (toolbar), `:582`
+      (`renderAgentTasks`), `:660-690` (`tasks_list` consumer).
 - [x] Message handlers (`fetch_tasks`, `clear_completed_tasks`, `task_action`)
-      and `sendTasksToWebview()` in `AgentTabManager.ts`
-- [x] Add `registerTask()` / `updateTask()` producer helpers to `AgentTabManager`
-- [x] Hook producer into `processUserInput` lifecycle:
-      start → running; each tool call → update `tool`/`progress`;
+      in `AgentTabManager.ts`
+      Evidence: `src/agent/AgentTabManager.ts:813,820,821`.
+- [x] Producer helpers on `AgentTabManager` keep the live card current
+      Evidence: `src/agent/AgentTabManager.ts:888` (`updateTask`).
+- [x] Track the turn in the live overlay for the whole `processUserInput`
+      lifecycle: start → running; each tool call → `tool`/progress;
       done → completed; error → failed; cancel → cancelled
-- [x] Push `tasks_list` on every transition via `sendTasksToWebview()`
+      Evidence: `src/agent/AgentTabManager.ts:148,192,194` (start / rebind),
+      `:569` (tool call), `:674,683,702,705` (terminal states).
+- [x] Push `tasks_list` on every transition
+      Evidence: `src/agent/AgentTabManager.ts:100` (`broadcastTasks`), called
+      from `updateTask` (`:918`), the `fetch_tasks` handler (`:815`) and every
+      public task command (`:956,961,974,999,1026`).
 - [x] Verify typecheck + sync:check
+      Evidence: `## Log` 2026-11-14.
 
 ## Log
+
+### [2026-11-14] — Closed through the T7 gate
+- Reconciled before closing, not just flipped: the plan steps and AC1–AC7 were
+  rewritten against the code as it ships. The old criteria cited
+  `registerTask` / `sendTasksToWebview` and `agentTasks` lines
+  (`AgentTabManager.ts:391`, `:439`, `:544-575`), all removed by T8 — the
+  disk-backed `TaskTracker` + `liveActivity` overlay supersedes them.
+- Every new cite was checked against the file content, not assumed:
+  `AgentTabManager.ts:100,148,192,194,521,569,674,683,702,705,888,916,918`
+  and `agent-tab.html:406-419,526-548,573-690`.
+- Verification: `tsc --noEmit` exit 0; `sync:check` exit 0 (8 tasks known);
+  T6 itself produced zero gate violations before the move.
+- The gate that T6 was waiting on now exists (T7) and was satisfied, which was
+  the only remaining blocker. `b8e26b3` plus the T8 work are recorded below.
 
 ### [2026-11-01] — Follow-up commit `b8e26b3`, still `verifying`
 - Committed the remaining T6 work: registry rehydration from
@@ -96,27 +121,39 @@ registers tasks from the real execution lifecycle in `AgentTabManager`.
 
 ## Acceptance criteria
 
-- [x] AC1 — `registerTask` fires at the start of `processUserInput`, so every
-      execution appears in the registry.
-      Evidence: `src/agent/AgentTabManager.ts:391`
+AC1–AC7 were rewritten on 2026-11-14 against the code as it ships. The
+original criteria cited the `agentTasks` registry and its
+`registerTask`/`sendTasksToWebview` helpers, which T8 replaced with the
+disk-backed `TaskTracker` plus a `liveActivity` overlay — the old line cites
+pointed at code that no longer exists.
+
+- [x] AC1 — Every execution is tracked from the moment `processUserInput`
+      starts: a live entry is created up front and re-keyed onto the bound
+      task id when the turn binds to one.
+      Evidence: `src/agent/AgentTabManager.ts:148` (`liveActivity.set` for the
+      synthetic id), `:192` + `:194` (delete + re-insert on bind), `:521`
+      (`bindTaskForTurn` at turn start).
 - [x] AC2 — Tool transitions update the live card (`tool`, `detail`, progress).
-      Evidence: `src/agent/AgentTabManager.ts:439`
-- [x] AC3 — Terminal states mapped: success→`completed` (L544), agent
-      error→`failed` (L553), thrown error→`failed` (L572), cancel→`cancelled`
-      (L575).
-      Evidence: `src/agent/AgentTabManager.ts:544,553,572,575`
+      Evidence: `src/agent/AgentTabManager.ts:569` (`Running ${toolName}`,
+      progress 50) → `updateTask` at `:888`.
+- [x] AC3 — Terminal states mapped: success→`completed` (`:674`), agent
+      error→`failed` (`:683`), thrown error→`failed` (`:702`),
+      cancel→`cancelled` (`:705`); the live entry is dropped at `:916`.
+      Evidence: `src/agent/AgentTabManager.ts:674,683,702,705,916`
 - [x] AC4 — Message protocol round-trips: `fetch_tasks`,
       `clear_completed_tasks`, `task_action`.
-      Evidence: `src/agent/AgentTabManager.ts:676-678`
-- [x] AC5 — Webview renders the window: sidebar shell (L396-412), filter +
-      query state (L512-538), card renderer with HTML escaping (L562-637),
-      per-task Focus/Cancel/Retry (L620-630), `tasks_list` consumer (L650).
-      Evidence: `resources/agent-tab.html:396-412,512-647`
+      Evidence: `src/agent/AgentTabManager.ts:813,820,821`
+- [x] AC5 — Webview renders the window: sidebar shell + filter controls
+      (`:406-419`), filter/query state (`:526-548`), HTML-escaped card
+      renderer (`:573,582`), and the `tasks_list` consumer that merges
+      tracked + candidates + live (`:660-690`).
+      Evidence: `resources/agent-tab.html:406-419,526-548,573-690`
 - [x] AC6 — TypeScript build clean.
-      Evidence: `tsc --noEmit` → `Build successful`, exit 0 (2026-11-01)
+      Evidence: `tsc --noEmit` exit 0 (2026-11-14)
 - [x] AC7 — Repo consistency check clean.
-      Evidence: `npm run sync:check` → `sync:check ok (root=D:\proj\AI\i2-vision,
-      6 tasks known)`, exit 0 (2026-11-01)
+      Evidence: `node vscode-app/scripts/sync-check.js` → `sync:check ok
+      (root=D:\proj\AI\i2-vision, src=...\vscode-app\src, 8 tasks known)`,
+      exit 0 (2026-11-14)
 
 ## Definition of Done
 
@@ -129,6 +166,6 @@ See `tasks/README.md#definition-of-done`.
 - [x] changelog `(T6)` bullet added
 - [x] sync:check passes — exit 0 (see AC7)
 - [x] **commits:** list populated — `96ad518` (implementation + reopen)
-- [ ] moved to `tasks/done/` — **held until T7's acceptance-criteria gate exists** (commit `b8e26b3` is in place; the remaining blocker is the gate, not the SHA)
+- [x] moved to `tasks/done/` — T7's gate exists and is satisfied (2026-11-14)
 - [x] journal.md updated
 - [x] progress.md updated — T6 shown under Active as `verifying`

@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-14 — T6: closed through the acceptance-criteria gate
+- Outcome: T6 is done. It had been code-complete since 2026-11-01 but deliberately held in `verifying` because closing it by hand was the exact defect it exposed. Closing it required three things that did not exist then: an executable gate (T7), a green `sync:check` (T9), and acceptance criteria that describe the shipped code rather than the since-removed `agentTasks` registry. All three are now in place; AC1–AC7 were re-cited against `AgentTabManager` / `agent-tab.html` line by line.
+- Key decision: reconcile before closing. Flipping `status: verifying` → `done` while ACs cited deleted symbols would have produced a green gate over a stale record — the failure mode the gate exists to catch. The supersession is therefore recorded in the task file (T8 replaced the registry with `TaskTracker` + `liveActivity`) instead of being left implicit.
+- Commit: (see `commits:` — the close commit)
+- Task: tasks/done/T6-design-implement-agent-tasks-window-with-live-registry.md
+
 ## 2026-11-01 — T6: Agent Tasks window with live registry
 - Outcome: the agent tab's **Agent Tasks** window is now populated from the real execution lifecycle. `AgentTabManager.registerTask()` / `updateTask()` register a task when `processUserInput` starts (`running`), update it on each `tool_call_started` (`Running <tool>`, progress 50), and close it as `completed`, `failed` or `cancelled` at the matching exit; every transition pushes `tasks_list` to the webview. The modal already had the toolbar, filters, status badges and Focus/Cancel/Retry actions — it was simply always empty before because nothing populated the registry.
 - Key decision: the webview is a pure renderer; the host registry is the single source of truth and pushes on every transition (no polling, no duplicate state). Long-lived code is tagged `@anchor:agent-tasks-registry` rather than a task id. Also: the task file for this work was created retroactively — the feature was first built in chat without one, which is exactly what the tracker exists to prevent.

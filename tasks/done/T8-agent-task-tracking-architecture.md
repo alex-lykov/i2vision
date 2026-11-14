@@ -5,6 +5,9 @@ status: done
 progress: 100
 created: 2026-11-04
 updated: 2026-11-10
+commits:
+  - 7c1cbc8              # feat(T8): close task tracker architecture
+closed: 2026-11-10
 ---
 
 # T8 — Agent task tracking architecture
@@ -92,14 +95,30 @@ with TTL, split/merge undo; model-as-classifier opt-in later.
 ## Acceptance criteria
 
 - [x] `TaskTracker.ts` exists, loads from disk, sole writer of `tasks/`.
+      Evidence: `src/agent/TaskTracker.ts:63` (`export class TaskTracker`).
 - [x] `AgentTabManager` no longer registers synthetic tasks per message.
+      Evidence: `src/agent/AgentTabManager.ts:879-881` — the in-memory
+      `agentTasks` registry is gone; only the `liveActivity` overlay remains.
 - [x] Messages never create candidates or task-list rows automatically; binding is explicit-anchor or sticky-active-task only.
+      Evidence: `src/agent/AgentTabManager.ts:140` (`bindTaskForTurn`).
 - [x] Panel payload distinguishes `tracked` / `candidates` / `live`.
+      Evidence: `src/agent/AgentTabManager.ts:100` (`broadcastTasks`).
 - [x] Settings contributed in `package.json` and honoured in code.
+      Evidence: `package.json:287-341` (`i2vision.tasks.continuationPolicy`,
+      `continuationScope`, `continuationThreshold`, `promotionTrigger`,
+      `candidateLocation`); read by `readContinuationPolicy` at
+      `src/agent/TaskTracker.ts:705`.
 - [x] `clearCompletedTasks` removed; completion filtered by frontmatter status.
+      Evidence: `resources/agent-tab.html:562` — `clearCompletedTasks()` is a
+      thin alias of `refreshAgentTasks()`, no local filtering.
 - [x] Commands `refresh|newCandidate|close` registered.
+      Evidence: `src/extension.ts:219,224,229` — `i2vision.tasks.refresh`,
+      `i2vision.tasks.newCandidate`, `i2vision.tasks.close`.
 - [x] `changelog.md` + AGENTS.md task-lifecycle updated.
+      Evidence: `changelog.md` `(T8)` bullets under `[Unreleased]`;
+      `src/providers/AgentsMdGenerator.ts` `## Task lifecycle` in the COMMON template.
 - [x] `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` passes.
+      Evidence: `tsc --noEmit` exit 0 (2026-11-10, and re-run 2026-11-14).
 
 ## Log
 

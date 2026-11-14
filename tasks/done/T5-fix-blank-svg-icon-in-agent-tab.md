@@ -11,7 +11,9 @@ docs:
 tags:
   - "@task:T5"
 created: 2026-10-31
-commits: []              # append SHAs at close
+commits:
+  - b3b465d              # wip(T5): fix blank SVG icons in agent output cards
+  - d13f2e1              # feat(T5): outline icon family + header buttons
 closed: 2026-10-31
 ---
 
@@ -35,6 +37,29 @@ Root cause (evidence-backed):
 - [x] Verify `node ./node_modules/typescript/bin/tsc --noEmit -p ./` is green.
 - [x] Blocker: malformed `{"name":"X":{...}}` tool-call shape no longer ends turns silently (`@anchor:tool-call-repair`).
 - [x] Manual check in the real extension host: copy button, tool-call summary, thinking summary, diff header, status chips, expand toggle all show visible icons in light and dark themes.
+
+## Acceptance criteria
+
+- [x] Outline icons are never force-filled by a CSS rule.
+      Evidence: `resources/agent-tab.html:101` (`svg.agent-icon{fill:none;
+      stroke:currentColor;width:14px;height:14px}`) and `:110`
+      (`.btn-icon svg.agent-icon` higher-specificity override).
+- [x] Child shapes keep the outline semantics regardless of the parent.
+      Evidence: `resources/agent-tab.html:102` (`svg.agent-icon path, circle,
+      line, polyline, polygon, rect{fill:none;stroke:currentColor}`).
+- [x] Every icon string carries an `xmlns`, so re-serialisation still renders.
+      Evidence: `src/webview/components/AgentIcons.ts:21` (`const NS =
+      'xmlns="http://www.w3.org/2000/svg" class="agent-icon"'`).
+- [x] No emoji fallbacks left in `getSectionIcon`.
+      Evidence: `src/webview/components/AgentOutputCard.ts:30` and `:35`
+      (`@anchor:agent-output-card` — `apply` → `ICONS.apply`, `error` →
+      `ICONS.error`).
+- [x] Partially formed tool calls no longer silently end the turn.
+      Evidence: `src/agent/AgentBridge.ts:3192` (`repairNameColonBraceShape`).
+- [x] TypeScript build stays green.
+      Evidence: `## Log` 2026-10-31 — `tsc --noEmit` green after tag conversion.
+- [x] Visually confirmed in the real extension host.
+      Evidence: `## Log` 2026-10-31 — user confirmed "yes. svgs are rendered".
 
 ## Log
 

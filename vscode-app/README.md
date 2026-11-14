@@ -116,22 +116,40 @@ session as a card:
   the task cancelled) and **Retry**.
 
 The toolbar provides a text filter, **All tasks**/**Active only** status
-toggles, a **Refresh** button and a **Clear completed** action. The registry
-lives in `AgentTabManager` (`registerTask` / `updateTask`) and is fed from the
-real execution lifecycle in `processUserInput`: a task is registered when a
+toggles, a **Refresh** button and a **Clear completed** action. The rows are a
+view over the on-disk tracker (`TaskTracker`, which reads `tasks/*.md`
+including `## Log` and frontmatter) plus a live overlay fed from the real
+execution lifecycle in `processUserInput`: work is marked running when a
 request starts, updated as each tool call begins, and closed as completed,
 failed or cancelled — so the window updates live.
 
-The registry is **persisted in `workspaceState`** on every transition and
-rehydrated when `AgentTabManager` is constructed, so the window survives a
-window reload instead of emptying. It is also pushed to the webview on first
-paint: the webview's `load` handler posts `fetch_tasks`, and `showWebview()`
-re-sends the current list after assigning the panel HTML (both for an existing
-re-rendered panel and for a newly created one) — no manual Refresh needed.
+Because the list comes from `tasks/` on disk, it survives a window reload
+without extra persistence. It is also pushed to the webview on first paint: the
+webview's `load` handler posts `fetch_tasks`, and `showWebview()` re-sends the
+current list after assigning the panel HTML (both for an existing re-rendered
+panel and for a newly created one) — no manual Refresh needed.
 
 For the full design — registry shape, lifecycle hooks, message protocol,
 persistence semantics and the known gaps in `Focus` / `Retry` — see
 [`docs/guides/agent-tasks.md`](docs/guides/agent-tasks.md).
+
+## AGENTS.md
+
+Opening a workspace generates a root `AGENTS.md` with two marker-delimited
+parts:
+
+- **COMMON** (`<!-- i2vision:common:start/end -->`) — project-agnostic agent
+  guidance (VSLFC order, explore-before-edit, code tags, task lifecycle)
+  generated from the extension's shared template. It is refreshed on activation
+  and by `i2vision.init`; hand edits inside the markers are overwritten.
+- **PROJECT** (`<!-- i2vision:project:start/end -->`) — the project name,
+  build & verify commands, layout/conventions and current goal. Fully editable
+  and preserved across regeneration.
+
+Regeneration is idempotent and never touches the PROJECT section. A
+hand-written `AGENTS.md` without markers is left untouched by the silent
+activation refresh; `i2vision.refreshAgentsMd` is the explicit action that
+wraps a legacy file into the PROJECT section so no user text is lost.
 
 ## Configuration
 

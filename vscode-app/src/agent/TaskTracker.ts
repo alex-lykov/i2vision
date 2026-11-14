@@ -14,7 +14,7 @@
  * ONLY writer of `tasks/`; it reuses the lifecycle defined in AGENTS.md:
  * candidate -> promote -> in-progress -> blocked/done -> close (git mv to done/).
  *
- * @task:T8
+ * @anchor:task-tracker
  */
 
 import * as vscode from 'vscode';
@@ -665,7 +665,7 @@ export class TaskTracker {
    * negative (message treated as new) just yields a candidate the user can
    * discard; a false positive (message appended to the wrong task) is worse.
    *
-   * @task:T8 — kept in one place so it can be tuned / overridden by Settings.
+   * @anchor:task-tracker — kept in one place so it can be tuned / overridden by Settings.
    */
   static looksLikeContinuation(text: string | undefined | null): boolean {
     if (!text) {

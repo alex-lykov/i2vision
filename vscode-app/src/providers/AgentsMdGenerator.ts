@@ -73,7 +73,7 @@ Greppable inline tags connect code to tasks and docs:
 | Tag | Purpose | Example |
 |---|---|---|
 | \`@task:TNNN\` | link code to the task file | \`// @task:T4\` |
-| \`@doc:FILE#anchor\` | code that must stay in sync with a doc | \`// @doc:README.md#tool-calling\` |
+| \`@doc:<file>#<anchor>\` | code that must stay in sync with a doc | \`// @doc:README.md#tool-calling\` |
 | \`@stage:<name>\` | pipeline stage marker | \`// @stage:validator\` |
 | \`@symptom:<name>\` | link to a known symptom | \`// @symptom:INVALID_ARGS\` |
 | \`@anchor:<name>\` | stable handle for a location (replaces line refs) | \`// @anchor:result-compression\` |

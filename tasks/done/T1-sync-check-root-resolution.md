@@ -29,6 +29,22 @@ closed: 2026-10-29
 - [x] Verify `sync:check` green from both `vscode-app/` and the repo root.
 - [x] Verify `tsc --noEmit` still green.
 
+## Acceptance criteria
+
+- [x] Tracker root is the git repository root, not a stray subproject
+      `tasks/` folder.
+      Evidence: `scripts/sync-check.js` `nearestRoot()` — `.git` pass before the
+      `tasks/` fallback.
+- [x] Markdown files are never scanned for tags, and the script does not flag
+      its own header docstring.
+      Evidence: `scripts/sync-check.js` `readFiles()` — `.ts/.tsx/.js/.jsx`
+      filter plus the `SELF` exclusion.
+- [x] `sync:check` reports `root=D:\proj\AI\i2-vision` from both the repo root
+      and `vscode-app/`.
+      Evidence: `## Log` 2026-10-29 — `ok (root=D:\proj\AI\i2-vision, ...)`.
+- [x] TypeScript build stays green.
+      Evidence: `tsc --noEmit` clean, recorded in `## Log` 2026-10-29.
+
 ## Log
 
 ### [2026-10-29] — Closed

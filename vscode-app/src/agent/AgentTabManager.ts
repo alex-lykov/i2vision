@@ -19,7 +19,7 @@ import {LocalI2VisionAgent, VslfcLayer} from './LocalI2VisionAgent';
 import {AgentSessionState, ChatMessage, ConversationHistoryManager, HistoryGroup, HistoryGroupKey} from './ConversationHistoryManager';
 import {AgentSettingsManager} from './AgentSettings';
 import {ContextMeter} from './ContextMeter';
-import {TaskTracker} from './TaskTracker'; // @task:T8
+import {TaskTracker} from './TaskTracker'; // @anchor:task-tracker
 
 interface AgentTabState {
   tabId: string;
@@ -54,11 +54,11 @@ export class AgentTabManager {
   private loadedConversationTimeout: NodeJS.Timeout | null = null;
   private readonly AUTO_SAVE_INTERVAL_MS = 5 * 60 * 1000;
   private readonly PROXY_HEALTH_INTERVAL_MS = 10 * 1000;
-  /** Disk-backed source of truth for the tasks panel. @task:T8 */
+  /** Disk-backed source of truth for the tasks panel. @anchor:task-tracker */
   private taskTracker: TaskTracker | null = null;
-  /** Live activity overlay keyed by task id (tool/progress during a turn). @task:T8 */
+  /** Live activity overlay keyed by task id (tool/progress during a turn). @anchor:task-tracker */
   private liveActivity: Map<string, { tool?: string; progress?: number; startedAt: number }> = new Map();
-  /** Id of the task currently bound to this session, if any. @task:T8 */
+  /** Id of the task currently bound to this session, if any. @anchor:task-tracker */
   private activeTaskId: string | null = null;
 
   constructor(context: vscode.ExtensionContext, outputChannel: vscode.OutputChannel, agentProvider: LocalAgentProvider) {
@@ -71,7 +71,7 @@ export class AgentTabManager {
     if (workspaceRoot) {
       this.historyManager = new ConversationHistoryManager(workspaceRoot);
     }
-    // @task:T8 — disk-backed tracker is the source of truth; the old in-memory
+    // @anchor:task-tracker — disk-backed tracker is the source of truth; the old in-memory
     // `agentTasks` array is kept as a legacy fallback during the transition.
     try {
       this.taskTracker = new TaskTracker(workspaceRoot || undefined);
@@ -92,7 +92,7 @@ export class AgentTabManager {
   }
 
   /**
-   * @task:T8 — Broadcast the current task list (tracked + candidates + live
+   * @anchor:task-tracker — Broadcast the current task list (tracked + candidates + live
    * activity overlay) to the webview. This is the single source for the
    * Agent Tasks panel; it reads from the disk-backed TaskTracker, not from
    * an in-memory turn log.
@@ -125,7 +125,7 @@ export class AgentTabManager {
   }
 
   /**
-   * @task:T8 — Decide how this user message binds to a task.
+   * @anchor:task-tracker — Decide how this user message binds to a task.
    *
    * Messages NEVER create tasks, candidates or task-list rows on their own.
    * A turn binds to an existing task only when:
@@ -515,7 +515,7 @@ export class AgentTabManager {
     const priorHistory = [...tabState.history];
     tabState.history.push(userMessage);
     this.sendToWebview({ command: 'user_message', content: userInput, timestamp: Date.now() });
-    // @task:T8 — classify the message instead of unconditionally creating a task.
+    // @anchor:task-tracker — classify the message instead of unconditionally creating a task.
     // continuation / new / trivial are determined by the configured policy; see
     // TaskTracker.readContinuationPolicy(). Explicit @task:TNNN anchors always win.
     const taskId = await this.bindTaskForTurn(userInput, currentFile);
@@ -809,7 +809,7 @@ export class AgentTabManager {
           }
           break;
         case 'fetch_history': await this.sendHistoryToWebview(); break;
-        // @task:T8 — tasks are loaded from disk; `fetch_tasks` triggers a reload.
+        // @anchor:task-tracker — tasks are loaded from disk; `fetch_tasks` triggers a reload.
         case 'fetch_tasks': {
           if (this.taskTracker) { await this.taskTracker.reload(); }
           this.broadcastTasks();
@@ -876,14 +876,14 @@ export class AgentTabManager {
     this.webviewPanel.onDidDispose(() => { this.webviewPanel = null; this.log('Webview panel disposed'); }, null, this.context.subscriptions);
   }
 
-  // @task:T8 — the in-memory `agentTasks` registry has been removed. The Agent
+  // @anchor:task-tracker — the in-memory `agentTasks` registry has been removed. The Agent
   // Tasks panel is now a view over the disk-backed TaskTracker, with a live
   // activity overlay for the currently-running turn. See broadcastTasks().
 
   /**
    * Patch live activity for a bound task (tool/progress during a turn).
    * For real (disk-backed) task ids the change is also appended to the task
-   * log; for synthetic `live-*` ids it stays in memory only. // @task:T8
+   * log; for synthetic `live-*` ids it stays in memory only. // @anchor:task-tracker
    */
   private updateTask(id: string, patch: { status?: string; tool?: string; progress?: number; detail?: string }): void {
     const { status, tool, progress, detail } = patch;
@@ -918,7 +918,7 @@ export class AgentTabManager {
     this.broadcastTasks();
   }
 
-  /** @task:T8 — panel actions now act on the real tracker, not a log row. */
+  /** @anchor:task-tracker — panel actions now act on the real tracker, not a log row. */
   private async handleTaskAction(action: string, taskId: string): Promise<void> {
     const tracker = this.taskTracker;
     if (!tracker) {
@@ -964,7 +964,7 @@ export class AgentTabManager {
     }
   }
 
-  // ---- Public task commands (wired to i2vision.tasks.* in extension.ts) @task:T8 ----
+  // ---- Public task commands (wired to i2vision.tasks.* in extension.ts) @anchor:task-tracker ----
 
   /** Reload the task tracker from disk and refresh the panel. */
   public async refreshTasks(): Promise<void> {

@@ -28,6 +28,22 @@ Define how a new task comes into existence when the input is a free-form convers
 - [x] `type:` field in template + README, with a spike-specific DoD.
 - [x] Prove it by creating this task with the script.
 
+## Acceptance criteria
+
+- [x] Append-only capture surface exists for unstructured input.
+      Evidence: `tasks/_inbox.md`.
+- [x] Promotion rule is explicit (multi-turn **and** artifact) and lives in the
+      durable doc.
+      Evidence: `tasks/README.md#triage-does-this-become-a-task`.
+- [x] Task ids are allocated by script, never hand-copied.
+      Evidence: `scripts/task-new.js` (`npm run task:new`), which computes
+      `max(TNNN)+1` across `tasks/` and `tasks/done/`.
+- [x] Spike tasks have their own DoD without the `@task:`-removal item.
+      Evidence: `tasks/README.md#definition-of-done--type-spike`.
+- [x] Proven by creating a task with the allocator.
+      Evidence: `## Log` 2026-10-29 — "Created by `npm run task:new` — first
+      real use of the allocator; it correctly took `max(T1)+1 = T2`".
+
 ## Log
 
 ### [2026-10-29] — Started

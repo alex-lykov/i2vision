@@ -2,9 +2,9 @@
 id: T9
 title: "Backfill acceptance criteria on pre-gate closed tasks and clear stale tags"
 type: chore
-status: pending         # pending | in-progress | blocked | done
+status: in-progress     # pending | in-progress | blocked | done
 priority: P1
-progress: 0
+progress: 80
 docs:
   - README.md#acceptance-criteria-required-before-close
   - changelog.md#unreleased
@@ -42,31 +42,72 @@ vscode-app/src/providers/AgentsMdGenerator.ts: @doc:README.md#tool-calling - hea
 
 ## Plan
 
-- [ ] T1: add a `## Acceptance criteria` section with the outcomes it actually
+- [x] T1: add a `## Acceptance criteria` section with the outcomes it actually
       delivered (`.git`-first root resolution, code-only scan, self-exclusion),
       each with `evidence:` (`@task:T9`).
-- [ ] T2: same for the triage gate + scripted id allocation.
-- [ ] T5: same for the blank-SVG fix (the three causes are enumerated in
+- [x] T2: same for the triage gate + scripted id allocation.
+- [x] T5: same for the blank-SVG fix (the three causes are enumerated in
       `changelog.md`; cite the `svg.agent-icon` rule and the `xmlns` change).
-- [ ] T8: append the closing SHA to `commits:` and give line 96's `[x]` an
+- [x] T8: append the closing SHA to `commits:` and give line 96's `[x]` an
       evidence marker.
-- [ ] Replace the 15 `@task:T8` tags in `src/agent/` with `@anchor:` names (or
+- [x] Replace the 15 `@task:T8` tags in `src/agent/` with `@anchor:` names (or
       delete them) — T8 is done, so carried tags are an error.
-- [ ] Fix the 5 `@doc:` violations: retarget `README.md#agentsmd` and
+- [x] Fix the 5 `@doc:` violations: retarget `README.md#agentsmd` and
       `README.md#tool-calling` to real headings, and remove the literal
       `@doc:FILE` placeholder in `AgentsMdGenerator.ts`.
-- [ ] `node vscode-app/scripts/sync-check.js` exits 0.
+- [x] `node vscode-app/scripts/sync-check.js` exits 0.
 - [ ] Then close T6 and T7 through the gate (separate commits).
 
 ## Acceptance criteria
 
-- [ ] AC1 — `node vscode-app/scripts/sync-check.js` exits 0 with no
+- [x] AC1 — `node vscode-app/scripts/sync-check.js` exits 0 with no
       `tasks/done/` violations.
-- [ ] AC2 — no source file carries `@task:T8`.
-- [ ] AC3 — every `@doc:` anchor in `src/` resolves to a real heading.
+      Evidence 2026-11-14: `sync:check ok (root=D:\proj\AI\i2-vision,
+      src=D:\proj\AI\i2-vision\vscode-app\src, 8 tasks known)`, exit 0.
+- [x] AC2 — no source file carries `@task:T8`.
+      Evidence: `src/agent/AgentTabManager.ts` + `src/agent/TaskTracker.ts`
+      now use `@anchor:task-tracker` (15 tags converted).
+- [x] AC3 — every `@doc:` anchor in `src/` resolves to a real heading.
+      Evidence: the check's `@doc:` pass is silent; `## AGENTS.md` added at
+      `README.md:136`, `@doc:FILE` placeholder replaced with
+      `@doc:<file>#<anchor>`.
 - [ ] AC4 — T6 and T7 are moved to `tasks/done/` and the check stays green.
 
 ## Log
+
+### [2026-11-14] — Backlog drained; `sync:check` green
+- Found a second defect while proving the cleanup: `sync-check.js` never
+  scanned `vscode-app/src`. `SRC` fell back to `<repo root>/src` whenever the
+  script ran from the repo root (it only worked from `vscode-app/`, where
+  `nearestRoot()` returned the repo root *and* `<repo>/src` still did not
+  exist), so both `npm run sync:check` (from `vscode-app/`) and
+  `node vscode-app/scripts/sync-check.js` (from the repo root) scanned
+  `<repo>/src`, which does not exist — every `@task:`/`@doc:` violation in
+  `vscode-app/src` was invisible. That is why T8's carried tags and the
+  `@doc:README.md#agentsmd` lines only surfaced once T7's gate ran. Fixes:
+  - `SRC` now defaults to `path.resolve(__dirname, '..', 'src')` — the
+    subproject that owns the script — and only falls back to `<root>` when that
+    does not exist. Explicit `--src` / `SYNC_SRC` still wins.
+  - `@doc:` targets are resolved against **both** `<root>` and that subproject,
+    with the heading sets unioned, so `README.md#agent-tasks` finds
+    `vscode-app/README.md`.
+  - `<FILE>`-style placeholders (e.g. `@doc:<file>#<anchor>` in generated
+    AGENTS.md guidance) are skipped instead of reported as missing files.
+- Converted 15 `@task:T8` tags to `@anchor:task-tracker`
+  (`AgentTabManager.ts` ×13, `TaskTracker.ts` ×2).
+- `@doc:` fixes: new `## AGENTS.md` section in `vscode-app/README.md:136`
+  (the anchor `#agentsmd` now exists; `#tool-calling` already did, it was just
+  being looked up in the wrong file), and the prose placeholder
+  `@doc:FILE#anchor` replaced with `@doc:<file>#<anchor>` in
+  `AgentsMdGenerator.ts:76`.
+- Backfilled `## Acceptance criteria` with line-cited evidence for T1, T2, T5
+  and T8; T5 `commits:` filled with its real SHAs (`b3b465d`, `d13f2e1`), T8
+  with `7c1cbc8`.
+- `t7-gate-proof.js` now passes an explicit `--src <fixture>/src`, since the
+  new default would otherwise make the fixture scan the real tree. `PROOF OK`
+  for all five cases.
+- Result: `sync:check ok (..., 8 tasks known)`, exit 0; `tsc --noEmit` exit 0.
+- Remaining: T6 + T7 moved to `tasks/done/` through the gate.
 
 ### [2026-11-14] — Created
 - spawned from T7: the gate works and is proven, but flipping T6 to done would

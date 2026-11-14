@@ -11,7 +11,6 @@ const { spawnSync } = require('child_process');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 't7-gate-'));
 fs.mkdirSync(path.join(root, 'tasks', 'done'), { recursive: true });
-fs.mkdirSync(path.join(root, 'src'), { recursive: true });
 for (const f of ['_template.md', '_inbox.md', 'README.md']) {
   fs.copyFileSync(path.join(__dirname, '..', '..', 'tasks', f), path.join(root, 'tasks', f));
 }
@@ -32,10 +31,17 @@ fs.writeFileSync(
   head('T904', 'done', '["abc1234"]') + '- [x] AC1 — outcome (evidence: x)\n'
 );
 
-const run = () =>
-  spawnSync(process.execPath, [path.join(__dirname, 'sync-check.js'), '--root', root], {
-    encoding: 'utf8',
-  });
+// The gate's src default is `<scripts>/../src`; an explicit --src keeps the
+// fixture self-contained and stops it scanning the real tree.
+const run = () => {
+  const src = path.join(root, 'src');
+  fs.mkdirSync(src, { recursive: true });
+  return spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'sync-check.js'), '--root', root, '--src', src],
+    { encoding: 'utf8' }
+  );
+};
 
 let failed = false;
 const expect = (label, result, wantExit, wantFile, wantReason) => {

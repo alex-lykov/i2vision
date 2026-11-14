@@ -16,16 +16,18 @@
  * folder inside a git repo cannot silently redefine the tracker root to a
  * subproject. `tasks/` is only used as a fallback when there is no repo.
  *
- * Likewise, the source directory defaults to `<root>/src` when it exists,
- * otherwise to `<root>` itself (excluding node_modules, out, dist, .git).
- * Override with --src <path> or SYNC_SRC.
+ * Likewise, the source directory defaults to `<repo>/vscode-app/src` — the
+ * subproject that owns this script (`<scripts>/../src`) — and only falls back
+ * to `<root>` when that does not exist (excluding node_modules, out, dist,
+ * .git). Override with `--src <path>` (relative to <root>) or SYNC_SRC.
  *
  * Checks:
  *  1. Every @task:TNNN in the source tree points to an existing task file
  *     (in <root>/tasks/ or <root>/tasks/done/).
  *  2. No @task:TNNN tag references a task that is already done.
  *  3. Every @doc:<FILE>#<anchor> points to an existing '##' or '###' heading
- *     in that file (resolved relative to <root>).
+ *     in that file (resolved relative to <root> and, failing that, to the
+ *     subproject owning the source directory).
  *
  * Only code files (.ts/.tsx/.js/.jsx) are scanned. Markdown files are the
  * documentation targets, not tag hosts — see the file-scope note on readFiles().
@@ -73,10 +75,20 @@ const ROOT = path.resolve(
   argValue('root') || process.env.SYNC_ROOT || nearestRoot(process.cwd())
 );
 
+// The source tree normally lives in the subproject that owns this script
+// (`<repo>/vscode-app/src`), not at the tracker root: the script ships inside
+// `vscode-app/scripts/`, so its own `..` is the authoritative `src` location.
+// Scanning `<root>` instead would drag in `.vscode-test`, `out/` and vendored
+// bundles. Explicit `--src` / SYNC_SRC still wins.
 const explicitSrc = argValue('src') || process.env.SYNC_SRC;
+const scriptSrc = path.resolve(__dirname, '..', 'src');
 const SRC = explicitSrc
   ? path.resolve(ROOT, explicitSrc)
-  : (fs.existsSync(path.join(ROOT, 'src')) ? path.join(ROOT, 'src') : ROOT);
+  : (fs.existsSync(scriptSrc) ? scriptSrc : ROOT);
+
+// Subproject that owns SRC (e.g. `<repo>/vscode-app`); @doc: targets are
+// resolved against both ROOT and this directory.
+const SUB = path.resolve(SRC, '..');
 
 const TASKS = path.join(ROOT, 'tasks');
 const DONE = path.join(TASKS, 'done');
@@ -140,13 +152,19 @@ for (const file of readFiles(SRC)) {
 const anchorCache = new Map();
 function headingsOf(fileRel) {
   if (anchorCache.has(fileRel)) return anchorCache.get(fileRel);
-  const abs = path.isAbsolute(fileRel) ? fileRel : path.resolve(ROOT, fileRel);
-  if (!fs.existsSync(abs)) { anchorCache.set(fileRel, null); return null; }
-  const text = fs.readFileSync(abs, 'utf8');
+  // @doc: targets are repo-relative (`README.md#agent-tasks`), but the README
+  // ships inside the subproject that owns src. Headings from both `<root>` and
+  // `<root>/vscode-app` are unioned so either layout resolves.
+  const candidates = path.isAbsolute(fileRel)
+    ? [fileRel]
+    : [path.resolve(ROOT, fileRel), path.resolve(SUB, fileRel)];
+  const found = candidates.filter(fs.existsSync);
+  if (found.length === 0) { anchorCache.set(fileRel, null); return null; }
   const set = new Set();
-  for (const line of text.split(/\r?\n/)) {
-    const h = line.match(/^#{2,3}\s+(.+?)\s*$/);
-    if (h) {
+  for (const abs of found) {
+    for (const line of fs.readFileSync(abs, 'utf8').split(/\r?\n/)) {
+      const h = line.match(/^#{2,3}\s+(.+?)\s*$/);
+      if (!h) continue;
       const slug = h[1].toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
       set.add(slug);
     }
@@ -162,6 +180,9 @@ for (const file of readFiles(SRC)) {
   while ((m = re.exec(text)) !== null) {
     const docFile = m[1];
     const anchor = m[2];
+    // `<FILE>` is the literal placeholder from the @doc:FILE#anchor vocabulary
+    // (e.g. inside generated AGENTS.md guidance), not a real target.
+    if (/^<.*>$/.test(docFile)) continue;
     const set = headingsOf(docFile);
     if (set === null) {
       errors.push(path.relative(ROOT, file) + ': @doc:' + docFile + ' - file not found');

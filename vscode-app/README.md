@@ -151,6 +151,26 @@ hand-written `AGENTS.md` without markers is left untouched by the silent
 activation refresh; `i2vision.refreshAgentsMd` is the explicit action that
 wraps a legacy file into the PROJECT section so no user text is lost.
 
+### Project-context freshness
+
+The generated block (`ProjectContextProvider` is stateless; the only cache is
+`AgentBridge._projectContextBlock`) is cleared before the system prompt is
+built on every session start, and never after it:
+
+- `process()` — always a new run, so the cache is cleared unconditionally
+  (`AgentBridge.ts:857-862`).
+- `processStreaming()` — cleared before `buildSystemPrompt` when
+  `forceFreshSession` is set (`AgentBridge.ts:910-917`).
+- the `isFreshConversation` branch — cleared unconditionally, before the
+  `'Null'`-guarded `sessionManager.resetSession` (`AgentBridge.ts:1025-1035`).
+
+A file watcher on `AGENTS.md` / `.i2vision/goal.md` also busts the block
+mid-session on create/change/delete (`AgentBridge.ts:3138-3152`).
+
+So a new chat session always re-reads `AGENTS.md` / `.i2vision/goal.md` from
+disk: edits made while the extension host was running are visible without a
+restart. `_fileReadCache` and `_searchCache` are cleared at the same points.
+
 ## Configuration
 
 Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:

@@ -854,8 +854,9 @@ export class AgentBridge {
     const startTime = Date.now();
     try {
       const templateVars = { ...this.config.templateVariables, currentFile: currentFile || this.config.templateVariables.currentFile || '', task: userInput };
-      // @task:T4 process() always begins a new synchronous run — bust caches before
-      // building the prompt so the run re-reads AGENTS.md/.i2vision/goal.md from disk.
+      // @anchor:project-context-invalidation process() always begins a new
+      // synchronous run — bust caches before building the prompt so the run
+      // re-reads AGENTS.md/.i2vision/goal.md from disk.
       this._projectContextBlock = undefined;
       this._fileReadCache.clear();
       this._searchCache.clear();
@@ -906,8 +907,9 @@ export class AgentBridge {
     try {
       const templateVars = { ...this.config.templateVariables, currentFile: currentFile || this.config.templateVariables.currentFile || '', task: userInput };
       this.log(`processStreaming: building system prompt (provider=${this.config.model.provider})...`);
-      // @task:T4 Bust project-context & related caches BEFORE building the prompt on a
-      // fresh session; otherwise the first turn of a new session receives the stale block.
+      // @anchor:project-context-invalidation Bust project-context & related
+      // caches BEFORE building the prompt on a fresh session; otherwise the
+      // first turn of a new session receives the stale block.
       if (forceFreshSession) {
         this._projectContextBlock = undefined;
         this._fileReadCache.clear();
@@ -1020,9 +1022,10 @@ export class AgentBridge {
 
       // CRITICAL: Reset proxy session on fresh conversation so stale history
       // doesn't teach the model wrong formats (DSML XML, "Calling:", etc.)
-      // @task:T4 Clear the cached project-context block unconditionally (including
-      // 'Null' session managers) BEFORE resetting the session, so the new session
-      // re-reads fresh AGENTS.md/.i2vision/goal.md from disk.
+      // @anchor:project-context-invalidation Clear the cached project-context
+      // block unconditionally (including 'Null' session managers) BEFORE
+      // resetting the session, so the new session re-reads fresh
+      // AGENTS.md/.i2vision/goal.md from disk.
       this._projectContextBlock = undefined;
       this._fileReadCache.clear();
       this._searchCache.clear();

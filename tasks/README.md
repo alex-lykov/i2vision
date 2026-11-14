@@ -108,6 +108,16 @@ Rules:
 - If a criterion cannot be met, the task stays `blocked`/`in-progress` with the
   reason in `## Log`. It does not move to `tasks/done/`.
 
+The gate is executable: `npm run sync:check` (see `vscode-app/scripts/sync-check.js`)
+validates every closed task — each `tasks/done/*.md`, plus any `tasks/TNNN-*.md`
+that still says `status: done` — and exits non-zero, listing `file:line — reason`,
+when the file has no `## Acceptance criteria` section, when any box is still
+`- [ ]`, when a `- [x]` box carries no evidence marker (`evidence:`, `file:line`,
+backticked command/path, or a commit SHA), or when `commits:` is empty. A task
+marked `status: done` while still in `tasks/` is also an error — it must be
+moved to `tasks/done/`. `_inbox.md`, `_template.md` and this file are never
+checked.
+
 ## Definition of Done
 
 1. **Build green** — `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./`.

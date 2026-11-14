@@ -171,6 +171,109 @@ for (const file of readFiles(SRC)) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Check 4 — acceptance-criteria gate (@task:T7)
+//
+// A file is "closed" when it lives in tasks/done/ or carries `status: done`.
+// A closed task must be evidenced: a `## Acceptance criteria` section whose
+// boxes are all `[x]` with an evidence marker, and a non-empty `commits:` list.
+// Rules: tasks/README.md#acceptance-criteria-required-before-close
+// ---------------------------------------------------------------------------
+function parseFrontmatter(text) {
+  const m = text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/);
+  return m ? m[1] : null;
+}
+
+function fmValue(fm, key) {
+  // Keys are matched at column 0 only, so the commented-out `# closed:` line
+  // shipped in _template.md can never satisfy a lookup for `closed`.
+  const re = new RegExp('^' + key + ':[ \\t]*(.*)$', 'm');
+  const m = fm.match(re);
+  return m ? m[1].trim() : undefined;
+}
+
+function commitsList(fm) {
+  const lines = fm.split(/\r?\n/);
+  const idx = lines.findIndex(l => /^commits:/.test(l));
+  if (idx === -1) return [];
+  const inline = lines[idx].replace(/^commits:[ \t]*/, '').trim();
+  if (inline) return inline === '[]' ? [] : [inline];
+  const items = [];
+  for (let i = idx + 1; i < lines.length; i++) {
+    if (/^\S/.test(lines[i])) break;
+    const m = lines[i].match(/^\s*-\s*(.+)$/);
+    if (m && !/^["']?<.*>["']?$/.test(m[1].trim())) items.push(m[1].trim());
+  }
+  return items;
+}
+
+// An evidence marker is an explicit `evidence:` label, a file:line cite, a
+// commit SHA, or a backticked command/path. Bare `(test name)` is not enough.
+function hasEvidence(text) {
+  if (/evidence\s*:/i.test(text)) return true;
+  if (/\b[\w./-]+\.(?:ts|tsx|js|jsx|md|html|json|css|yml|yaml):\d+/.test(text)) return true;
+  if (/\b[0-9a-f]{7,40}\b/i.test(text)) return true;
+  if (/`[^`\n]+`/.test(text)) return true;
+  return false;
+}
+
+function validateTaskFile(absFile, locatedInDone) {
+  const rel = path.relative(ROOT, absFile).split(path.sep).join('/');
+  const lines = fs.readFileSync(absFile, 'utf8').split(/\r?\n/);
+  const fm = parseFrontmatter(lines.join('\n'));
+  if (!fm) { errors.push(rel + ':1 - missing YAML frontmatter'); return; }
+
+  if (!locatedInDone) {
+    errors.push(rel + ':1 - status: done but the file is still in tasks/ (move it to tasks/done/)');
+  }
+
+  if (commitsList(fm).length === 0) {
+    const ln = lines.findIndex(l => /^commits:/.test(l)) + 1 || 1;
+    errors.push(rel + ':' + ln + ' - commits: is empty (append the closing SHA)');
+  }
+
+  const start = lines.findIndex(l => /^##\s+acceptance criteria\s*$/i.test(l));
+  if (start === -1) {
+    errors.push(rel + ':1 - missing "## Acceptance criteria" section');
+    return;
+  }
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) if (/^##\s+/.test(lines[i])) { end = i; break; }
+
+  const items = [];
+  for (let i = start + 1; i < end; i++) {
+    const m = lines[i].match(/^\s*[-*]\s*\[([ xX])\]\s*(.*)$/);
+    if (m) items.push({ checked: m[1].toLowerCase() === 'x', line: i + 1, text: m[2] });
+    else if (items.length) items[items.length - 1].text += ' ' + lines[i];
+  }
+  if (items.length === 0) {
+    errors.push(rel + ':' + (start + 1) + ' - "## Acceptance criteria" has no criteria');
+  }
+  for (const it of items) {
+    if (!it.checked) errors.push(rel + ':' + it.line + ' - acceptance criterion not checked');
+    else if (!hasEvidence(it.text)) {
+      errors.push(rel + ':' + it.line +
+        ' - checked criterion has no evidence marker (evidence: / file:line / command / SHA)');
+    }
+  }
+}
+
+function mdTaskFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter(f => f.endsWith('.md') && !f.startsWith('_') && f !== 'README.md')
+    .map(f => path.join(dir, f));
+}
+
+const toValidate = [];
+for (const f of mdTaskFiles(DONE)) toValidate.push([f, true]);
+for (const f of mdTaskFiles(TASKS)) {
+  if (!/^T\d+-/.test(path.basename(f))) continue;
+  const fm = parseFrontmatter(fs.readFileSync(f, 'utf8'));
+  if (fm && (fmValue(fm, 'status') || '').trim() === 'done') toValidate.push([f, false]);
+}
+for (const [f, inDone] of toValidate) validateTaskFile(f, inDone);
+
 if (errors.length) {
   console.error('sync:check failed (root=' + ROOT + ', src=' + SRC + '):');
   for (const e of errors) console.error('  - ' + e);

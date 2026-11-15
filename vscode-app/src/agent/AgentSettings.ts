@@ -96,6 +96,12 @@ export interface AgentSettings {
     baseUrl: string;
   };
 
+  // ===== DEEPSEEK API (official, api-docs.deepseek.com) =====
+  deepseek: {
+    apiKey: string;
+    baseUrl: string;
+  };
+
   // ===== 3D LLM PROXY =====
   proxy: {
     baseUrl: string;
@@ -219,6 +225,11 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   mistral: {
     apiKey: '',
     baseUrl: 'https://api.mistral.ai'
+  },
+
+  deepseek: {
+    apiKey: '',
+    baseUrl: 'https://api.deepseek.com'
   },
 
   proxy: {

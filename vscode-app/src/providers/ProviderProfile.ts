@@ -1,4 +1,4 @@
-export type ProviderId = 'mistral' | 'ollama' | 'free-deepseek' | '3dllm' | 'inception';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception';
 
 export interface ProviderModelSettings {
   temperature: number;
@@ -68,6 +68,39 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
     prompt: { toolRules: TOOL_RULES_COMMON },
     sessionPolicy: { compactionThreshold: 0.75, resetOnProviderChange: RESET_SESSION },
+  },
+  deepseek: {
+    id: 'deepseek',
+    // Official API (https://api-docs.deepseek.com/): two live model ids.
+    // Thinking / effort / vision are request options, not model aliases.
+    // (`@task:T10`)
+    defaultModel: 'deepseek-flash',
+    maxContextLength: 1000000,
+    // Peak pricing per 1M tokens, Flash tier: $0.3 in (cache miss) / $1.2 out.
+    // Off-peak is half; peak is recorded so cost caps are conservative.
+    pricing: { inputPer1k: 0.0003, outputPer1k: 0.0012 },
+    // Migrate ids from the pre-V4 / retired naming to the current enum.
+    staleModelAliases: {
+      'deepseek-chat': 'deepseek-flash',
+      'deepseek-default': 'deepseek-flash',
+      'deepseek-coder': 'deepseek-flash',
+      'deepseek-reasoner': 'deepseek-flash',
+      'deepseek-r1': 'deepseek-flash',
+      'deepseek-v4-flash': 'deepseek-flash',
+      'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+      'deepseek-v4.1-flash': 'deepseek-flash',
+      'deepseek-chat-search': 'deepseek-flash',
+      'deepseek-default-search': 'deepseek-flash',
+      'deepseek-reasoner-search': 'deepseek-flash',
+      'deepseek-r1-search': 'deepseek-flash',
+      'deepseek-vision': 'deepseek-flash',
+      'deepseek-expert': 'deepseek-v4-pro',
+      'deepseek-expert-search': 'deepseek-v4-pro',
+    },
+    modelDefaults: { temperature: 1, maxTokens: 8192, topP: 1 },
+    toolPolicy: { mode: 'native' },
+    prompt: {},
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
   'free-deepseek': {
     id: 'free-deepseek',

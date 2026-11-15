@@ -3851,16 +3851,20 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
 
     const providerId = this.config.model.provider;
     const rules = this.rulesResolver?.getRulesForProvider(providerId) || [];
-    
+    // Ask the provider what it actually does. The official DeepSeek API returns
+    // native `tool_calls`, so telling the model to emit JSON in its text would
+    // waste a turn (and the API rejects `tool_choice: required` in thinking
+    // mode). Proxies stay on the text-emulated format. (`@task:T10`)
+    const hasNativeTools = getProviderCapabilities(providerId).nativeToolCalls;
+
     // Delegate to ProviderPromptBuilder - loads from YAML config files
     // Config files located in: resources/provider-prompts/{providerId}.yaml
-    // hasNativeTools=false for 3D LLM/DeepSeek (uses text-based XML, not real tool_calls field)
     this.cachedSystemPrompt = await ProviderPromptBuilder.build({
       providerId,
       templateVariables: variables,
       customRules: rules,
       configLoader: this.configLoader,
-      hasNativeTools: false  // 3D LLM uses text-based XML format, not native tool_calls
+      hasNativeTools,
     });
     
     this.log(`System prompt built for provider '${providerId}' with ${rules.length} custom rules`);

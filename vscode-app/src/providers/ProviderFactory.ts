@@ -14,6 +14,7 @@ import { AgentSettingsManager } from '../agent/AgentSettings';
 import { OllamaProvider } from './ollama/OllamaProvider';
 import { MistralProvider } from './mistral/MistralProvider';
 import { DeepSeekProvider } from './deepseek/DeepSeekProvider';
+import { DEEPSEEK_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL } from './deepseek/DeepSeekModels';
 import { ThreeDLlmProvider } from './3dllm/ThreeDLlmProvider';
 import { FreeDeepSeekProvider, FREE_DEEPSEEK_REAL_MODEL } from './3dllm/FreeDeepSeekProvider';
 import { InceptionProvider } from './inception/InceptionProvider';
@@ -41,6 +42,14 @@ export class ProviderFactory {
   private resolveBaseUrl(model: ModelConfig, profileId: string): string {
     const fromModel = (model.options?.baseUrl as string) || (model.options?.baseURL as string);
     if (fromModel) return fromModel;
+    // Provider sections in agent settings (written by the settings UI) are the
+    // next source of truth, e.g. `deepseek.baseUrl`. (`@task:T10`)
+    try {
+      const ext = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
+      const fromSettings = ((settings as any)?.[profileId]?.baseUrl as string) || '';
+      if (fromSettings) return fromSettings;
+    } catch { /* settings unavailable — fall through */ }
     const profile = getProviderProfile(profileId) as any;
     const fromProfile = (profile?.baseUrl as string) || '';
     if (fromProfile) return fromProfile;
@@ -54,6 +63,24 @@ export class ProviderFactory {
         return (settings?.proxy?.baseUrl as string) || '';
       } catch { /* settings unavailable — fall through to empty */ }
     }
+    return '';
+  }
+
+  /**
+   * Resolve a provider API key from the agent settings, falling back to the
+   * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
+   * the base URL: nothing is hardcoded into the provider. (`@task:T10`)
+   */
+  private resolveApiKey(providerId: string): string {
+    const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
+    const fromEnv = process.env[envName];
+    if (fromEnv) return fromEnv;
+    try {
+      const ext = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
+      const key = (settings as any)?.[providerId]?.apiKey as string | undefined;
+      return key || '';
+    } catch { /* settings unavailable — caller surfaces a clear error */ }
     return '';
   }
 
@@ -80,9 +107,28 @@ export class ProviderFactory {
       }
 
       case 'deepseek': {
-        // Official DeepSeek API (non-proxy).
-        const baseUrl = this.resolveBaseUrl(model, 'deepseek');
-        return new DeepSeekProvider(baseUrl, model.id, this.errorHandler, this.outputChannel);
+        // Official DeepSeek API (non-proxy). The API key is required and is
+        // resolved from the model options first, then the `deepseek.apiKey`
+        // setting (a `{{apiKey}}` placeholder is substituted by the loader).
+        // The official model defaults to deepseek-flash. (`@task:T10`)
+        const baseUrl = this.resolveBaseUrl(model, 'deepseek') || DEEPSEEK_DEFAULT_BASE_URL;
+        const apiKey =
+          (model.options?.apiKey as string) ||
+          this.resolveApiKey('deepseek');
+        const defaultModel =
+          (model.options?.defaultModel as string) ||
+          model.id ||
+          getProviderProfile('deepseek').defaultModel ||
+          DEEPSEEK_DEFAULT_MODEL;
+        const provider = new DeepSeekProvider(
+          apiKey,
+          baseUrl,
+          this.errorHandler,
+          this.outputChannel,
+          defaultModel,
+        );
+        provider.validateConfiguration();
+        return provider;
       }
 
       case 'free-deepseek': {

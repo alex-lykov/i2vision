@@ -184,16 +184,19 @@ export function getProviderCapabilities(provider: string): LLMProviderCapabiliti
         healthEndpoint: '/v1/models',
       };
     case 'deepseek':
+      // Official API (api-docs.deepseek.com). Must stay in sync with
+      // DeepSeekProvider.getCapabilities() — native tool_calls, structured
+      // messages, 1M context, `/chat/completions`. (`@task:T10`)
       return {
         streaming: true,
-        nativeToolCalls: false,
-        structuredMessages: false,
+        nativeToolCalls: true,
+        structuredMessages: true,
         sessionManagement: false,
         contextCompaction: false,
         authRequired: true,
-        maxContextLength: 65536,
+        maxContextLength: 1000000,
         chatEndpoint: '/chat/completions',
-        healthEndpoint: '/v1/models',
+        healthEndpoint: '/models',
       };
     case 'free-deepseek':
       return {

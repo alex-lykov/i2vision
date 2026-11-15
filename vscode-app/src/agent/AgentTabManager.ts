@@ -10,7 +10,7 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile } from '../providers/ProviderProfile';
+import { getProviderProfile, PROVIDER_PROFILES } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
@@ -20,6 +20,67 @@ import {AgentSessionState, ChatMessage, ConversationHistoryManager, HistoryGroup
 import {AgentSettingsManager} from './AgentSettings';
 import {ContextMeter} from './ContextMeter';
 import {TaskTracker} from './TaskTracker'; // @anchor:task-tracker
+
+/**
+ * Display labels for the agent-tab provider picker. Falls back to the bare
+ * profile id for any provider without an entry, so adding a provider never
+ * needs an HTML or switch edit. (`@anchor:provider-list`)
+ */
+const AGENT_TAB_PROVIDER_LABELS: Record<string, string> = {
+  ollama: 'Ollama',
+  deepseek: 'DeepSeek (official)',
+  'free-deepseek': 'FreeDeepSeek',
+  '3dllm': '3D LLM',
+  mistral: 'Mistral',
+  inception: 'Inception',
+};
+
+/**
+ * Historical spellings persisted in agent configs (e.g. `3d-llm`) that must
+ * preselect the matching profile id. (`@anchor:provider-list`)
+ */
+const AGENT_TAB_PROVIDER_KEYS: Record<string, string> = {
+  '3d-llm': '3dllm',
+};
+
+function escapeHtml(value: unknown): string {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Render the `<option>` list for the agent-tab provider picker. The inventory
+ * is `PROVIDER_PROFILES`, so a provider added there appears in the picker
+ * without an HTML edit; `selectedProvider` must already be a profile id
+ * (see `AGENT_TAB_PROVIDER_KEYS`). (`@anchor:provider-list`)
+ */
+export function buildProviderOptions(selectedProvider: string): string {
+  return Object.keys(PROVIDER_PROFILES).sort()
+    .map((id) => {
+      const label = AGENT_TAB_PROVIDER_LABELS[id] ?? id;
+      const isSelected = id === selectedProvider;
+      return `<option value="${escapeHtml(id)}"${isSelected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    })
+    .join('');
+}
+
+/**
+ * Flag map for the agent-tab thinking/search toggles, keyed by profile id.
+ * A toggle is only offered for a provider whose profile accepts that request
+ * option, so the UI matches what the provider actually honours.
+ * (`@anchor:provider-list`)
+ */
+export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean }> {
+  const map: Record<string, { thinking: boolean; search: boolean }> = {};
+  for (const [id, profile] of Object.entries(PROVIDER_PROFILES)) {
+    map[id] = { thinking: profile.supportsThinking === true, search: profile.supportsSearch === true };
+  }
+  return map;
+}
 
 interface AgentTabState {
   tabId: string;
@@ -232,12 +293,12 @@ export class AgentTabManager {
     const tabState = this.tabs.get(this.activeTabId);
     if (!tabState) return;
 
-    const config = this.agentProvider.getConfig(tabState.layer);
-    if (config.model.provider !== '3d-llm') return;
-
     const bridge = this.currentAgentBridge;
     if (!bridge) return;
 
+    // The dashboard is driven by the session manager, not the provider name:
+    // only a stateful proxy session (3dllm / free-deepseek) has health and
+    // session data to show, whichever provider id selected it.
     const sessionMgr = bridge.getSessionManager?.();
     if (!sessionMgr || sessionMgr.name === 'Null') return;
 
@@ -1117,32 +1178,24 @@ export class AgentTabManager {
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ provider, id: defaultModel });
         this.log('AgentBridge config updated: provider=' + provider + ', model=' + defaultModel);
+      }
 
-        const { createSessionManager } = require('./SessionManager');
+      // The session manager is (re)built per provider. Switched providers get a
+      // manager for the new URL; going back to ollama clears it so the bridge
+      // falls back to its local default. (`@anchor:provider-list`)
+      {
+        const { createSessionManager, resolveProviderBaseUrl } = require('./SessionManager');
         const extension = vscode.extensions.getExtension('i2vision') as any;
         const settings = AgentSettingsManager.getInstance(extension?.extensionContext).getSettings();
-        
-        // Get provider URL based on provider type
-        let providerUrl: string | undefined;
-        switch (provider) {
-          case '3d-llm':
-            providerUrl = settings.proxy.baseUrl;
-            break;
-          case 'mistral':
-            providerUrl = settings.mistral.baseUrl;
-            break;
-          case 'free-deepseek':
-            // Same FreeDeepseekAPI / WebDeepSeek proxy as 3d-llm, from settings.
-            providerUrl = settings.proxy.baseUrl;
-            break;
-          case 'ollama':
-          default:
-            // Ollama uses default local URL
-            break;
-        }
-        
+
+        // Only providers whose profile declares server-side sessions get a
+        // session manager, and it is pointed at the URL that provider actually
+        // uses — no provider-name ladder here. (`@anchor:session-manager-routing`)
+        const providerUrl = resolveProviderBaseUrl(provider, settings);
         const newSessionMgr = createSessionManager(provider, providerUrl);
-        this.currentAgentBridge.setSessionManager(newSessionMgr);
+        if (this.currentAgentBridge) {
+          this.currentAgentBridge.setSessionManager(newSessionMgr);
+        }
         this.log('Session manager reconfigured: ' + newSessionMgr.name);
       }
 
@@ -1189,7 +1242,9 @@ export class AgentTabManager {
       agentConfig.model.thinkingEnabled = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { thinkingEnabled: enabled });
       if (this.currentAgentBridge) {
-        this.currentAgentBridge.updateConfig({ thinkingEnabled: enabled });
+        // A user toggle is authoritative from now on — carry that alongside
+        // the value, otherwise the provider's default can win again.
+        this.currentAgentBridge.updateConfig({ thinkingEnabled: enabled, thinkingExplicit: true });
       }
       this.sendToWebview({ command: 'thinking_changed', enabled });
     } catch (error: any) {
@@ -1222,15 +1277,32 @@ export class AgentTabManager {
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       const providerId = agentConfig.model.provider;
-      let models: string[] = [];
-      if (providerId === 'ollama') models = await this.fetchOllamaModels();
-      else if (providerId === 'free-deepseek') models = ['deepseek-v4.1-flash'];  // single logical model; thinking/search are request options
-      else if (providerId === '3d-llm') models = await this.fetchThreeDLlmModels();
-      else if (providerId === 'mistral') models = ['mistral-tiny', 'mistral-small', 'mistral-medium', 'mistral-large', 'mistral-embed'];
+      let models = await this.fetchProviderModels(providerId);
       this.sendToWebview({ command: 'models_list', models, currentModel: agentConfig.model.id, currentProvider: providerId });
     } catch (error: any) {
       this.log('Error fetching models: ' + error.message);
       this.sendToWebview({ command: 'models_list', models: [], currentModel: '', currentProvider: '', error: error.message });
+    }
+  }
+
+  /**
+   * Model ids for the picker. The profile decides: a fixed `models` list is
+   * used as-is, a profile without one discovers its models at runtime (Ollama,
+   * the 3dllm proxy). An explicitly empty list means no picker.
+   * (`@anchor:provider-list`)
+   */
+  private async fetchProviderModels(providerId: string): Promise<string[]> {
+    const profile = getProviderProfile(providerId);
+    if (profile.models) {
+      return [...profile.models];
+    }
+    switch (profile.id) {
+      case 'ollama':
+        return this.fetchOllamaModels();
+      case '3dllm':
+        return this.fetchThreeDLlmModels();
+      default:
+        return [];
     }
   }
 
@@ -1300,11 +1372,14 @@ export class AgentTabManager {
     const settings = this.settingsManager.getSettings();
     const streamingEnabled = settings.streaming.enabled;
     const showThinking = settings.streaming.showThinkingIndicator;
-    const selectedProviderOllama = currentProvider === 'ollama' ? 'selected' : '';
-    const selectedProviderDeepSeek = currentProvider === 'free-deepseek' ? 'selected' : '';
-    const selectedProvider3DLlm = currentProvider === '3d-llm' ? 'selected' : '';
-    const selectedProviderMistral = currentProvider === 'mistral' ? 'selected' : '';
-    const selectedProviderInception = currentProvider === 'inception' ? 'selected' : '';
+    // The provider picker is generated from the provider inventory instead of
+    // being a static option list, so every supported provider (including the
+    // official DeepSeek API) appears without touching the HTML.
+    // (`@anchor:provider-list`)
+    const currentProviderKey = AGENT_TAB_PROVIDER_KEYS[currentProvider] ?? currentProvider;
+    const providerOptions = buildProviderOptions(currentProviderKey);
+    // Only offer the toggles the active provider can honour (`@anchor:provider-list`).
+    const toggleSupport = JSON.stringify(buildToggleSupport());
 
     // Read HTML template from file
     const templatePath = path.join(this.context.extensionPath, 'resources', 'agent-tab.html');
@@ -1315,15 +1390,16 @@ export class AgentTabManager {
     html = html.replace(/{workspacePath}/g, workspaceRoot);
     html = html.replace(/{currentProvider}/g, currentProvider);
     html = html.replace(/{currentModel}/g, currentModel);
-    html = html.replace(/{selectedProviderOllama}/g, selectedProviderOllama);
-    html = html.replace(/{selectedProviderDeepSeek}/g, selectedProviderDeepSeek);
-    html = html.replace(/{selectedProvider3DLlm}/g, selectedProvider3DLlm);
-    html = html.replace(/{selectedProviderMistral}/g, selectedProviderMistral);
-    html = html.replace(/{selectedProviderInception}/g, selectedProviderInception);
+    html = html.replace(/{providerOptions}/g, providerOptions);
     html = html.replace(/{streamingEnabled}/g, String(streamingEnabled));
     html = html.replace(/{showThinking}/g, String(showThinking));
     html = html.replace(/{thinkingChecked}/g, thinkingEnabled ? 'checked' : '');
     html = html.replace(/{searchChecked}/g, searchEnabled ? 'checked' : '');
+    // Must be replaced LAST and after every other substitution: an unreplaced
+    // `{placeholder}` inside the script block is a JS syntax error that kills
+    // every handler in the webview (Send button included).
+    // (`@anchor:provider-list`)
+    html = html.replace(/{toggleSupport}/g, toggleSupport);
 
     return html;
   }

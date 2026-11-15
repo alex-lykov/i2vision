@@ -9,6 +9,8 @@
  * message compaction, and health monitoring.
  */
 
+import { getProviderProfile } from '../providers/ProviderProfile';
+
 export interface ProxySessionState {
   /** Proxy-assigned session identifier */
   id: string | null;
@@ -163,34 +165,57 @@ export class NullSessionManager implements SessionManager {
   deserialize(): void { /* no-op */ }
 }
 
+/** The subset of settings the session URL depends on. */
+export interface SessionUrlSettings {
+  proxy?: { baseUrl?: string };
+  deepseek?: { baseUrl?: string };
+  mistral?: { baseUrl?: string };
+  inception?: { baseUrl?: string };
+}
+
+/**
+ * The backend URL a provider talks to, resolved from settings by profile id.
+ *
+ * This used to be two divergent `switch (provider)` ladders (AgentBridge had
+ * `3d-llm` pointed at the *mistral* URL). Returning `undefined` means "use the
+ * provider's own default" — for Ollama that is the local daemon, whose settings
+ * URL is not a proxy.
+ * (`@anchor:session-manager-routing`)
+ */
+export function resolveProviderBaseUrl(providerId: string, settings: SessionUrlSettings): string | undefined {
+  const profile = getProviderProfile(providerId);
+  switch (profile.id) {
+    case '3dllm':
+    case 'free-deepseek':
+      // Both are the FreeDeepseekAPI / WebDeepSeek proxy.
+      return settings.proxy?.baseUrl;
+    case 'deepseek':
+      // Official API — never the proxy.
+      return settings.deepseek?.baseUrl;
+    case 'mistral':
+      return settings.mistral?.baseUrl;
+    case 'inception':
+      return settings.inception?.baseUrl;
+    case 'ollama':
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Factory that creates the right SessionManager for a provider.
  */
 export function createSessionManager(provider: string, baseUrl?: string): SessionManager {
-  // Any provider with a configured base URL is assumed to be routed through the
-  // FreeDeepseekAPI proxy and therefore has real session semantics (history
-  // buffering, TTL, message compaction). This is what gives DeepSeek the same
-  // "safety net" that 3d-llm already has today.
-  if (baseUrl) {
+  // The provider profile decides whether the backend keeps session state —
+  // including for id spellings that are not profile keys ('3d-llm'). A base URL
+  // alone does not imply a proxy: pointing the proxy manager at api.deepseek.com
+  // made its `/v1/sessions` probe answer 401 and reported every turn as
+  // "Session unhealthy". (`@anchor:session-manager-routing`)
+  if (getProviderProfile(provider).transport.sessionManagement) {
     const { ProxySessionManager } = require('./ProxySessionManager');
     const mgr = new ProxySessionManager();
-    mgr.configure(baseUrl);
+    if (baseUrl) mgr.configure(baseUrl);
     return mgr;
   }
-
-  // Proxy-only providers are ALWAYS stateful, even if the URL was not
-  // available at construction time (e.g. during a provider switch).
-  // DeepSeek is served exclusively by the FreeDeepseekAPI / WebDeepSeek
-  // proxy and therefore needs the same safety net as 3d-llm.
-  switch (provider) {
-    case '3d-llm':
-    case '3dllm':
-    case 'free-deepseek': {
-      const { ProxySessionManager } = require('./ProxySessionManager');
-      return new ProxySessionManager();
-    }
-    case 'ollama':
-    default:
-      return new NullSessionManager(provider);
-  }
+  return new NullSessionManager(provider);
 }

@@ -189,8 +189,24 @@ backend. The official DeepSeek API is a provider in its own right; the
 
 | Provider | Default model | Base URL | Auth |
 |---|---|---|---|
+| `ollama` (local) | `llama3.2:3b` | `http://localhost:11434` | none |
+| `mistral` (cloud) | `mistral-tiny` | `https://api.mistral.ai` | Settings `mistral.apiKey` |
 | `deepseek` (official API) | `deepseek-flash` | `https://api.deepseek.com` | Settings `deepseek.apiKey`, or `DEEPSEEK_API_KEY` |
 | `free-deepseek` / `3dllm` (proxy) | `deepseek-v4.1-flash` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
+| `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
+
+Every picker — the Settings provider dropdown and the agent tab's Provider
+selector — is generated from one inventory (`PROVIDER_PROFILES`), so a provider
+that is configured in an agent YAML is always selectable, and agents are
+labelled `<Layer> Agent (<provider> <model>)`.
+
+The **Thinking** and **Search** switches follow the selected provider
+(`supportsThinking` / `supportsSearch` in the profile). Switching to a provider
+that has no server-side web search shows the Search switch greyed out with an
+explanation — search is then available to the model as the `web_search` tool.
+Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
+them under the tab's Model selector; fixed-list providers (`mistral`,
+`deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.
 
 **Official DeepSeek (`provider: deepseek`)** — follows
 <https://api-docs.deepseek.com/>:

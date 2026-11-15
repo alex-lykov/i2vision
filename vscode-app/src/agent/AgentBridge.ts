@@ -54,7 +54,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   });
 }
 import {AgentSessionState, ChatMessage} from './ConversationHistoryManager';
-import {createSessionManager, SessionManager} from './SessionManager';
+import {createSessionManager, resolveProviderBaseUrl, SessionManager} from './SessionManager';
 import {ToolResultCompressor} from './ToolResultCompressor';
 import {BeliefTracker} from './BeliefTracker';
 import {Diagnostics} from './AgentBridge.Diagnostics';
@@ -98,7 +98,7 @@ export interface AgentConfig {
   templateVariables: Record<string, string>;
   ruleSetKeys?: string[];
   parserTemplateName?: string;
-  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; searchEnabled: boolean };
+  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; thinkingExplicit?: boolean; searchEnabled: boolean };
   llm: { timeoutSeconds: number; modificationTimeoutSeconds: number; finalTurnBonusSeconds: number; maxRetries: number; retryBackoffMs: number[] };
   formattingRules: { rules: string; brief: string; reasoningHeader: string; toolCallHeader: string; eosMarker: string };
   iterationSettings: { maxIterations: number; maxConsecutiveToolCalls: number; enableKickstart: boolean; kickstartMinInvalidOutputs: number };
@@ -368,32 +368,10 @@ export class AgentBridge {
     const provider = config.model.provider;
     const settings = this.settingsManager.getSettings();
     
-    // Get the appropriate URL based on provider.
-    // Providers routed through the local FreeDeepseekAPI proxy (3d-llm, deepseek
-    // when a proxy URL is configured, mistral when it uses the same proxy) can
-    // share a stateful session manager. Any provider with NO url remains stateless.
-    let providerUrl: string | undefined;
-    switch (provider) {
-      case '3d-llm':
-        providerUrl = settings.mistral.baseUrl; // Using mistral baseUrl for now, may need adjustment
-        break;
-      case 'mistral':
-        providerUrl = settings.mistral.baseUrl;
-        break;
-      case 'free-deepseek':
-        // Proxy-only (FreeDeepseekAPI / WebDeepSeek), same as 3d-llm.
-        // Hard fallback to the local proxy so a missing URL during a
-        // provider switch can never produce a NullSessionManager.
-        providerUrl = (settings as any).freeDeepseek?.baseUrl
-                   || (settings as any).webDeepseek?.baseUrl
-                   || 'http://localhost:9655';
-        break;
-      case 'ollama':
-      default:
-        // Ollama uses default local URL
-        break;
-    }
-    
+    // The URL comes from the same resolver the agent tab uses, so a provider
+    // switch and a fresh bridge can never point at different backends.
+    // (`@anchor:session-manager-routing`)
+    const providerUrl = resolveProviderBaseUrl(provider, settings as any);
     this.sessionManager = createSessionManager(provider, providerUrl);
     
     if (this.sessionManager && this.sessionManager.name !== 'Null') {
@@ -531,6 +509,7 @@ export class AgentBridge {
     if (updates.temperature !== undefined) this.config.model.temperature = updates.temperature;
     if (updates.topP !== undefined) this.config.model.topP = updates.topP;
     if (updates.thinkingEnabled !== undefined) this.config.model.thinkingEnabled = updates.thinkingEnabled;
+    if (updates.thinkingExplicit !== undefined) this.config.model.thinkingExplicit = updates.thinkingExplicit;
     if (updates.searchEnabled !== undefined) this.config.model.searchEnabled = updates.searchEnabled;
 
     // Apply provider's declared context window if the YAML config understates it.
@@ -1328,12 +1307,20 @@ export class AgentBridge {
           if (this._autoReadFiles.has(normalizedPath)) continue;
           
           try {
-            const result = await this.executeTool({ id: `auto_${Date.now()}`, name: 'read_file', arguments: { path: cleanPath } });
+            const autoCallId = `call_auto_read_${Date.now()}_${this._autoReadFiles.size}`;
+            const result = await this.executeTool({ id: autoCallId, name: 'read_file', arguments: { path: cleanPath } });
             this._autoReadFiles.add(normalizedPath);
-            messages.push({ role: 'assistant', content: `Reading ${cleanPath} to understand the compilation error.` });
-            messages.push({ role: 'tool', content: `[AUTO-READ] ${cleanPath}:\n${result.result?.substring(0, 3000) || result.error}`, tool_call_id: `auto_fix_${Date.now()}_${cleanPath}` });
+            // The assistant turn must carry the matching `tool_calls` entry —
+            // otherwise the official DeepSeek API rejects the request with 400.
+            // (`@anchor:tool-call-round-trip`)
+            messages.push({
+              role: 'assistant',
+              content: `Reading ${cleanPath} to understand the compilation error.`,
+              tool_calls: [{ id: autoCallId, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path: cleanPath }) } }],
+            });
+            messages.push({ role: 'tool', content: `[AUTO-READ] ${cleanPath}:\n${result.result?.substring(0, 3000) || result.error}`, tool_call_id: autoCallId });
           } catch (e: any) {
-            messages.push({ role: 'tool', content: `[AUTO-READ ERROR] ${cleanPath}: ${e.message}`, tool_call_id: `auto_fix_${Date.now()}_${cleanPath}` });
+            messages.push({ role: 'user', content: `[AUTO-READ ERROR] ${cleanPath}: ${e.message}`, _isAuto: true });
           }
         }
         
@@ -1376,13 +1363,21 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const buildCmd = this.commandExecutor.getDefaultCompileCommand();
 
         try {
-          const buildResult = await this.executeTool({ id: `auto_${Date.now()}`, name: 'run_terminal', arguments: { command: buildCmd, workingDir: this.workspaceRoot } });
+          const buildCallId = `call_auto_build_${Date.now()}`;
+          const buildResult = await this.executeTool({ id: buildCallId, name: 'run_terminal', arguments: { command: buildCmd, workingDir: this.workspaceRoot } });
           const buildOutput = buildResult.result || buildResult.error || 'No output';
-          messages.push({ role: 'tool', content: `[AUTO BUILD VERIFICATION]\n${buildOutput}`, tool_call_id: `auto_build_${Date.now()}` });
+          // Matching assistant `tool_calls` is mandatory for the tool result to
+          // be accepted by the official API. (`@anchor:tool-call-round-trip`)
+          messages.push({
+            role: 'assistant',
+            content: 'Running the build to verify the edits.',
+            tool_calls: [{ id: buildCallId, type: 'function', function: { name: 'run_terminal', arguments: JSON.stringify({ command: buildCmd, workingDir: this.workspaceRoot }) } }],
+          });
+          messages.push({ role: 'tool', content: `[AUTO BUILD VERIFICATION]\n${buildOutput}`, tool_call_id: buildCallId });
           messages.push({ role: 'user', content: 'Build verification complete. Review results. If build passed, task is complete. If errors, fix them.', _isNudge: true });
           continue;
         } catch (e: any) {
-          messages.push({ role: 'tool', content: `Error: ${e.message}` });
+          messages.push({ role: 'user', content: `Build verification failed to run: ${e.message}`, _isAuto: true });
         }
 
         
@@ -2038,8 +2033,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         this.log(`Turn ended: ${exitReason} (${explorationCount} explorations, ${actionCount} actions)`);
         
         if (options.streaming) {
-          for (const textChunk of textBuffer) {
-            yield { type: 'text', text: textChunk, timestamp: Date.now() };
+          // Text was already forwarded token-by-token while streaming; replaying
+          // the buffer here duplicated the whole answer in the webview.
+          if (!textAlreadyStreamed) {
+            for (const textChunk of textBuffer) {
+              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+            }
           }
           const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
           if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
@@ -2700,10 +2699,12 @@ OR narrow the search path:
 
 TIP: After finding relevant files, READ them directly instead of searching more.`;
             
+            // Injected guidance is NOT a tool result: a `tool` message without a
+            // preceding assistant `tool_calls` entry is rejected by the official
+            // DeepSeek API (400). Deliver it as a user note instead.
             messages.push({
-              role: 'tool',
+              role: 'user',
               content: narrowSearchMessage,
-              tool_call_id: `auto_narrow_${Date.now()}`,
               _isAuto: true
             });
             this.log(`Search optimization: MANY_RESULTS for "${originalPattern}" - suggesting narrower pattern`);
@@ -2719,9 +2720,8 @@ Try a SHORTER, more specific pattern:
 OR read files you already found instead of searching again.`;
             
             messages.push({
-              role: 'tool',
+              role: 'user',
               content: narrowSearchMessage,
-              tool_call_id: `auto_narrow_${Date.now()}`,
               _isAuto: true
             });
             this.log(`Search optimization: pattern too long (${originalPattern.length} chars) - suggesting shorter pattern`);
@@ -2788,9 +2788,8 @@ Reset your approach completely. If unsure, ask for clarification.`;
             if (similarPattern) {
               const similarSearchMessage = `[AUTO] You've already searched for a similar pattern ("${similarPattern}"). The results won't change. Read the files you found instead of searching again with a slightly different pattern.`;
               messages.push({
-                role: 'tool',
+                role: 'user',
                 content: similarSearchMessage,
-                tool_call_id: `auto_similar_${Date.now()}`,
                 _isAuto: true
               });
               this.log(`Similar search detected: "${searchPattern}" is similar to previous "${similarPattern}"`);
@@ -2826,9 +2825,8 @@ Example:
   list_directory(path: "${directoriesToList[0] || 'frontend/src'}")
 `;
               messages.push({
-                role: 'tool',
+                role: 'user',
                 content: exploreMessage,
-                tool_call_id: `auto_explore_${Date.now()}`,
                 _isAuto: true
               });
               this.log(`Auto-explore: Listed ${directoriesToList.length} directories after failed search for "${searchPattern}" (domain: ${this._domainResolution?.primaryDomain || 'unknown'})`);
@@ -2866,9 +2864,30 @@ Example:
       // reasoning. Other providers ignore the extra field. (`@anchor:reasoning-round-trip`)
       const assistantReasoning = (iterationReasoning || '').trim();
       if (currentIterationToolCalls.length > 0) {
-        messages.splice(preToolExecutionLength, 0, {
+        // The assistant turn MUST carry `tool_calls` matching the `tool_call_id`
+        // of every result below it. Tool calls extracted from plain text have no
+        // native counterpart, so the history loses the link and the official
+        // DeepSeek API rejects the next request with 400 ("Messages with role
+        // 'tool' must be a response to a preceding message with 'tool_calls'").
+        // Reconstruct the field from what we executed.
+        // (`@anchor:tool-call-round-trip`)
+        const toolCallsForHistory = currentIterationToolCalls.map((tc, idx) => ({
+          id: tc.toolCallId || `call_${iteration}_${idx}`,
+          type: 'function',
+          function: { name: tc.toolName, arguments: JSON.stringify(tc.args ?? {}) },
+        }));
+        // An assistant turn may only carry ONE set of tool results. If other
+        // tool messages already sit between the recorded position and the
+        // results we just pushed (multiple calls in one step), insert directly
+        // before the first of them so the assistant→tool ordering stays intact.
+        let insertAt = preToolExecutionLength;
+        while (insertAt < messages.length && messages[insertAt].role === 'tool') {
+          insertAt++;
+        }
+        messages.splice(insertAt, 0, {
           role: 'assistant',
           content: assistantContent || '',
+          tool_calls: toolCallsForHistory,
           ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
         });
       } else {
@@ -3626,6 +3645,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         temperature: this.config.model.temperature,
         topP: this.config.model.topP,
         thinkingEnabled: this.config.model.thinkingEnabled,
+        thinkingExplicit: this.config.model.thinkingExplicit,
         searchEnabled: this.config.model.searchEnabled,
         providerProfile: getProviderProfile(this.config.model.provider),
         // Per-chat stable session key so the proxy does not reuse sessions across chats.
@@ -3670,6 +3690,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         temperature: this.config.model.temperature,
         topP: this.config.model.topP,
         thinkingEnabled: this.config.model.thinkingEnabled,
+        thinkingExplicit: this.config.model.thinkingExplicit,
         searchEnabled: this.config.model.searchEnabled,
         providerProfile: getProviderProfile(this.config.model.provider),
         user: this.id,

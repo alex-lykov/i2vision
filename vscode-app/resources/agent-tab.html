@@ -85,6 +85,9 @@
     .toggle-group{display:flex;align-items:center;gap:4px;font-size:0.8em;color:var(--vscode-descriptionForeground);cursor:pointer;user-select:none}
     .toggle-group input[type="checkbox"]{width:14px;height:14px;cursor:pointer;accent-color:var(--vscode-focusBorder)}
     .toggle-group label{cursor:pointer;white-space:nowrap}
+    /* Unsupported for this provider: visible but greyed out (see applyToggleSupport). */
+    .toggle-group.unsupported{opacity:.45;cursor:not-allowed}
+    .toggle-group.unsupported input[type="checkbox"],.toggle-group.unsupported label{cursor:not-allowed}
     .token-meter{display:flex;align-items:center;gap:8px;font-size:0.75em;color:var(--vscode-descriptionForeground)}
     .token-bar{width:100px;height:4px;background-color:var(--vscode-input-border);border-radius:2px;overflow:hidden}
     .token-fill{height:100%;background:linear-gradient(90deg,var(--vscode-terminal-successBackground) 0%,var(--vscode-terminal-successBackground) 50%,var(--vscode-terminal-ansiYellow) 75%,var(--vscode-errorForeground) 100%);transition:width 0.3s ease}
@@ -354,11 +357,7 @@
         <div class="selector-group">
           <label for="providerSelect">Provider:</label>
           <select id="providerSelect" onchange="onProviderChange()">
-            <option value="ollama" {selectedProviderOllama}>Ollama</option>
-            <option value="free-deepseek" {selectedProviderDeepSeek}>FreeDeepSeek</option>
-            <option value="3d-llm" {selectedProvider3DLlm}>3D LLM</option>
-            <option value="mistral" {selectedProviderMistral}>Mistral</option>
-            <option value="inception" {selectedProviderInception}>Inception</option>
+            {providerOptions}
           </select>
         </div>
         <div class="selector-group">
@@ -503,6 +502,7 @@
     let isProcessing = false;
     const streamingEnabled = {streamingEnabled};
     const showThinkingSetting = {showThinking};
+    const TOGGLE_SUPPORT = {toggleSupport};
     let historySidebarVisible = false;
     let autoScrollEnabled = true;
     let proxyDashboardVisible = false;
@@ -1083,16 +1083,32 @@ function toggleHistorySidebar() {
       scrollToBottom();
     });
     
+    // Enable/disable a thinking/search switch according to the provider's
+    // declared support, keeping it on screen so the option never looks lost.
+    // (`@anchor:provider-list`)
+    function applyToggleSupport(groupId, input, supported, title) {
+      const group = document.getElementById(groupId);
+      if (!group || !input) return;
+      group.style.display = '';
+      group.classList.toggle('unsupported', !supported);
+      input.disabled = !supported;
+      group.title = title;
+    }
+
     function populateModelDropdown(models, currentModel, currentProvider) {
-      // Thinking/search are REQUEST OPTIONS only for free-deepseek (single real
-      // model + flags). 3d-llm encodes them in its alias names, so the toggles
-      // would be redundant/contradictory there. Hide them for other providers.
-      const optsProviders = { 'free-deepseek': true };
-      const showOpts = !!optsProviders[currentProvider];
-      const tg = document.getElementById('thinkingToggleGroup');
-      const sg = document.getElementById('searchToggleGroup');
-      if (tg) tg.style.display = showOpts ? '' : 'none';
-      if (sg) sg.style.display = showOpts ? '' : 'none';
+      // Thinking/search are REQUEST OPTIONS, and only a provider whose profile
+      // declares support accepts them (thinking -> thinking_enabled, search ->
+      // search_enabled). The host ships that flag map with the HTML, so the
+      // toggles follow the provider inventory instead of a JS allowlist.
+      // (`@anchor:provider-list`)
+      // Unsupported toggles stay VISIBLE but disabled: hiding the "Search"
+      // switch for the official DeepSeek provider made it look like a feature
+      // that disappeared. A disabled switch with a tooltip explains why.
+      const toggles = TOGGLE_SUPPORT[currentProvider] || {};
+      applyToggleSupport('thinkingToggleGroup', thinkingToggle, toggles.thinking,
+        'Extended reasoning for this provider');
+      applyToggleSupport('searchToggleGroup', searchToggle, toggles.search,
+        'This provider has no server-side web search. Use the web_search tool instead.');
 
       modelSelect.innerHTML = '';
       if (models && models.length > 0) {
@@ -1103,6 +1119,15 @@ function toggleHistorySidebar() {
           if (model === currentModel) option.selected = true;
           modelSelect.appendChild(option);
         });
+        // Keep a configured-but-unknown model visible (and selected) instead of
+        // leaving the select blank — the host repairs it on the next load.
+        if (currentModel && models.indexOf(currentModel) === -1) {
+          const stale = document.createElement('option');
+          stale.value = currentModel;
+          stale.textContent = currentModel + ' (not offered by this provider)';
+          stale.selected = true;
+          modelSelect.appendChild(stale);
+        }
       } else {
         const option = document.createElement('option');
         option.value = currentModel;

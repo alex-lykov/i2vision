@@ -17,6 +17,6 @@ module.exports = {
     '/node_modules/',
     '/out/',
     '/src/test/',  // Mocha tests that need VSCode runtime
-    '/src/agent/__tests__/'  // Mocha-based tests using suite()
+    'AgentStateMachine\\.test\\.ts$'  // Mocha-based (suite()) test, not Jest-compatible
   ]
 };

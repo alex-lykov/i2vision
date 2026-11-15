@@ -1,4 +1,18 @@
+import type { LLMProviderCapabilities } from '../types/provider-types';
+import { DEEPSEEK_MODELS } from './deepseek/DeepSeekModels';
+
 export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception';
+
+/**
+ * The transport-level part of `LLMProviderCapabilities` — everything the agent
+ * loop needs that does not come from the profile's own top-level fields.
+ */
+export type ProviderProfileCapabilities = Pick<
+  LLMProviderCapabilities,
+  'streaming' | 'nativeToolCalls' | 'structuredMessages' | 'sessionManagement'
+  | 'contextCompaction' | 'authRequired' | 'chatEndpoint' | 'healthEndpoint'
+  | 'maxContextLength' | 'pricing' | 'defaultModel' | 'staleModelAliases'
+>;
 
 export interface ProviderModelSettings {
   temperature: number;
@@ -38,6 +52,29 @@ export interface ProviderProfile {
   defaultModel: string;
   /** Model context window in tokens — drives TokenBudgetPolicy. */
   maxContextLength: number;
+  /**
+   * Fixed model-id list for the agent-tab picker. Omit for providers whose
+   * models are discovered at runtime (Ollama, the 3dllm proxy). An empty array
+   * means the provider has no model picker at all.
+   */
+  models?: string[];
+  /**
+   * Providers that accept a server-side thinking toggle request option
+   * (`thinking_enabled`). Providers without it ignore the flag silently.
+   */
+  supportsThinking?: boolean;
+  /**
+   * Providers that accept a server-side web-search toggle request option
+   * (`search_enabled`). The official DeepSeek API has no such flag.
+   */
+  supportsSearch?: boolean;
+  /**
+   * Transport-level facts the agent loop adapts to (streaming, native tool
+   * calls, session state, endpoint paths). `capabilities` below is the single
+   * source for `getProviderCapabilities()`; `maxContextLength` stays the
+   * profile field.
+   */
+  transport: Omit<ProviderProfileCapabilities, 'maxContextLength' | 'pricing' | 'defaultModel' | 'staleModelAliases'>;
   /** Stale model-id -> current id, applied on config load. */
   staleModelAliases?: Record<string, string>;
 }
@@ -53,6 +90,17 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: 'mistral',
     defaultModel: 'mistral-tiny',
     maxContextLength: 32000,
+    models: ['mistral-tiny', 'mistral-small', 'mistral-medium', 'mistral-large', 'mistral-embed'],
+    transport: {
+      streaming: false,
+      nativeToolCalls: true,
+      structuredMessages: false,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    },
     pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1, stop: [] },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
@@ -63,6 +111,16 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: 'ollama',
     defaultModel: 'llama3.2:3b',
     maxContextLength: 128000,
+    transport: {
+      streaming: false,
+      nativeToolCalls: false,
+      structuredMessages: false,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: false,
+      chatEndpoint: '/api/generate',
+      healthEndpoint: '/api/tags',
+    },
     pricing: null,
     modelDefaults: { temperature: 0.8, maxTokens: 2048, topP: 0.9 },
     toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
@@ -75,7 +133,28 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // Thinking / effort / vision are request options, not model aliases.
     // (`@anchor:deepseek-official-routing`)
     defaultModel: 'deepseek-flash',
+    // Both published model ids; thinking / effort are request options on top
+    // of the chosen model, and `deepseek-v4-pro` never supports vision.
+    // Kept in sync with DEEPSEEK_MODELS in providers/deepseek/DeepSeekModels.ts.
+    models: [...DEEPSEEK_MODELS],
+    // Reasoning depth is a request option (thinking {type}); the official API
+    // has no server-side web-search switch.
+    supportsThinking: true,
+    supportsSearch: false,
     maxContextLength: 1000000,
+    // Must stay in sync with DeepSeekProvider.getCapabilities(): native
+    // tool_calls, structured messages, stateless, `/chat/completions`.
+    // (`@anchor:deepseek-official-routing`)
+    transport: {
+      streaming: true,
+      nativeToolCalls: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      chatEndpoint: '/chat/completions',
+      healthEndpoint: '/models',
+    },
     // Peak pricing per 1M tokens, Flash tier: $0.3 in (cache miss) / $1.2 out.
     // Off-peak is half; peak is recorded so cost caps are conservative.
     pricing: { inputPer1k: 0.0003, outputPer1k: 0.0012 },
@@ -102,7 +181,22 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // (deepseek-v4.1-flash); thinking / search are request options
     // (thinking_enabled / search_enabled), NOT model aliases.
     defaultModel: 'deepseek-v4.1-flash',
+    // Single logical model; thinking/search are request options
+    // (thinking_enabled / search_enabled).
+    models: ['deepseek-v4.1-flash'],
+    supportsThinking: true,
+    supportsSearch: true,
     maxContextLength: 64000,
+    transport: {
+      streaming: true,
+      nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
+      structuredMessages: true,
+      sessionManagement: true,
+      contextCompaction: true,
+      authRequired: false,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    },
     // Migrate every legacy alias to the single real model id. The proxy
     // still accepts these names but routes them all to the same model
     // with preset flags; storing the real id keeps options explicit.
@@ -132,6 +226,19 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: '3dllm',
     defaultModel: 'deepseek-chat',
     maxContextLength: 64000,
+    // The proxy takes thinking/search as request options too.
+    supportsThinking: true,
+    supportsSearch: true,
+    transport: {
+      streaming: true,
+      nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
+      structuredMessages: true,
+      sessionManagement: true,
+      contextCompaction: true,
+      authRequired: false,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    },
     staleModelAliases: { 'deepseek-web-v3': 'deepseek-chat' },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
@@ -144,6 +251,18 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: 'inception',
     defaultModel: 'inception-default',
     maxContextLength: 64000,
+    models: ['inception-default'],
+    // OpenAI-compatible, no auth, streaming SSE; no provider-side session.
+    transport: {
+      streaming: true,
+      nativeToolCalls: false,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: false,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
     toolPolicy: { mode: 'prompt', promptRules: '' },

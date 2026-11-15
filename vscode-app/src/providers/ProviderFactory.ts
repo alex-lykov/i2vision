@@ -8,7 +8,7 @@
 import * as vscode from 'vscode';
 import { ModelConfig } from '../configuration/modelConfig';
 import { LLMProvider } from '../types/provider-types';
-import { getProviderProfile } from './ProviderProfile';
+import { getProviderProfile, PROVIDER_PROFILES } from './ProviderProfile';
 import { ErrorHandler } from '../core/ErrorHandler';
 import { AgentSettingsManager } from '../agent/AgentSettings';
 import { OllamaProvider } from './ollama/OllamaProvider';
@@ -195,7 +195,7 @@ export class ProviderFactory {
       default:
         throw new Error(
           `ProviderFactory: unknown provider "${providerId}" for model "${model.id}". ` +
-          `Expected one of: ollama, mistral, deepseek, free-deepseek, 3dllm.`
+          `Expected one of: ${Object.keys(PROVIDER_PROFILES).join(', ')}.`
         );
     }
   }

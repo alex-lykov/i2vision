@@ -165,9 +165,68 @@ describe('DeepSeekProvider request contract', () => {
       stream: false,
     } as any);
 
+    // Thinking defaults off, so the request says so explicitly instead of
+    // relying on the provider default.
     const body = sentBody(fetchSpy);
     expect(body.model).toBe('deepseek-flash');
-    expect(body).not.toHaveProperty('thinking');
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('does not let the plain thinking_enabled flag override the default', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    // The adapter always sends the boolean; without `thinkingExplicit` it
+    // means "user never chose", not "thinking off".
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      thinking_enabled: true,
+    } as any);
+
+    expect(sentBody(fetchSpy).thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('disables thinking when the user turned it off', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      thinking_enabled: false,
+      thinkingExplicit: true,
+      temperature: 0.3,
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    // Sampling is only forwarded when thinking is off.
+    expect(body.temperature).toBe(0.3);
+  });
+
+  it('enables thinking when the user turned it on', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      thinking_enabled: true,
+      thinkingExplicit: true,
+    } as any);
+
+    expect(sentBody(fetchSpy).thinking).toEqual({ type: 'enabled' });
   });
 
   it('clamps max_tokens into 1..393216', async () => {

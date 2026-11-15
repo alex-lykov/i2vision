@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T11 | Single source of truth for the provider list in Settings and the agent tab | 2026-11-15 | tasks/done/T11-single-source-of-truth-for-provider-list-in-settings-and-agent-tab.md |
 | T10 | Verify DeepSeek provider: model ids and request options | 2026-11-15 | tasks/done/T10-verify-deepseek-provider-models-and-options.md |
 | T9 | Backfill acceptance criteria on pre-gate closed tasks | 2026-11-14 | tasks/done/T9-backfill-acceptance-criteria-on-closed-tasks.md |
 | T7 | Enforce acceptance-criteria gate before task close | 2026-11-14 | tasks/done/T7-enforce-acceptance-criteria-gate.md |
@@ -46,6 +47,7 @@ gantt
     T7 acceptance gate :done, 2026-11-01, 13d
     T9 backlog backfill :done, 2026-11-14, 1d
     T10 deepseek api    :done, 2026-11-14, 2d
+    T11 provider list   :done, 2026-11-15, 1d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

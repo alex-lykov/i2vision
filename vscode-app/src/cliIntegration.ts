@@ -64,6 +64,8 @@ export interface LLMOptions {
   top_p?: number;
   max_tokens?: number;
   thinking_enabled?: boolean;
+  /** User actually toggled thinking; false means "provider default". */
+  thinkingExplicit?: boolean;
   search_enabled?: boolean;
   /** Per-request timeout in seconds (forwarded to the provider). */
   timeoutSeconds?: number;
@@ -786,6 +788,7 @@ export class CLI {
         maxTokens: options?.max_tokens,
         stream: stream,
         thinking_enabled: options?.thinking_enabled,
+        thinkingExplicit: options?.thinkingExplicit,
         search_enabled: options?.search_enabled,
         user: options?.user,
         timeoutSeconds: options?.timeoutSeconds,

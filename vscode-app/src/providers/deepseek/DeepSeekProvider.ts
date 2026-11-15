@@ -124,8 +124,14 @@ export class DeepSeekProvider implements LLMProvider {
   async callAPI(request: LLMRequest): Promise<LLMResponse | AsyncGenerator<any>> {
     // Speak in terms of REAL models + options instead of legacy aliases.
     const rawModel = request.model || this.defaultModel;
+    // Only an explicit user choice disables thinking. `thinking_enabled`
+    // arrives as a plain boolean (false when never toggled), so passing it
+    // here would override the API default on every request. The adapter tells
+    // us which one it is via `thinkingExplicit`. (`@anchor:thinking-flag`)
+    const wantThinking = request.thinking ??
+      (request.thinkingExplicit ? request.thinking_enabled : undefined);
     const selection: DeepSeekModelSelection = resolveDeepSeekSelection(rawModel, {
-      thinking: request.thinking,
+      thinking: wantThinking,
       reasoningEffort: request.reasoningEffort ?? request.reasoning_effort,
       vision: request.vision,
     });
@@ -193,14 +199,9 @@ export class DeepSeekProvider implements LLMProvider {
             };
 
             // Thinking mode: `{type}` toggles it, `reasoning_effort` tunes it.
-            // When the caller set neither, the API default (enabled, high) is
-            // sent implicitly by omitting both fields.
-            const explicitlyConfigured = selection.thinking === false
-              || request.thinking !== undefined
-              || selection.reasoningEffort !== undefined;
-            if (explicitlyConfigured) {
-              body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
-            }
+            // Our default is thinking OFF, which is not the API default, so the
+            // toggle is always stated explicitly. (`@anchor:thinking-flag`)
+            body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
             if (selection.reasoningEffort) {
               body.reasoning_effort = selection.reasoningEffort;
             }

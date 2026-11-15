@@ -247,6 +247,14 @@ export class LocalAgentProvider {
       this.log(`Auto-fixed stale model id: ${finalConfig.model.id} -> ${alias}`);
       finalConfig.model.id = alias;
       await this.saveConfig(layerName, finalConfig);
+    } else if (profile.models && profile.models.length > 0 && !profile.models.includes(finalConfig.model.id)) {
+      // A fixed-list provider (official DeepSeek, Mistral, …) cannot serve an
+      // id that is neither live nor a known alias — typically a proxy model id
+      // left behind after switching providers. Sending it verbatim fails with
+      // 400 on every turn, so fall back to the profile default and persist it.
+      this.log(`Model id "${finalConfig.model.id}" is not served by ${profile.id}; using "${profile.defaultModel}"`);
+      finalConfig.model.id = profile.defaultModel;
+      await this.saveConfig(layerName, finalConfig);
     }
 
     if (profile.maxContextLength && profile.maxContextLength !== finalConfig.model.contextLength) {
@@ -362,6 +370,9 @@ export class LocalAgentProvider {
         temperature: yamlConfig.model?.temperature || 0.7,
         topP: yamlConfig.model?.topP || 0.9,
         thinkingEnabled: yamlConfig.model?.thinkingEnabled ?? false,
+        // A value written in the agent YAML is an explicit choice; a missing
+        // key lets the provider apply its own default.
+        thinkingExplicit: yamlConfig.model?.thinkingEnabled !== undefined,
         thinkingSupported: yamlConfig.model?.thinkingSupported ?? false,
         searchEnabled: yamlConfig.model?.searchEnabled ?? false
       },
@@ -717,7 +728,10 @@ export class LocalAgentProvider {
       isActive: config.isActive,
       systemPromptTemplate: config.systemPromptTemplate,
       templateVariables: config.templateVariables,
-      model: { ...config.model },
+      // `thinkingExplicit` is runtime state derived from whether the file has a
+      // `thinkingEnabled` key. Persisting it would write an internal flag into a
+      // user-editable file and make every later load look "explicit".
+      model: { ...config.model, thinkingExplicit: undefined },
       llm: { ...config.llm },
       formattingRules: { ...config.formattingRules },
       iterationSettings: { ...config.iterationSettings },
@@ -787,6 +801,8 @@ export class LocalAgentProvider {
     }
     if (updates.thinkingEnabled !== undefined) {
       config.model.thinkingEnabled = updates.thinkingEnabled;
+      // The user flipped the toggle — from now on the value is authoritative.
+      config.model.thinkingExplicit = true;
     }
     if (updates.searchEnabled !== undefined) {
       config.model.searchEnabled = updates.searchEnabled;

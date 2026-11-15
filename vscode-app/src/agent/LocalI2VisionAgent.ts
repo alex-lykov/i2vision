@@ -14,6 +14,7 @@ import { AgentBridge, AgentConfig, AgentResponse as BridgeAgentResponse, Progres
 import type { AgentChunk } from './AgentBridge';
 import { AgentSettingsManager } from './AgentSettings';
 import { ProviderPromptConfigLoader } from '../providers/ProviderPromptConfigLoader';
+import { getProviderProfile } from '../providers/ProviderProfile';
 
 /**
  * VSLFC Layer enumeration (matches Kotlin VslfcLayer)
@@ -126,8 +127,10 @@ export class LocalI2VisionAgent extends EventEmitter implements vscode.Disposabl
     // Initialize settings manager
     this.settingsManager = AgentSettingsManager.getInstance(context);
     
-    // Create display name
-    this.displayName = `${getLayerDisplayName(layer)} Agent (Ollama ${config.model.id})`;
+    // Create display name. The provider comes from the profile inventory so a
+    // non-Ollama agent is not mislabelled as "Ollama <model>".
+    // (`@anchor:provider-list`)
+    this.displayName = `${getLayerDisplayName(layer)} Agent (${getProviderProfile(config.model.provider).id} ${config.model.id})`;
     
     // Declare capabilities
     this.capabilities = {

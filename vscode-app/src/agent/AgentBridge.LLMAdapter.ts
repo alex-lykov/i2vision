@@ -25,6 +25,58 @@ import {assemblePrompt, defaultPromptParts} from './prompt/PromptAssembler';
 import {PromptContext, AssembledPrompt} from './prompt/PromptPart';
 import {AgentState} from './AgentStateMachine';
 
+/**
+ * Enforce the OpenAI-style tool-call contract on a message array, in place.
+ *
+ * A `tool` message is only valid when it answers an assistant turn that lists
+ * its `tool_call_id` in `tool_calls`. When tool calls arrive as plain text and
+ * the history is rebuilt elsewhere (or a nudge was injected as `tool`), that
+ * link is missing and the official DeepSeek API rejects the whole request with
+ * 400 "Messages with role 'tool' must be a response to a preceding message with
+ * 'tool_calls'" — a failure that kills the turn after one tool call.
+ * (`@anchor:tool-call-round-trip`)
+ *
+ * Orphaned results are demoted to `user` notes, which keeps their information
+ * in the conversation without breaking the protocol.
+ *
+ * @returns the number of messages that had to be rewritten
+ */
+export function repairToolMessageOrder(
+  messages: LLMMessage[],
+  log?: (note: string) => void,
+): number {
+  let repaired = 0;
+  // Ids declared by the most recent assistant `tool_calls` turn are the only
+  // ones a following `tool` message may reference.
+  let openIds = new Set<string>();
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (msg.role === 'assistant') {
+      openIds = new Set((msg.tool_calls ?? []).map((tc) => tc.id));
+      continue;
+    }
+    if (msg.role !== 'tool') {
+      if (msg.role !== 'system') openIds = new Set();
+      continue;
+    }
+    const id = msg.tool_call_id;
+    if (id && openIds.has(id)) {
+      // A tool result may only answer the same assistant turn once.
+      openIds.delete(id);
+      continue;
+    }
+    const prefix = msg.tool_call_id ? `[tool result ${msg.tool_call_id}] ` : '';
+    messages[i] = {
+      role: 'user',
+      content: `${prefix}${typeof msg.content === 'string' ? msg.content : ''}`,
+      _isAuto: true,
+    } as LLMMessage;
+    repaired++;
+    log?.(`repairToolMessageOrder: demoted orphaned tool message at #${i} to a user note`);
+  }
+  return repaired;
+}
+
 export interface LLMAdapterConfig {
   modelId: string;
   provider: string;
@@ -34,6 +86,12 @@ export interface LLMAdapterConfig {
   topP: number;
   thinkingEnabled: boolean;
   searchEnabled: boolean;
+  /**
+   * Whether the user actually toggled thinking in the UI. Without this an
+   * enabled-by-default provider (official DeepSeek) enables thinking on every
+   * request even when the tab shows it off.
+   */
+  thinkingExplicit?: boolean;
   /** Per-provider profile that owns model defaults, tool policy, and prompt tool rules. */
   providerProfile?: ProviderProfile;
   /** Timeout for a single chat-completion (seconds), forwarded to the provider. */
@@ -152,6 +210,7 @@ export class LLMAdapter {
       top_p: config.topP,
       max_tokens: config.maxOutputTokens,
       thinking_enabled: config.thinkingEnabled,
+      thinkingExplicit: config.thinkingExplicit,
       search_enabled: config.searchEnabled,
       user: config.user,
       timeoutSeconds: config.timeoutSeconds,
@@ -173,6 +232,7 @@ export class LLMAdapter {
       top_p: config.topP,
       max_tokens: config.maxOutputTokens,
       thinking_enabled: config.thinkingEnabled,
+      thinkingExplicit: config.thinkingExplicit,
       search_enabled: config.searchEnabled,
       user: config.user,
       timeoutSeconds: config.timeoutSeconds,
@@ -248,6 +308,7 @@ export class LLMAdapter {
     // Trim messages to stay within context length before building prompt
     const out: LLMMessage[] = [...messages];
     const trimmedMessages = await this.trimMessagesToBudget(config.contextLength, out);
+    repairToolMessageOrder(trimmedMessages, (note) => this.diag.log(note));
     // Debug: log injection flag status before possible injection
     if (this.diag) {
       this.diag.log(`prepareMessages: systemInjected=${this._systemPromptInjected}, toolProtoInjected=${this._toolProtocolInjected}, state=${config.state || 'none'}, injectedParts=[${Array.from(this._injectedParts).join(',')}]`);

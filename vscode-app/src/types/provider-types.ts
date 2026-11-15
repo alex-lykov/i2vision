@@ -158,76 +158,23 @@ export interface LLMProvider {
   listModels?(): Promise<string[]>;
 }
 
+import { getProviderProfile } from '../providers/ProviderProfile';
+
 /**
  * Returns LLMProviderCapabilities for a given provider string.
  * Used by AgentBridge to resolve capabilities without needing
  * a live LLMProvider instance.
  */
 export function getProviderCapabilities(provider: string): LLMProviderCapabilities {
-  switch (provider) {
-    case '3d-llm':
-      return {
-        streaming: true,
-        nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
-        structuredMessages: true,
-        sessionManagement: true,
-        contextCompaction: true,
-        authRequired: false,
-        maxContextLength: 64000,
-        chatEndpoint: '/v1/chat/completions',
-        healthEndpoint: '/v1/models',
-      };
-    case 'mistral':
-      return {
-        streaming: false,
-        nativeToolCalls: true,
-        structuredMessages: false,
-        sessionManagement: false,
-        contextCompaction: false,
-        authRequired: true,
-        maxContextLength: 32768,
-        chatEndpoint: '/v1/chat/completions',
-        healthEndpoint: '/v1/models',
-      };
-    case 'deepseek':
-      // Official API (api-docs.deepseek.com). Must stay in sync with
-      // DeepSeekProvider.getCapabilities() — native tool_calls, structured
-      // messages, 1M context, `/chat/completions`. (`@anchor:deepseek-official-routing`)
-      return {
-        streaming: true,
-        nativeToolCalls: true,
-        structuredMessages: true,
-        sessionManagement: false,
-        contextCompaction: false,
-        authRequired: true,
-        maxContextLength: 1000000,
-        chatEndpoint: '/chat/completions',
-        healthEndpoint: '/models',
-      };
-    case 'free-deepseek':
-      return {
-        streaming: true,
-        nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
-        structuredMessages: true,
-        sessionManagement: true,
-        contextCompaction: true,
-        authRequired: false,
-        maxContextLength: 64000,
-        chatEndpoint: '/v1/chat/completions',
-        healthEndpoint: '/v1/models',
-      };
-    case 'ollama':
-    default:
-      return {
-        streaming: false,
-        nativeToolCalls: false,
-        structuredMessages: false,
-        sessionManagement: false,
-        contextCompaction: false,
-        authRequired: false,
-        maxContextLength: 8192,
-        chatEndpoint: '/api/generate',
-        healthEndpoint: '/api/tags',
-      };
-  }
+  // Capabilities are profile data, not a provider-name switch: the profile is
+  // the single inventory, so adding or retuning a provider never needs an edit
+  // here. (`@anchor:provider-list`)
+  const profile = getProviderProfile(provider);
+  return {
+    ...profile.transport,
+    maxContextLength: profile.maxContextLength,
+    pricing: profile.pricing,
+    defaultModel: profile.defaultModel,
+    staleModelAliases: profile.staleModelAliases,
+  };
 }

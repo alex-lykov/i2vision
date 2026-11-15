@@ -42,8 +42,18 @@ function renderControl(descriptor: SettingDescriptor, currentValue: unknown): st
   }
 }
 
-function renderSectionRecursive(section: { id: string; title: string; settings: SettingDescriptor[]; children?: any[] }, values: Record<string, unknown>, expanded: Record<string, boolean>): string {
-  // Render settings for this section
+function renderSectionRecursive(section: { id: string; title: string; settings: SettingDescriptor[]; children?: any[] }, values: Record<string, unknown>, expanded: Record<string, boolean>, selectedProvider: string): string {
+  // Branch visibility is decided here, on the first render, so the tree is
+  // filtered by the state's selection instead of only by a client-side pass.
+  // Providers (root) and non-provider sections are always rendered; a branch
+  // under `providers/<id>` renders only for the selected provider.
+  // (`@anchor:provider-list`)
+  const sectionId = section.id.toLowerCase();
+  const providerBranch = sectionId.startsWith('providers/')
+    ? sectionId.split('/')[1] || ''
+    : '';
+  const hidden = providerBranch !== '' && providerBranch !== selectedProvider.toLowerCase();
+
   const rows = section.settings.map((descriptor) => {
     const currentValue = values[descriptor.key] ?? descriptor.defaultValue;
     return `<div class="setting-row">
@@ -56,21 +66,22 @@ function renderSectionRecursive(section: { id: string; title: string; settings: 
   }).join('');
 
   // Render child sections recursively inside a <details> element for collapsible UI
-  const childHtml = (section.children ?? []).map((child) => renderSectionRecursive(child, values, expanded)).join('');
+  const childHtml = (section.children ?? []).map((child) => renderSectionRecursive(child, values, expanded, selectedProvider)).join('');
 
   // If there are children, wrap this section in a <details> to allow collapse/expand
   const hasChildren = (section.children ?? []).length > 0;
   const content = `${rows}${childHtml}`;
+  const style = hidden ? ' style="display:none"' : '';
   if (hasChildren) {
     const isOpen = expanded[section.id] ?? true;
-    return `<details class="section" data-section="${escapeHtml(section.id)}"${isOpen ? ' open' : ''}>
+    return `<details class="section" data-section="${escapeHtml(section.id)}"${isOpen ? ' open' : ''}${style}>
       <summary>${escapeHtml(section.title)}</summary>
       ${content}
     </details>`;
   }
 
   // Leaf section without children – simple container
-  return `<div class="section" data-section="${escapeHtml(section.id)}">
+  return `<div class="section" data-section="${escapeHtml(section.id)}"${style}>
     <h2>${escapeHtml(section.title)}</h2>
     ${content}
   </div>`;
@@ -78,12 +89,21 @@ function renderSectionRecursive(section: { id: string; title: string; settings: 
 
 
 export function buildSettingsView(state: SettingsState): string {
-    // Build provider selector options from the central ProviderProfile list
-    const providerArray = Object.keys(PROVIDER_PROFILES).sort();
-  const providerOptions = providerArray.map((p, idx) => `<option value="${p}"${idx === 0 ? ' selected' : ''}>${p}</option>`).join('');
+  // The provider inventory and the current selection come from the view model
+  // (`SettingsState`), never from PROVIDER_PROFILES directly — the view only
+  // renders state. (`@anchor:provider-list`)
+  const providerArray = state.availableProviders.length > 0
+    ? state.availableProviders
+    : Object.keys(PROVIDER_PROFILES).sort();
+  const selectedProvider = providerArray.includes(state.selectedProvider)
+    ? state.selectedProvider
+    : providerArray[0];
+  const providerOptions = providerArray
+    .map((p) => `<option value="${escapeHtml(p)}"${p === selectedProvider ? ' selected' : ''}>${escapeHtml(p)}</option>`)
+    .join('');
   const providerSelector = `<div class="provider-selector" style="margin: 8px 0;"><label for="providerSelect">Provider:</label> <select id="providerSelect">${providerOptions}</select></div>`;
   // Render all sections; client‑side script will hide non‑matching ones
-  const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSectionRecursive(section as any, state.values, state.expandedSections)).join('');
+  const sectionsHtml = providerSelector + state.schema.sections.map(section => renderSectionRecursive(section as any, state.values, state.expandedSections, selectedProvider)).join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -185,8 +205,6 @@ export function buildSettingsView(state: SettingsState): string {
     filterSections();
     vscode.postMessage({ type: 'providerChanged', provider: providerSelect.value });
   });
-    console.log('Provider selector initialized with options:', providerSelect.options.length);
-    console.log('Current selected provider:', providerSelect.value);
     // Initial filter (show all or selected default)
     filterSections();
     // Notify host of initial provider selection
@@ -238,6 +256,19 @@ export function buildSettingsView(state: SettingsState): string {
           const rangeValue = document.querySelector('[data-range-value="' + key + '"]');
           if (rangeValue) rangeValue.textContent = value;
         }
+        // Re-apply the provider filter and selection so a host-driven state
+        // push cannot leave the tree and the dropdown disagreeing: the pushed
+        // state.selectedProvider wins whenever it is offered.
+        // (T11)
+        const offered = state.availableProviders || [];
+        if (offered.length > 0) {
+          if (offered.includes(state.selectedProvider)) {
+            providerSelect.value = state.selectedProvider;
+          } else if (!offered.includes(providerSelect.value)) {
+            providerSelect.value = offered[0];
+          }
+        }
+        filterSections();
       }
     });
   </script>

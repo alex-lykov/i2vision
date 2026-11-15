@@ -17,8 +17,11 @@ import {SettingSectionViewModel} from './SettingSectionViewModel';
 import {SettingItemViewModel} from './SettingItemViewModel';
 import type {ProviderRules} from '../model/ProviderRules';
 import type {ProviderRule} from '../model/ProviderRule';
+import {PROVIDER_PROFILES} from '../../../providers/ProviderProfile';
 
 export interface SettingsState {
+  /** Provider ids offered by the UI, sorted. Derived from PROVIDER_PROFILES. */
+  availableProviders: string[];
   /** Currently selected provider in the UI */
   selectedProvider: string;
   schema: SettingsSchema;
@@ -44,6 +47,11 @@ export class SettingsViewModel {
   private readonly onDidValidationChangeEmitter = new vscode.EventEmitter<Record<string, string[]>>();
   private readonly onRulesChangedEmitter = new vscode.EventEmitter<ProviderRules>();
   private readonly onProviderChangedEmitter = new vscode.EventEmitter<string>();
+  /**
+   * The one provider inventory the Settings view renders. Kept on the view
+   * model so the view never reaches for `PROVIDER_PROFILES` itself. (`@anchor:provider-list`)
+   */
+  private readonly availableProviders: string[];
   private selectedProvider: string = '';
   private disposables: vscode.Disposable[] = [];
 
@@ -55,6 +63,7 @@ export class SettingsViewModel {
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
+    this.availableProviders = Object.keys(PROVIDER_PROFILES).sort();
     this.registry = new SettingsRegistry();
     // NOTE: BUILTIN_SETTING_DESCRIPTORS are already loaded by the SettingsRegistry
     // constructor. Re-registering them here duplicated every builtin setting
@@ -76,6 +85,12 @@ export class SettingsViewModel {
     
     this.schema = this.registry.getHierarchicalSchema();
     const initialValues = this.store.getAll();
+    // `model.defaultProvider` is the persisted intent (it is the `3d-llm`
+    // spelling, not the profile id, so try both before falling back). The view
+    // must show the selected provider instead of hard-selecting the first
+    // option. (`@anchor:provider-list`)
+    const storedProvider = String((initialValues as any)?.model?.defaultProvider ?? '');
+    this.selectedProvider = this.resolveProvider(storedProvider);
 
     // Load persisted expanded state if any
     const persisted = this.context.globalState.get<Record<string, boolean>>('settingsExpandedSections');
@@ -124,12 +139,35 @@ export class SettingsViewModel {
 
   /** Set the selected provider from UI */
   setSelectedProvider(providerId: string): void {
-    this.selectedProvider = providerId;
+    const resolved = this.resolveProvider(providerId);
+    if (resolved === this.selectedProvider) {
+      return;
+    }
+    this.selectedProvider = resolved;
     this.emitChange();
+  }
+
+  /**
+   * Map a stored/UI provider spelling onto an available provider id. Accepts
+   * both spellings used in the codebase (`3dllm` profile id and `3d-llm`
+   * setting/enum value) and falls back to the first available provider so the
+   * view never renders an empty or mismatched selection. (`@anchor:provider-list`)
+   */
+  private resolveProvider(providerId: string): string {
+    const normalise = (id: string) => id.trim().toLowerCase().replace(/-/g, '');
+    const wanted = normalise(providerId || '');
+    if (wanted) {
+      const match = this.availableProviders.find((id) => normalise(id) === wanted);
+      if (match) {
+        return match;
+      }
+    }
+    return this.availableProviders[0] ?? '';
   }
 
   getState(): SettingsState {
     return {
+      availableProviders: this.availableProviders,
       selectedProvider: this.selectedProvider,
       schema: this.schema,
       values: this.toValueRecord(),

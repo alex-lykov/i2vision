@@ -339,7 +339,8 @@ export class CLI {
           modelId = 'ollama:default';
           break;
         case 'deepseek':
-          modelId = 'deepseek-chat';
+          // Official API: `deepseek-flash` is the default real id. (`@anchor:deepseek-official-routing`)
+          modelId = 'deepseek-flash';
           break;
         case 'mistral':
           modelId = 'mistral-tiny';
@@ -374,7 +375,10 @@ export class CLI {
         ollamaModel: config.get<string>('ollamaModel') || 'llama3.2:3b',
         
         deepSeekApiKey: config.get<string>('deepseek.apiKey') || process.env['DEEPSEEK_API_KEY'],
-        deepSeekUrl: config.get<string>('deepseek.url') || 'https://api.deepseek.com',
+        deepSeekUrl:
+          config.get<string>('provider.deepseek.baseUrl') ||
+          config.get<string>('deepseek.url') ||
+          'https://api.deepseek.com',
         
         mistralApiKey: config.get<string>('mistral.apiKey') || process.env['MISTRAL_API_KEY'],
         mistralUrl: config.get<string>('mistral.url') || 'https://api.mistral.ai',
@@ -412,9 +416,14 @@ export class CLI {
       providerType = 'free-deepseek';
       baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
       actualModelId = 'deepseek-v4.1-flash';
-    } else if (modelId.startsWith('deepseek') || modelId.includes('deepseek')) {
-      providerType = '3dllm'; // Use 3D LLM proxy for DeepSeek
-      actualModelId = modelId; // Pass through as-is for 3D LLM proxy
+    } else if (modelId.startsWith('deepseek')) {
+      // Official DeepSeek API (non-proxy). Real model ids are `deepseek-flash`
+      // and `deepseek-v4-pro`; legacy names are normalised by the provider.
+      // The proxy-only skill (deepseek-chat/reasoner/…) is served by
+      // free-deepseek/3dllm above and below, never here. (`@anchor:deepseek-official-routing`)
+      providerType = 'deepseek';
+      baseUrl = config.deepSeekUrl || 'https://api.deepseek.com';
+      actualModelId = modelId === 'deepseek:default' ? 'deepseek-flash' : modelId;
     } else if (modelId.startsWith('ollama:')) {
       providerType = 'ollama';
       baseUrl = config.ollamaUrl || 'http://localhost:11434';
@@ -430,6 +439,23 @@ export class CLI {
     
     this.log(`Creating ${providerType} provider for ${modelId} (actual model: ${actualModelId}) at ${baseUrl}`);
     
+    // The official DeepSeek API is not a proxy: build the real provider (only
+    // documented request fields, native tool_calls, 1M context) instead of the
+    // generic HTTP shim, which hardcodes proxy paths/flags. (`@anchor:deepseek-official-routing`)
+    if (providerType === 'deepseek') {
+      return this.providerFactory.createProvider({
+        id: actualModelId,
+        provider: 'deepseek',
+        thinkingSupported: true,
+        thinkingMode: 'model',
+        options: {
+          apiKey: config.deepSeekApiKey || '',
+          baseUrl,
+          defaultModel: actualModelId,
+        },
+      } as any);
+    }
+
     // Return a simple HTTP-based provider
     return this.createHTTPProvider(providerType, baseUrl, config, actualModelId);
   }

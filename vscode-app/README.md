@@ -181,6 +181,37 @@ Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:
 - Tool selection
 - Timeouts
 
+### Providers
+
+The model entry (`model.provider` / `vscodeAgent.models[].provider`) selects the
+backend. The official DeepSeek API is a provider in its own right; the
+`free-deepseek` / `3dllm` proxy keeps its own alias scheme.
+
+| Provider | Default model | Base URL | Auth |
+|---|---|---|---|
+| `deepseek` (official API) | `deepseek-flash` | `https://api.deepseek.com` | Settings `deepseek.apiKey`, or `DEEPSEEK_API_KEY` |
+| `free-deepseek` / `3dllm` (proxy) | `deepseek-v4.1-flash` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
+
+**Official DeepSeek (`provider: deepseek`)** — follows
+<https://api-docs.deepseek.com/>:
+
+- Model ids: `deepseek-flash` (vision, thinking optional) and
+  `deepseek-v4-pro` (no vision). Retired `deepseek-v4-flash` /
+  `deepseek-v4-flash-vision-exp` are normalised to `deepseek-flash`.
+- Request options: `thinking: true|false` (sent as `thinking: {type}`) and
+  `reasoningEffort: none | low | high | max` (default `high` when thinking is
+  on). `temperature` / `top_p` are dropped in thinking mode, where they have no
+  effect.
+- `contextWindow: 1000000`; output is clamped to `max_tokens` 1…393216.
+- Native `tool_calls`; when tools are in use the provider echoes each prior
+  assistant turn's `reasoning_content` back (the API answers 400 otherwise).
+- A trailing `/v1` in the base URL is dropped, so the path is never
+  `/v1/v1/chat/completions`.
+
+**Proxy (`provider: free-deepseek` / `3dllm`)** — `deepseek-chat`,
+`deepseek-reasoner`, `*-search`, `deepseek-v3`, `deepseek-expert` and
+`deepseek-v4.1-flash` are proxy aliases and are not sent to `api.deepseek.com`.
+
 ### Example Configuration
 
 ```yaml

@@ -347,6 +347,17 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 4, placeholder: 'http://localhost:9655' }
   },
   {
+    key: 'deepseek.apiKey',
+    section: 'Providers',
+    label: 'DeepSeek API Key',
+    provider: 'deepseek',
+    category: 'Authentication',
+    description: 'API key for the official DeepSeek API (also readable from DEEPSEEK_API_KEY)',
+    type: 'string',
+    defaultValue: '',
+    ui: { order: 5, placeholder: 'sk-…' }
+  },
+  {
     key: 'mistral.apiKey',
     section: 'Providers',
     label: 'Mistral API Key',

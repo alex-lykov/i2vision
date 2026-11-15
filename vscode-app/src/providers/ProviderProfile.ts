@@ -73,29 +73,22 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: 'deepseek',
     // Official API (https://api-docs.deepseek.com/): two live model ids.
     // Thinking / effort / vision are request options, not model aliases.
-    // (`@task:T10`)
+    // (`@anchor:deepseek-official-routing`)
     defaultModel: 'deepseek-flash',
     maxContextLength: 1000000,
     // Peak pricing per 1M tokens, Flash tier: $0.3 in (cache miss) / $1.2 out.
     // Off-peak is half; peak is recorded so cost caps are conservative.
     pricing: { inputPer1k: 0.0003, outputPer1k: 0.0012 },
-    // Migrate ids from the pre-V4 / retired naming to the current enum.
+    // Migrate only names that the OFFICIAL API retired or that were invented
+    // for it. The proxy scheme's own ids (`deepseek-chat`, `deepseek-reasoner`,
+    // `*-search`, `deepseek-v3`, `deepseek-expert`) belong to the
+    // `free-deepseek` provider — rewriting them here would corrupt a
+    // free-deepseek config. (`@anchor:proxy-scheme-boundary`)
     staleModelAliases: {
-      'deepseek-chat': 'deepseek-flash',
-      'deepseek-default': 'deepseek-flash',
-      'deepseek-coder': 'deepseek-flash',
-      'deepseek-reasoner': 'deepseek-flash',
-      'deepseek-r1': 'deepseek-flash',
       'deepseek-v4-flash': 'deepseek-flash',
       'deepseek-v4-flash-vision-exp': 'deepseek-flash',
       'deepseek-v4.1-flash': 'deepseek-flash',
-      'deepseek-chat-search': 'deepseek-flash',
-      'deepseek-default-search': 'deepseek-flash',
-      'deepseek-reasoner-search': 'deepseek-flash',
-      'deepseek-r1-search': 'deepseek-flash',
       'deepseek-vision': 'deepseek-flash',
-      'deepseek-expert': 'deepseek-v4-pro',
-      'deepseek-expert-search': 'deepseek-v4-pro',
     },
     modelDefaults: { temperature: 1, maxTokens: 8192, topP: 1 },
     toolPolicy: { mode: 'native' },

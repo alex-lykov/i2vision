@@ -1,246 +1,170 @@
 /**
  * Tests for ProviderFactory
+ *
+ * `createProvider` takes a `ModelConfig` and dispatches on `model.provider`;
+ * unknown providers throw instead of silently falling back. Model ids are NOT
+ * used for routing — proxy ids such as `deepseek-chat` belong to the
+ * free-deepseek / 3dllm proxy scheme and must stay there. (`@anchor:deepseek-official-routing`)
+ *
+ * `ProviderFactory` imports `vscode` at module load; it is stubbed because the
+ * settings lookups behind it are wrapped in try/catch.
  */
+
+jest.mock('vscode', () => ({
+  extensions: { getExtension: () => undefined },
+  workspace: { getConfiguration: () => ({ get: (_k: string, d?: any) => d }) },
+}), { virtual: true });
 
 import { ProviderFactory } from '../ProviderFactory';
 import { OllamaProvider } from '../ollama/OllamaProvider';
 import { DeepSeekProvider } from '../deepseek/DeepSeekProvider';
 import { ThreeDLlmProvider } from '../3dllm/ThreeDLlmProvider';
+import { FreeDeepSeekProvider } from '../3dllm/FreeDeepSeekProvider';
 import { MistralProvider } from '../mistral/MistralProvider';
+import { getProviderProfile } from '../ProviderProfile';
+import {
+  DEEPSEEK_DEFAULT_MODEL,
+  DEEPSEEK_MAX_CONTEXT_LENGTH,
+  resolveDeepSeekSelection,
+  normalizeDeepSeekBaseUrl,
+  clampDeepSeekMaxTokens,
+} from '../deepseek/DeepSeekModels';
+
+const model = (provider: string, id: string, options: Record<string, unknown> = {}) => ({
+  id,
+  provider,
+  thinkingSupported: true,
+  thinkingMode: 'model' as const,
+  options,
+});
 
 describe('ProviderFactory', () => {
   let providerFactory: ProviderFactory;
 
   beforeEach(() => {
     providerFactory = new ProviderFactory();
+    delete process.env['DEEPSEEK_API_KEY'];
   });
 
   describe('createProvider', () => {
-    it('should create Ollama provider for Ollama models', () => {
-      const ollamaModels = [
-        'ollama:llama3',
-        'llama3.2:3b',
-        'codellama:latest',
-        'vicuna:13b'
-      ];
-
-      ollamaModels.forEach(modelId => {
-        const provider = providerFactory.createProvider(modelId, {});
+    it('should create Ollama provider for the ollama provider id', () => {
+      ['llama3.2:3b', 'codellama:latest', 'mistral:7b'].forEach(id => {
+        const provider = providerFactory.createProvider(model('ollama', id) as any);
         expect(provider).toBeInstanceOf(OllamaProvider);
         expect(provider.getProviderName()).toBe('Ollama');
       });
     });
 
-    it('should create Ollama provider for Mistral models', () => {
-      const mistralModels = [
-        'mistral:7b',
-        'mistral:latest',
-        'mistral-7b-instruct',
-        'mistral:7b-instruct-v0.2'
-      ];
-
-      mistralModels.forEach(modelId => {
-        const provider = providerFactory.createProvider(modelId, {});
-        expect(provider).toBeInstanceOf(OllamaProvider);
-        expect(provider.getProviderName()).toBe('Ollama');
-      });
+    it('should create Mistral provider for the mistral provider id', () => {
+      const provider = providerFactory.createProvider(model('mistral', 'mistral-large') as any);
+      expect(provider).toBeInstanceOf(MistralProvider);
+      expect(provider.getProviderName()).toBe('Mistral');
     });
 
-    it('should create Mistral provider for Mistral Cloud API models', () => {
-      const mistralModels = [
-        'mistral-tiny',
-        'mistral-small',
-        'mistral-medium',
-        'mistral-large',
-        'mistral-embed'
-      ];
-
-      mistralModels.forEach(modelId => {
-        const config = { mistralApiKey: 'test-key' };
-        const provider = providerFactory.createProvider(modelId, config);
-        expect(provider).toBeInstanceOf(MistralProvider);
-        expect(provider.getProviderName()).toBe('Mistral');
-      });
-    });
-
-    it('should create DeepSeek provider for DeepSeek models', () => {
-      const deepSeekModels = [
-        'deepseek:chat',
-        'deepseek-chat',
-        'deepseek-coder',
-        'deepseek-reasoner'
-      ];
-
-      deepSeekModels.forEach(modelId => {
-        const config = { deepSeekApiKey: 'test-key' };
-        const provider = providerFactory.createProvider(modelId, config);
+    it('should create DeepSeek provider for the official DeepSeek API', () => {
+      // Only the two live ids are real models; the key comes from the model
+      // options or `deepseek.apiKey`. (`@anchor:provider-config-resolution`)
+      ['deepseek-flash', 'deepseek-v4-pro'].forEach(id => {
+        const provider = providerFactory.createProvider(
+          model('deepseek', id, { apiKey: 'test-key' }) as any,
+        );
         expect(provider).toBeInstanceOf(DeepSeekProvider);
         expect(provider.getProviderName()).toBe('DeepSeek');
+        expect(provider.getCapabilities().nativeToolCalls).toBe(true);
+        expect(provider.getCapabilities().maxContextLength).toBe(DEEPSEEK_MAX_CONTEXT_LENGTH);
       });
     });
 
-    it('should create 3D LLM provider for 3D LLM models', () => {
-      const threeDLlmModels = [
-        '3dllm:deepseek-web',
-        'deepseek-web-v3',
-        'free-deepseek'
-      ];
-
-      threeDLlmModels.forEach(modelId => {
-        const provider = providerFactory.createProvider(modelId, {});
-        expect(provider).toBeInstanceOf(ThreeDLlmProvider);
-        expect(provider.getProviderName()).toBe('3D LLM');
-      });
+    it('should reject the official DeepSeek provider without an API key', () => {
+      expect(() => {
+        providerFactory.createProvider(model('deepseek', 'deepseek-flash') as any);
+      }).toThrow('DeepSeek API key is required');
     });
 
-    it('should default to 3D LLM provider for unknown models', () => {
-      const unknownModels = [
-        'unknown-model',
-        'custom:model',
-        'some-random-name'
-      ];
-
-      unknownModels.forEach(modelId => {
-        const provider = providerFactory.createProvider(modelId, {});
-        expect(provider).toBeInstanceOf(ThreeDLlmProvider);
-        expect(provider.getProviderName()).toBe('3D LLM');
-      });
+    it('should read the DeepSeek key from the environment', () => {
+      process.env['DEEPSEEK_API_KEY'] = 'env-key';
+      try {
+        const provider = providerFactory.createProvider(model('deepseek', 'deepseek-flash') as any);
+        expect(provider).toBeInstanceOf(DeepSeekProvider);
+      } finally {
+        delete process.env['DEEPSEEK_API_KEY'];
+      }
     });
 
-    it('should throw error for DeepSeek models without API key', () => {
-      const deepSeekModels = [
-        'deepseek-chat',
-        'deepseek:coder'
-      ];
+    it('should keep proxy ids on the free-deepseek provider', () => {
+      // deepseek-chat / deepseek-reasoner / *-search are proxy aliases of the
+      // free-deepseek scheme and must never resolve to the official API.
+      // (`@anchor:proxy-scheme-boundary`)
+      const provider = providerFactory.createProvider(
+        model('free-deepseek', 'deepseek-chat', { baseUrl: 'http://localhost:9655' }) as any,
+      );
+      expect(provider).toBeInstanceOf(FreeDeepSeekProvider);
+    });
 
-      deepSeekModels.forEach(modelId => {
-        expect(() => {
-          providerFactory.createProvider(modelId, {});
-        }).toThrow('DeepSeek API key is required');
-      });
+    it('should create 3D LLM provider for the 3dllm provider id', () => {
+      const provider = providerFactory.createProvider(
+        model('3dllm', 'deepseek-web-v3', { baseUrl: 'http://localhost:9655' }) as any,
+      );
+      expect(provider).toBeInstanceOf(ThreeDLlmProvider);
+      expect(provider.getProviderName()).toBe('3D LLM');
+    });
+
+    it('should throw for an unknown provider id', () => {
+      expect(() => {
+        providerFactory.createProvider(model('some-random-name', 'custom:model') as any);
+      }).toThrow(/unknown provider/);
     });
   });
 
-  describe('provider detection methods', () => {
-    it('should correctly identify Ollama models', () => {
-      const ollamaModels = [
-        'ollama:llama3',
-        'llama3.2:3b',
-        'mistral:7b',
-        'codellama:latest',
-        'vicuna:13b',
-        'orca:mini'
-      ];
-
-      ollamaModels.forEach(modelId => {
-        expect((providerFactory as any).isOllamaModel(modelId)).toBe(true);
-        expect((providerFactory as any).isDeepSeekModel(modelId)).toBe(false);
-        expect((providerFactory as any).isThreeDLlmModel(modelId)).toBe(false);
-      });
+  describe('resolveProfile', () => {
+    it('should resolve a real profile for deepseek instead of the ollama fallback', () => {
+      const profile = providerFactory.resolveProfile('deepseek');
+      expect(profile.id).toBe('deepseek');
+      expect(profile.defaultModel).toBe(DEEPSEEK_DEFAULT_MODEL);
+      expect(profile.maxContextLength).toBe(DEEPSEEK_MAX_CONTEXT_LENGTH);
+      expect(profile.toolPolicy.mode).toBe('native');
     });
 
-    it('should correctly identify Mistral Cloud API models', () => {
-      const mistralCloudModels = [
-        'mistral-tiny',
-        'mistral-small',
-        'mistral-medium',
-        'mistral-large',
-        'mistral-embed'
-      ];
-
-      mistralCloudModels.forEach(modelId => {
-        expect((providerFactory as any).isMistralModel(modelId)).toBe(true);
-        expect((providerFactory as any).isOllamaModel(modelId)).toBe(false);
-        expect((providerFactory as any).isDeepSeekModel(modelId)).toBe(false);
-        expect((providerFactory as any).isThreeDLlmModel(modelId)).toBe(false);
-      });
-    });
-
-    it('should correctly identify local Mistral models as Ollama models', () => {
-      const localMistralModels = [
-        'mistral:7b',
-        'mistral:7b-instruct-v0.2'
-      ];
-
-      localMistralModels.forEach(modelId => {
-        // Local Mistral models served via Ollama are NOT Mistral Cloud API models
-        expect((providerFactory as any).isMistralModel(modelId)).toBe(false);
-        expect((providerFactory as any).isOllamaModel(modelId)).toBe(true);
-      });
-    });
-
-    it('should correctly identify DeepSeek models', () => {
-      const deepSeekModels = [
-        'deepseek:chat',
-        'deepseek-chat',
-        'deepseek-coder',
-        'deepseek-reasoner'
-      ];
-
-      deepSeekModels.forEach(modelId => {
-        expect((providerFactory as any).isDeepSeekModel(modelId)).toBe(true);
-        expect((providerFactory as any).isOllamaModel(modelId)).toBe(false);
-        expect((providerFactory as any).isThreeDLlmModel(modelId)).toBe(false);
-      });
-    });
-
-    it('should correctly identify 3D LLM models', () => {
-      const threeDLlmModels = [
-        '3dllm:deepseek-web',
-        'deepseek-web-v3',
-        'free-deepseek',
-        '3dllm:custom-model'
-      ];
-
-      threeDLlmModels.forEach(modelId => {
-        expect((providerFactory as any).isThreeDLlmModel(modelId)).toBe(true);
-        expect((providerFactory as any).isOllamaModel(modelId)).toBe(false);
-        expect((providerFactory as any).isDeepSeekModel(modelId)).toBe(false);
-      });
+    it('should not rewrite proxy ids through the deepseek profile aliases', () => {
+      const profile = getProviderProfile('deepseek');
+      const aliases = Object.keys(profile.staleModelAliases || {});
+      expect(aliases).not.toContain('deepseek-chat');
+      expect(aliases).not.toContain('deepseek-reasoner');
+      expect(aliases).toContain('deepseek-v4-flash');
     });
   });
 
-  describe('getAvailableProviders', () => {
-    it('should return all available provider configurations', () => {
-      const providers = providerFactory.getAvailableProviders();
-      
-      expect(providers).toHaveLength(4);
-
-      const providerIds = providers.map(p => p.id);
-      expect(providerIds).toContain('mistral');
-      expect(providerIds).toContain('ollama');
-      expect(providerIds).toContain('deepseek');
-      expect(providerIds).toContain('3dllm');
+  describe('DeepSeek model + option resolution', () => {
+    it('should map both live ids to themselves', () => {
+      expect(resolveDeepSeekSelection('deepseek-flash').model).toBe('deepseek-flash');
+      expect(resolveDeepSeekSelection('deepseek-v4-pro').model).toBe('deepseek-v4-pro');
     });
 
-    it('should include Mistral in Ollama provider description', () => {
-      const providers = providerFactory.getAvailableProviders();
-      const ollamaProvider = providers.find(p => p.id === 'ollama');
-      
-      expect(ollamaProvider).toBeDefined();
-      expect(ollamaProvider?.description).toContain('Mistral');
-    });
-  });
-
-  describe('validateConfiguration', () => {
-    it('should validate Ollama configuration', () => {
-      expect(providerFactory.validateConfiguration('ollama', {})).toBe(true);
-      expect(providerFactory.validateConfiguration('ollama', { ollamaUrl: 'http://localhost:11434' })).toBe(true);
+    it('should normalise retired ids onto deepseek-flash', () => {
+      expect(resolveDeepSeekSelection('deepseek-v4-flash').model).toBe('deepseek-flash');
+      expect(resolveDeepSeekSelection('deepseek-v4-flash-vision-exp').model).toBe('deepseek-flash');
     });
 
-    it('should validate Mistral configuration', () => {
-      expect(providerFactory.validateConfiguration('mistral', { mistralApiKey: 'test-key' })).toBe(true);
-      expect(providerFactory.validateConfiguration('mistral', {})).toBe(false);
+    it('should never enable vision on deepseek-v4-pro', () => {
+      const selection = resolveDeepSeekSelection('deepseek-v4-pro', { vision: true, thinking: true });
+      expect(selection.vision).toBe(false);
+      expect(selection.thinking).toBe(true);
     });
 
-    it('should validate DeepSeek configuration', () => {
-      expect(providerFactory.validateConfiguration('deepseek', { deepSeekApiKey: 'test-key' })).toBe(true);
-      expect(providerFactory.validateConfiguration('deepseek', {})).toBe(false);
+    it('should treat reasoningEffort "none" as thinking disabled', () => {
+      const selection = resolveDeepSeekSelection('deepseek-flash', { reasoningEffort: 'none' });
+      expect(selection.thinking).toBe(false);
     });
 
-    it('should validate 3D LLM configuration', () => {
-      expect(providerFactory.validateConfiguration('3dllm', {})).toBe(true);
-      expect(providerFactory.validateConfiguration('3dllm', { threeDLlmUrl: 'http://localhost:9655' })).toBe(true);
+    it('should strip a trailing slash and /v1 from the base URL', () => {
+      expect(normalizeDeepSeekBaseUrl('https://api.deepseek.com/')).toBe('https://api.deepseek.com');
+      expect(normalizeDeepSeekBaseUrl('https://api.deepseek.com/v1')).toBe('https://api.deepseek.com');
+    });
+
+    it('should clamp max_tokens into the documented 1..393216 range', () => {
+      expect(clampDeepSeekMaxTokens(0, 8192)).toBe(8192);
+      expect(clampDeepSeekMaxTokens(1_000_000, 8192)).toBe(393216);
+      expect(clampDeepSeekMaxTokens(4096, 8192)).toBe(4096);
     });
   });
 });

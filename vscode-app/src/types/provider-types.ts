@@ -12,6 +12,12 @@
 export interface LLMMessage {
   role: string;
   content: string;
+  /**
+   * Assistant thinking trace. DeepSeek REQUIRES it to be echoed back on every
+   * assistant turn when `tools` is sent, otherwise the request fails with 400.
+   * (`@anchor:reasoning-round-trip`)
+   */
+  reasoning_content?: string;
   tool_call_id?: string;
   tool_calls?: {
     id: string;
@@ -186,7 +192,7 @@ export function getProviderCapabilities(provider: string): LLMProviderCapabiliti
     case 'deepseek':
       // Official API (api-docs.deepseek.com). Must stay in sync with
       // DeepSeekProvider.getCapabilities() — native tool_calls, structured
-      // messages, 1M context, `/chat/completions`. (`@task:T10`)
+      // messages, 1M context, `/chat/completions`. (`@anchor:deepseek-official-routing`)
       return {
         streaming: true,
         nativeToolCalls: true,

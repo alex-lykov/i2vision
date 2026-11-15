@@ -43,7 +43,7 @@ export class ProviderFactory {
     const fromModel = (model.options?.baseUrl as string) || (model.options?.baseURL as string);
     if (fromModel) return fromModel;
     // Provider sections in agent settings (written by the settings UI) are the
-    // next source of truth, e.g. `deepseek.baseUrl`. (`@task:T10`)
+    // next source of truth, e.g. `deepseek.baseUrl`. (`@anchor:provider-config-resolution`)
     try {
       const ext = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
@@ -69,7 +69,7 @@ export class ProviderFactory {
   /**
    * Resolve a provider API key from the agent settings, falling back to the
    * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
-   * the base URL: nothing is hardcoded into the provider. (`@task:T10`)
+   * the base URL: nothing is hardcoded into the provider. (`@anchor:provider-config-resolution`)
    */
   private resolveApiKey(providerId: string): string {
     const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
@@ -110,7 +110,7 @@ export class ProviderFactory {
         // Official DeepSeek API (non-proxy). The API key is required and is
         // resolved from the model options first, then the `deepseek.apiKey`
         // setting (a `{{apiKey}}` placeholder is substituted by the loader).
-        // The official model defaults to deepseek-flash. (`@task:T10`)
+        // The official model defaults to deepseek-flash. (`@anchor:deepseek-official-routing`)
         const baseUrl = this.resolveBaseUrl(model, 'deepseek') || DEEPSEEK_DEFAULT_BASE_URL;
         const apiKey =
           (model.options?.apiKey as string) ||

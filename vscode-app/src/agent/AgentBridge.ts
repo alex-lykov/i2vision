@@ -1519,6 +1519,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       let textAlreadyStreamed = false;
       let toolCallDetected = false;
       let streamBuffer = '';
+      // Reasoning produced by THIS iteration, kept so it can be attached to the
+      // assistant history message (DeepSeek requires the round-trip when tools
+      // are sent). (`@anchor:reasoning-round-trip`)
+      let iterationReasoning = '';
 
       // UNIFIED MESSAGE PREPARATION: Apply compactToolTurnMessages to reduce
       // conversation history to the minimal tool-response turn before ANY LLM call.
@@ -1569,6 +1573,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           responseText = plainResponse.content;
           let reasoningText = (plainResponse as any).reasoning || '';
           if (reasoningText) {
+            iterationReasoning = reasoningText;
             yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
             yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
             yield { type: 'thinkingComplete', timestamp: Date.now() };
@@ -1612,6 +1617,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // reasoning-only turn does not trigger the non-streaming fallback and
               // re-request the model (which duplicated the reasoning card).
               gotAnything = true;
+              iterationReasoning += chunk.reasoning;
               yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
               yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
               thinkingStreamed = true;
@@ -1740,6 +1746,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
             let reasoningText = (plain as any).reasoning || '';
             if (reasoningText) {
+              iterationReasoning = reasoningText;
               yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
               yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
               yield { type: 'thinkingComplete', timestamp: Date.now() };
@@ -2853,10 +2860,23 @@ Example:
       // Insert the assistant "Executed:" message BEFORE the tool results (at the
       // position recorded before the tool execution loop started) to maintain the
       // standard assistant→tool-result ordering that providers expect.
+      //
+      // `reasoning_content` is carried along because DeepSeek rejects the next
+      // request (400) when `tools` is sent and prior assistant turns lost their
+      // reasoning. Other providers ignore the extra field. (`@anchor:reasoning-round-trip`)
+      const assistantReasoning = (iterationReasoning || '').trim();
       if (currentIterationToolCalls.length > 0) {
-        messages.splice(preToolExecutionLength, 0, { role: 'assistant', content: assistantContent || '' });
+        messages.splice(preToolExecutionLength, 0, {
+          role: 'assistant',
+          content: assistantContent || '',
+          ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
+        });
       } else {
-        messages.push({ role: 'assistant', content: assistantContent || '' });
+        messages.push({
+          role: 'assistant',
+          content: assistantContent || '',
+          ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
+        });
       }
 
       // Record tool calls in history for pattern detection
@@ -3854,7 +3874,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     // Ask the provider what it actually does. The official DeepSeek API returns
     // native `tool_calls`, so telling the model to emit JSON in its text would
     // waste a turn (and the API rejects `tool_choice: required` in thinking
-    // mode). Proxies stay on the text-emulated format. (`@task:T10`)
+    // mode). Proxies stay on the text-emulated format. (`@anchor:deepseek-native-tools`)
     const hasNativeTools = getProviderCapabilities(providerId).nativeToolCalls;
 
     // Delegate to ProviderPromptBuilder - loads from YAML config files

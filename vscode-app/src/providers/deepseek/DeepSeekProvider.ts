@@ -12,7 +12,7 @@
  * Authenticates with an apiKey via `Authorization: Bearer`, sends documented
  * request fields only (`model`, `messages`, `thinking`, `reasoning_effort`,
  * `tools`, sampling), parses SSE deltas and surfaces BOTH native
- * `tool_calls` and prompt-emulated JSON tool calls. (`@task:T10`)
+ * `tool_calls` and prompt-emulated JSON tool calls. (`@anchor:deepseek-official-routing`)
  *
  * Contract references: Models & Pricing (model ids, context, output cap),
  * Thinking Mode (toggle + effort + reasoning_content round-trip), Chat
@@ -153,13 +153,28 @@ export class DeepSeekProvider implements LLMProvider {
         return await this.errorHandler.handleError(
           async () => {
             // Use structured messages if available, otherwise fall back to flat prompt string.
+            //
+            // `reasoning_content` round-trip: when `tools` is present the API
+            // rejects the request with 400 unless every PRIOR assistant turn
+            // carries back its reasoning. Thinking output for the CURRENT turn
+            // is produced by this request, so it is never echoed here.
+            // (`@anchor:reasoning-round-trip`)
+            const toolsPresent = Array.isArray(request.tools) && request.tools.length > 0;
             let messages = request.messages && request.messages.length > 0
-              ? request.messages.map((msg) => ({
-                  role: msg.role,
-                  content: msg.content,
-                  ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
-                  ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
-                }))
+              ? request.messages.map((msg) => {
+                  const reasoning = (msg as any).reasoning_content ?? (msg as any).reasoning;
+                  const echoReasoning = toolsPresent
+                    && msg.role === 'assistant'
+                    && typeof reasoning === 'string'
+                    && reasoning.length > 0;
+                  return {
+                    role: msg.role,
+                    content: msg.content,
+                    ...(echoReasoning ? { reasoning_content: reasoning } : {}),
+                    ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
+                    ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+                  };
+                })
               : [{ role: 'user', content: request.prompt }];
 
             // Sanitize messages before sending (strip XML/file_action contamination).
@@ -169,7 +184,7 @@ export class DeepSeekProvider implements LLMProvider {
 
             const useStream = (request as any).stream !== undefined ? (request as any).stream : true;
 
-            // Documented request fields only. (@task:T10)
+            // Documented request fields only. (@anchor:deepseek-official-routing)
             const body: any = {
               model: selection.model,
               messages: messages,
@@ -380,11 +395,17 @@ export class DeepSeekProvider implements LLMProvider {
       }
     }
 
-    // Emit final aggregated result (native tool calls + text-emulated ones).
+    // Terminal result: native tool calls + text-emulated ones.
+    //
+    // The final chunk carries the aggregated text and tool calls. It does NOT
+    // repeat `reasoning`: every reasoning delta was already yielded above, and
+    // repeating the whole trace would make callers that concatenate reasoning
+    // chunks see it twice. (`@anchor:reasoning-round-trip`)
     yield this.toResponse(
       fullContent,
       model,
-      fullReasoning,
+      // Reasoning was streamed incrementally — do not re-send it.
+      '',
       usage,
       request,
       Array.from(toolCallAcc.values())
@@ -404,7 +425,7 @@ export class DeepSeekProvider implements LLMProvider {
    * Native `tool_calls` win; text-emulated JSON is the fallback. `reasoning`
    * is surfaced so the caller can round-trip `reasoning_content`, which the
    * API REQUIRES on every assistant turn when `tools` is present (400
-   * otherwise). (`@task:T10`)
+   * otherwise). (`@anchor:deepseek-official-routing`)
    */
   private toResponse(
     text: string,

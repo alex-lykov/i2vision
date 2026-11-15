@@ -11,7 +11,7 @@ export type ThinkingMode = 'none' | 'model' | 'tool';
  * The `id` field must match the model ID sent to the provider/proxy verbatim.
  */
 export interface ModelConfig {
-    /** Real provider model ID, e.g. "deepseek-chat" or "deepseek-reasoner". */
+    /** Real provider model ID, e.g. "deepseek-flash" or "deepseek-v4-pro". */
     id: string;
     /** Human-friendly display name for pickers; not used in requests. */
     label?: string;
@@ -25,7 +25,10 @@ export interface ModelConfig {
 }
 
 const CONFIG_SECTION = 'vscodeAgent';
-const DEFAULT_MODEL_ID = 'deepseek-chat';
+// Must match the first entry of the `vscodeAgent.models` default in
+// package.json, otherwise `activeModel` points at a model that is not
+// declared. (`@anchor:default-model-id`)
+const DEFAULT_MODEL_ID = 'deepseek-flash';
 
 /**
  * Read all declared model configurations from VS Code settings.

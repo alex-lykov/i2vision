@@ -268,6 +268,9 @@ export class ProviderPromptConfigLoader {
         };
 
       case 'deepseek':
+        // Must stay identical to the `deepseek` entry in ProviderPromptConfig.ts
+        // (absolute paths), or prompt behaviour depends on the call path.
+        // (`@anchor:deepseek-prompt-parity`)
         return {
           providerId: 'deepseek',
           baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
@@ -276,7 +279,7 @@ export class ProviderPromptConfigLoader {
   ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
 
   ### NEVER
-  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
+  - **Use relative paths** → **Absolute paths only**
   - **Commit** without being asked
   - **Run tests** unless explicitly asked
   - **Explore beyond 10 calls** without making an edit

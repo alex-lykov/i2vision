@@ -34,7 +34,7 @@ function makeTestConfig(overrides?: Partial<AgentConfig['model']>): AgentConfig 
     templateVariables: { currentFile: '' },
     ruleSetKeys: [],
     model: {
-      id: overrides?.id || 'deepseek-chat',
+      id: overrides?.id || 'deepseek-flash',
       provider: overrides?.provider || 'deepseek',
       contextLength: overrides?.contextLength || 65536,
       maxOutputTokens: overrides?.maxOutputTokens || 4096,
@@ -208,7 +208,7 @@ suite('AgentBridge Smoke Tests', () => {
       const cfg = bridge.getConfig();
       assert.ok(cfg);
       assert.strictEqual(cfg.model.provider, 'deepseek');
-      assert.strictEqual(cfg.model.id, 'deepseek-chat');
+      assert.strictEqual(cfg.model.id, 'deepseek-flash');
     });
 
     test('getState() returns state before initialization', () => {

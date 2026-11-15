@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T10 | Verify DeepSeek provider: model ids and request options | 2026-11-15 | tasks/done/T10-verify-deepseek-provider-models-and-options.md |
 | T9 | Backfill acceptance criteria on pre-gate closed tasks | 2026-11-14 | tasks/done/T9-backfill-acceptance-criteria-on-closed-tasks.md |
 | T7 | Enforce acceptance-criteria gate before task close | 2026-11-14 | tasks/done/T7-enforce-acceptance-criteria-gate.md |
 | T6 | Design & implement Agent Tasks window with live registry | 2026-11-14 | tasks/done/T6-design-implement-agent-tasks-window-with-live-registry.md |
@@ -44,6 +45,7 @@ gantt
     T6 agent tasks     :done, 2026-11-01, 13d
     T7 acceptance gate :done, 2026-11-01, 13d
     T9 backlog backfill :done, 2026-11-14, 1d
+    T10 deepseek api    :done, 2026-11-14, 2d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

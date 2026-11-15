@@ -176,6 +176,9 @@ Call tools using the tool-call protocol described in system instructions.
   },
 
   'deepseek': {
+    // Must stay identical to the `deepseek` case in
+    // ProviderPromptConfigLoader.ts, or prompt behaviour depends on the call
+    // path. (`@anchor:deepseek-prompt-parity`)
     providerId: 'deepseek',
     baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
 You help analyze, design, and implement software systems following formal contract specifications.

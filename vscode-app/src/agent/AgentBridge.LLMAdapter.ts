@@ -59,10 +59,23 @@ export function repairToolMessageOrder(
   const out: LLMMessage[] = messages.slice(0, begin);
   let repaired = 0;
 
+  /**
+   * An assistant turn carrying server-tool calls (e.g. `deepseek_web_search`)
+   * is NOT a function-tool owner: the client never fulfils it, and it must be
+   * echoed back unchanged, so the repair pass must never rewrite it, attach a
+   * `tool` result to it, or drop it as an "unanswered" turn. (`@task:T12`)
+   */
+  const isServerToolTurn = (m: LLMMessage): boolean =>
+    m.role === 'assistant' && Array.isArray((m as any).server_tool_calls)
+    && (m as any).server_tool_calls.length > 0;
+
   /** Nearest assistant turn (scanning backwards) that already carries tool_calls. */
   const nearestAssistantWithToolCalls = (arr: LLMMessage[], from: number): number => {
     for (let k = arr.length - 1; k >= from; k--) {
       if (arr[k].role !== 'assistant') continue;
+      // Server-tool turns are opaque to this repair pass; stop the hunt here so
+      // an orphaned tool message is never grafted onto a search turn.
+      if (isServerToolTurn(arr[k])) return -1;
       if ((arr[k].tool_calls ?? []).length > 0) return k;
       return -1; // a plain assistant turn ends the hunt
     }
@@ -183,6 +196,13 @@ export function repairToolMessageOrder(
     if (msg.role === 'assistant') {
       // A new assistant turn closes the previous one.
       if (ownerIdx >= 0) closeTurn();
+      // Server-tool turns carry API-executed calls + citations that must be
+      // passed back unchanged. They are never a function-tool owner and never
+      // subject to "unanswered call" dropping. (`@task:T12`)
+      if (isServerToolTurn(msg)) {
+        out.push(msg);
+        continue;
+      }
       if ((msg.tool_calls ?? []).length > 0) {
         ownerIdx = out.length;
         answered.clear();

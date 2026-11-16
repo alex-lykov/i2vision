@@ -69,7 +69,7 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
-import {getProviderProfile} from '../providers/ProviderProfile';
+import {getProviderProfile, getSearchBackend} from '../providers/ProviderProfile';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
 export interface ContextProfile {
@@ -457,6 +457,32 @@ export class AgentBridge {
     // rulesResolver will be initialized when ExtensionContext is available
   }
 
+  /**
+   * Collect web sources from a response/turn that used server tools
+   * (`deepseek_web_search` / `deepseek_read_url`). Sources live on
+   * `server_tool_calls[].sources` and, for citations, on `annotations[]`.
+   * Returns a de-duplicated `{title,url,snippet}` list for the search-card
+   * path. (`@task:T12`)
+   */
+  private extractServerToolSources(payload: any): Array<{ title?: string; url?: string; snippet?: string }> {
+    const out: Array<{ title?: string; url?: string; snippet?: string }> = [];
+    const seen = new Set<string>();
+    const push = (url: string | undefined, title?: string, snippet?: string) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      out.push({ url, title, snippet });
+    };
+    for (const call of (payload?.server_tool_calls ?? []) as any[]) {
+      for (const s of (call?.sources ?? []) as any[]) {
+        push(s?.url, s?.title, s?.snippet);
+      }
+    }
+    for (const ann of (payload?.annotations ?? []) as any[]) {
+      push(ann?.url, ann?.title);
+    }
+    return out;
+  }
+
   async initialize(): Promise<void> { 
     this.isInitialized = true;
     this.stateMachine.reset();
@@ -751,8 +777,13 @@ export class AgentBridge {
   private isToolUsable(tool: LLMTool): boolean {
     const name = (tool as any).function?.name ?? (tool as any).name;
     if (name === 'web_search') {
-      return !!this.config.model.searchEnabled
-        && !!getProviderProfile(this.config.model.provider).supportsSearch;
+      // `server-tools` search is API-decided: the model cannot call a
+      // `web_search` function because the request carries no function tools
+      // alongside `deepseek_web_search` (400). Hide the client tool for that
+      // backend; the synthetic card below still renders citations.
+      // (`@task:T12`)
+      const backend = getSearchBackend(getProviderProfile(this.config.model.provider));
+      return !!this.config.model.searchEnabled && backend === 'proxy-sources';
     }
     return true;
   }
@@ -1598,6 +1629,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           if (Array.isArray(plainResponse.sources) && plainResponse.sources.length > 0) {
             searchSources = plainResponse.sources;
           }
+          // Server-tool search (`deepseek_web_search`) surfaces sources on
+          // `server_tool_calls[]` / `annotations[]`, not `sources`. Fold them
+          // into the search-card path. (`@task:T12`)
+          {
+            const stSources = this.extractServerToolSources(plainResponse as any);
+            if (stSources.length > 0) searchSources = stSources;
+          }
           // Carry forward token usage from the response
           if (plainResponse.tokenUsage) {
             this._lastTokenUsage = plainResponse.tokenUsage;
@@ -1722,10 +1760,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // get no synthetic card: emitting one would claim a search that
               // never happened. (`@anchor:server-side-search`)
               if (this.config.model.searchEnabled) {
-                const sources = Array.isArray((chunk as any).sources) ? (chunk as any).sources : [];
+                let sources = Array.isArray((chunk as any).sources) ? (chunk as any).sources : [];
+                // Server-tool search puts sources on `server_tool_calls[]` /
+                // `annotations[]` instead of `sources`. (`@task:T12`)
+                if (sources.length === 0) {
+                  sources = this.extractServerToolSources(chunk as any);
+                }
                 if (sources.length > 0) searchSources = sources;
                 const profile = getProviderProfile(this.config.model.provider);
-                if (!profile.supportsSearch) break;
+                // Search card is shown for both `proxy-sources` and
+                // `server-tools`; `none` gets no card. (`@task:T12`)
+                if (getSearchBackend(profile) === 'none') break;
                 const query = (() => {
                   for (let mi = messages.length - 1; mi >= 0; mi--) {
                     const m: any = messages[mi];

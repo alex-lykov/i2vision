@@ -114,6 +114,23 @@ export class DeepSeekProvider implements LLMProvider {
     });
   }
 
+  /** Server tools the official API exposes for web search. (`@task:T12`) */
+  private static readonly SERVER_TOOLS = ['deepseek_web_search', 'deepseek_read_url'];
+
+  /**
+   * Resolve which server tools a request should declare. A request opts into
+   * server-tool search via `search: true`; an explicit `serverTools` array
+   * overrides the default set. Returns `[]` for non-search turns. (`@task:T12`)
+   */
+  private resolveServerTools(request: LLMRequest): string[] {
+    // `search_enabled` is the wire field the adapter sets; `search` is the
+    // typed alias. Either enables a server-tool (search) turn. (`@task:T12`)
+    const wantSearch = request.search === true || (request as any).search_enabled === true;
+    if (!wantSearch) return [];
+    const declared = (request as any).serverTools;
+    return Array.isArray(declared) && declared.length > 0 ? declared : DeepSeekProvider.SERVER_TOOLS;
+  }
+
   private buildHeaders(): Record<string, string> {
     return {
       'Content-Type': 'application/json',
@@ -165,7 +182,10 @@ export class DeepSeekProvider implements LLMProvider {
             // carries back its reasoning. Thinking output for the CURRENT turn
             // is produced by this request, so it is never echoed here.
             // (`@anchor:reasoning-round-trip`)
-            const toolsPresent = Array.isArray(request.tools) && request.tools.length > 0;
+            // A server-tool (search) turn also implies `tools` is present, so
+            // the reasoning round-trip rule applies to it as well. (`@task:T12`)
+            const searchTurn = request.search === true || (request as any).search_enabled === true;
+            const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
             let messages = request.messages && request.messages.length > 0
               ? request.messages.map((msg) => {
                   const reasoning = (msg as any).reasoning_content ?? (msg as any).reasoning;
@@ -213,14 +233,28 @@ export class DeepSeekProvider implements LLMProvider {
               if (request.topP !== undefined) body.top_p = request.topP;
             }
 
-            // Forward tools if provided (OpenAI-compatible tools parameter).
-            // Note: `tool_choice: required` / named tools are rejected (400) in
-            // thinking mode, so only `auto`/`none` are meaningful there.
-            if (request.tools && request.tools.length > 0) {
-              body.tools = request.tools;
-            }
-            if (request.tool_choice !== undefined) {
-              body.tool_choice = request.tool_choice;
+            // Server-tool (search) turns and function-tool turns are MUTUALLY
+            // EXCLUSIVE: the API rejects a request that mixes
+            // `deepseek_web_search` with function tools (400 tools: other tools
+            // cannot be used together). So a search turn declares ONLY the
+            // server tools and drops function tools + tool_choice entirely; a
+            // function-tool turn never declares server tools. (`@task:T12`)
+            const serverTools = this.resolveServerTools(request);
+            if (serverTools.length > 0) {
+              body.tools = serverTools.map((name) => ({ type: 'server_tool', name }));
+              // tool_choice cannot force a server tool — the model decides —
+              // so it is intentionally NOT sent on a search turn. (`@task:T12`)
+              this.log(`search turn: declaring server tools [${serverTools.join(',')}] (function tools dropped)`);
+            } else {
+              // Forward tools if provided (OpenAI-compatible tools parameter).
+              // Note: `tool_choice: required` / named tools are rejected (400)
+              // in thinking mode, so only `auto`/`none` are meaningful there.
+              if (request.tools && request.tools.length > 0) {
+                body.tools = request.tools;
+              }
+              if (request.tool_choice !== undefined) {
+                body.tool_choice = request.tool_choice;
+              }
             }
 
             // Vision: images travel as content parts; the API has no `vision`
@@ -275,6 +309,8 @@ export class DeepSeekProvider implements LLMProvider {
                 request,
                 message.tool_calls,
                 json.choices?.[0]?.finish_reason,
+                message.server_tool_calls,
+                message.annotations,
               );
             }
 
@@ -316,6 +352,10 @@ export class DeepSeekProvider implements LLMProvider {
     let fullReasoning = '';
     let usage: any = undefined;
     let finishReason: string | undefined;
+    // Server-tool calls + citations streamed by a search turn. Collected in
+    // order and echoed into the terminal response. (`@task:T12`)
+    const serverToolCalls: any[] = [];
+    const annotations: any[] = [];
     // Streamed tool calls arrive as deltas: the first chunk of each call
     // carries id/name, later chunks only append `arguments` fragments.
     const toolCallAcc = new Map<number, { id?: string; name?: string; arguments: string }>();
@@ -372,6 +412,13 @@ export class DeepSeekProvider implements LLMProvider {
           const emitted = consumeDelta(delta);
           if (emitted.text) yield { text: emitted.text, done: false };
           if (emitted.reasoning) yield { reasoning: emitted.reasoning, done: false };
+          // Server-tool events + citations arrive on the delta (search turns).
+          if (Array.isArray(delta?.server_tool_calls)) {
+            serverToolCalls.push(...delta.server_tool_calls);
+          }
+          if (Array.isArray(delta?.annotations)) {
+            annotations.push(...delta.annotations);
+          }
           consumeUsage(chunk);
         } catch (e) {
           // ignore malformed SSE line
@@ -386,9 +433,16 @@ export class DeepSeekProvider implements LLMProvider {
       if (payload && payload !== '[DONE]') {
         try {
           const chunk = JSON.parse(payload);
-          const emitted = consumeDelta(chunk.choices?.[0]?.delta);
+          const finalDelta = chunk.choices?.[0]?.delta;
+          const emitted = consumeDelta(finalDelta);
           if (emitted.text) yield { text: emitted.text, done: false };
           if (emitted.reasoning) yield { reasoning: emitted.reasoning, done: false };
+          if (Array.isArray(finalDelta?.server_tool_calls)) {
+            serverToolCalls.push(...finalDelta.server_tool_calls);
+          }
+          if (Array.isArray(finalDelta?.annotations)) {
+            annotations.push(...finalDelta.annotations);
+          }
           consumeUsage(chunk);
         } catch (e) {
           // ignore
@@ -417,7 +471,33 @@ export class DeepSeekProvider implements LLMProvider {
           function: { name: tc.name as string, arguments: tc.arguments || '{}' },
         })),
       finishReason,
+      serverToolCalls.length > 0 ? serverToolCalls : undefined,
+      annotations.length > 0 ? annotations : undefined,
     );
+  }
+
+  /**
+   * Normalize raw `message.server_tool_calls[]` from the API into the shared
+   * `ServerToolCall` shape. Unknown fields are preserved on `raw` so the exact
+   * record can be echoed back unchanged on the next turn. (`@task:T12`)
+   */
+  private normalizeServerToolCalls(raw: any[]): any[] {
+    return raw.map((call) => {
+      // The API may already return a nested `sources` array or a single
+      // `source`; normalize both to `WebSource[]`.
+      const sources = Array.isArray(call?.sources)
+        ? call.sources
+        : (call?.source ? [call.source] : undefined);
+      return {
+        name: call?.name ?? call?.tool ?? '',
+        id: call?.id,
+        kind: call?.kind ?? call?.action_type,
+        action: call?.action ?? call?.query ?? call?.url,
+        sources,
+        signature: call?.signature,
+        raw: call,
+      };
+    });
   }
 
   /**
@@ -436,6 +516,8 @@ export class DeepSeekProvider implements LLMProvider {
     request: LLMRequest,
     nativeToolCalls?: any[],
     finishReason?: string,
+    serverToolCalls?: any[],
+    annotations?: any[],
   ): LLMResponse {
     const response: LLMResponse = {
       text: text,
@@ -445,6 +527,16 @@ export class DeepSeekProvider implements LLMProvider {
     if (reasoning) response.reasoning = reasoning;
     if (usage) response.usage = usage;
     if (finishReason) response.finish_reason = finishReason;
+
+    // Server-tool records + citation annotations are surfaced so the agent
+    // loop can render the search-card and round-trip them unchanged. Kept
+    // raw + normalized so nothing the API needs is lost. (`@task:T12`)
+    if (Array.isArray(serverToolCalls) && serverToolCalls.length > 0) {
+      response.server_tool_calls = this.normalizeServerToolCalls(serverToolCalls);
+    }
+    if (Array.isArray(annotations) && annotations.length > 0) {
+      response.annotations = annotations;
+    }
 
     if (nativeToolCalls && nativeToolCalls.length > 0) {
       response.tool_calls = nativeToolCalls.map((tc: any, i: number) => ({

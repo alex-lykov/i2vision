@@ -10,7 +10,7 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile, PROVIDER_PROFILES } from '../providers/ProviderProfile';
+import { getProviderProfile, getSearchBackend, PROVIDER_PROFILES } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
@@ -77,7 +77,7 @@ export function buildProviderOptions(selectedProvider: string): string {
 export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean }> {
   const map: Record<string, { thinking: boolean; search: boolean }> = {};
   for (const [id, profile] of Object.entries(PROVIDER_PROFILES)) {
-    map[id] = { thinking: profile.supportsThinking === true, search: profile.supportsSearch === true };
+    map[id] = { thinking: profile.supportsThinking === true, search: getSearchBackend(profile) !== 'none' };
   }
   return map;
 }

@@ -209,21 +209,55 @@ no server-side search, so the model called a no-op tool in a loop.
   during streaming and guards the `done` fallback with
   `_syntheticSearchCardSent`, so a turn never renders two identical cards.
 
-### 9.2 Generic capability gate
+### 9.2 Generic capability gate (backend model, `@task:T12`)
 
-Search support is profile data, not a provider-name branch:
+Search support is profile data, not a provider-name branch. The boolean
+`supportsSearch` is superseded by a declarative backend descriptor on
+`ProviderProfile.search` (`{ backend, serverTools? }`), resolved by
+`getSearchBackend(profile)`:
 
-- `AgentBridge.isToolUsable()` drops `web_search` from the offered tool list
-  unless `model.searchEnabled` is on **and**
-  `getProviderProfile(provider).supportsSearch` is true.
-- The synthetic card on `done` is emitted under the same condition, so a
-  provider without server-side search (official DeepSeek API) never shows a card
-  that claims a search did not happen.
+| backend          | who searches            | client `web_search` tool | request shape                         |
+| ---------------- | ----------------------- | ------------------------ | ------------------------------------- |
+| `proxy-sources`  | the proxy               | offered (model-callable)| function tools + `search_enabled`     |
+| `server-tools`   | the provider's API      | hidden (API-decided)     | `tools:[{type:'server_tool',name}]`, **no** function tools, **no** `tool_choice` |
+| `none`           | nobody                  | hidden                   | unchanged                             |
+
+- `AgentBridge.isToolUsable()` hides the client `web_search` function unless
+  `model.searchEnabled` is on **and** `getSearchBackend(profile) === 'proxy-sources'`.
+  For `server-tools` the model cannot call a function tool on a search turn
+  (the request must not mix `deepseek_web_search` with function tools — 400), so
+  the client tool is hidden and the search is API-decided.
+- The synthetic card on `done` is emitted when search is enabled **and** the
+  backend is not `none` — for both `proxy-sources` and `server-tools`.
+
+#### 9.2.1 Server tools are mutually exclusive with function tools
+
+A `server-tools` turn declares ONLY the server tools and drops function tools
+and `tool_choice` entirely; a function-tool turn never declares server tools.
+The per-request switch currently keys off `search_enabled` (see §6 open
+question 3.2 for where it may move). `tool_choice` is never sent on a search
+turn — the model decides whether to search.
+
+#### 9.2.2 Reply shape + history round-trip
+
+`LLMResponse`/`LLMMessage` gained `server_tool_calls[]`
+(`name/kind/action/sources/signature/raw`) and `annotations[]`. The DeepSeek
+provider parses them from the non-streaming `message` and from streaming
+`delta.server_tool_calls` / `delta.annotations`, folds their `sources` into the
+`searchSources → done.sources` card path via `extractServerToolSources()`, and
+echoes the whole records back **unchanged** on the next turn.
+`repairToolMessageOrder()` treats any assistant turn with `server_tool_calls` as
+opaque: it is never a function-tool owner, never has a `tool` result grafted on,
+and is never dropped as "unanswered" (`@task:T12`).
+
 - The tab's Search toggle stays visible but disabled with the tooltip
   "This provider has no server-side web search, so web_search is not offered for it."
+  (only when `getSearchBackend` is `none`).
 
 ### 9.3 Tests
 
 `src/agent/__tests__/serverSideSearch.test.ts` — `normalizeSearchSources` field
 aliases / wrapper shape / malformed input, and the profile-driven availability
-predicate.
+predicate. `@task:T12` adds a regression test that `repairToolMessageOrder()`
+leaves a `server_tool_calls` assistant turn untouched (no dropped declarations,
+no grafted `tool` result, records echoed verbatim).

@@ -9,6 +9,59 @@
  * Type definitions for LLM providers
  */
 
+/**
+ * A single web source returned by a search backend (proxy `sources` or a
+ * server-tool result). Rendered by the search-card. (`@task:T12`)
+ */
+export interface WebSource {
+  title: string;
+  url: string;
+  /** Short snippet/summary when the backend provides one. */
+  snippet?: string;
+  /** Source site name (e.g. domain) when available. */
+  site?: string;
+}
+
+/**
+ * One server-tool invocation echoed by the provider's API (e.g.
+ * `deepseek_web_search`). The client never executes these; it renders
+ * `sources` and MUST pass the whole record back unchanged on the next turn
+ * so the API can pair it with its result. (`@task:T12`)
+ */
+export interface ServerToolCall {
+  /** Server tool name, e.g. 'deepseek_web_search' | 'deepseek_read_url'. */
+  name: string;
+  /** API-assigned call id used to pair with the result turn. */
+  id?: string;
+  /** 'search' | 'read' | provider-specific action label. */
+  kind?: string;
+  /** The action/query the model issued (search query or URL). */
+  action?: string;
+  /** Sources discovered by this call. */
+  sources?: WebSource[];
+  /** Provider signature that must be echoed back verbatim. */
+  signature?: string;
+  /** Raw provider payload, preserved for exact round-trip. */
+  raw?: any;
+}
+
+/**
+ * A citation annotation linking a span of the assistant answer to a source.
+ * Round-tripped unchanged alongside `server_tool_calls`. (`@task:T12`)
+ */
+export interface MessageAnnotation {
+  /** Index into the assistant text where the citation starts. */
+  start?: number;
+  /** Index into the assistant text where the citation ends. */
+  end?: number;
+  /** The cited URL. */
+  url: string;
+  /** Human-readable title of the cited source. */
+  title?: string;
+  /** Raw provider payload, preserved for exact round-trip. */
+  raw?: any;
+}
+
 export interface LLMMessage {
   role: string;
   content: string;
@@ -27,6 +80,19 @@ export interface LLMMessage {
       arguments: string;
     };
   }[];
+  /**
+   * Server-tool invocations produced by the provider's API (e.g. DeepSeek's
+   * `deepseek_web_search`). Unlike `tool_calls` these are executed server-side;
+   * the client never fulfils them and MUST echo them back unchanged on the
+   * next turn so the API can pair them with their results. (`@task:T12`)
+   */
+  server_tool_calls?: ServerToolCall[];
+  /**
+   * Citation annotations attached to the assistant message (maps a span of the
+   * answer back to a source). Round-tripped unchanged alongside
+   * `server_tool_calls`. (`@task:T12`)
+   */
+  annotations?: MessageAnnotation[];
 }
 
 export type Message =
@@ -76,6 +142,15 @@ export interface LLMResponse {
     completionTokens: number;
     totalTokens?: number;
   };
+  /**
+   * Server-tool invocations the provider executed during this turn
+   * (`deepseek_web_search` / `deepseek_read_url`). Distinct from `tool_calls`:
+   * the agent loop must NOT try to run these — it renders their `sources` and
+   * feeds citations into the search-card path. (`@task:T12`)
+   */
+  server_tool_calls?: ServerToolCall[];
+  /** Citation annotations for the assistant answer. (`@task:T12`) */
+  annotations?: MessageAnnotation[];
   [key: string]: any; // Allow provider-specific response data
 }
 

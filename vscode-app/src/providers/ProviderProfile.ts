@@ -36,6 +36,36 @@ export interface ProviderSessionPolicy {
   resetOnProviderChange: boolean;
 }
 
+/** Which search implementation a provider profile exposes. (`@task:T12`) */
+export type SearchBackendKind = 'proxy-sources' | 'server-tools' | 'none';
+
+/** Server-tool names a provider may declare in `tools`. (`@task:T12`) */
+export type ProviderServerToolName = 'deepseek_web_search' | 'deepseek_read_url';
+
+/**
+ * Declarative search capability. (`@task:T12`)
+ *
+ * - `proxy-sources` — the proxy runs the search and returns `sources` on the
+ *   response (client just renders them).
+ * - `server-tools`  — the provider's API runs its own server tools; the model
+ *   decides when to search and the request must not carry function tools.
+ * - `none`          — the provider cannot search at all; `web_search` is hidden.
+ */
+export interface ProviderSearchConfig {
+  backend: SearchBackendKind;
+  /** Only meaningful when `backend === 'server-tools'`. */
+  serverTools?: ProviderServerToolName[];
+}
+
+/**
+ * Resolve a profile's search backend. `undefined` / legacy `supportsSearch`
+ * fall back to the pre-T12 semantics so old configs keep working. (`@task:T12`)
+ */
+export function getSearchBackend(profile: ProviderProfile): SearchBackendKind {
+  if (profile.search) return profile.search.backend;
+  return profile.supportsSearch ? 'proxy-sources' : 'none';
+}
+
 export interface ProviderProfile {
   id: ProviderId;
   modelDefaults: ProviderModelSettings;
@@ -64,10 +94,18 @@ export interface ProviderProfile {
    */
   supportsThinking?: boolean;
   /**
-   * Providers that accept a server-side web-search toggle request option
-   * (`search_enabled`). The official DeepSeek API has no such flag.
+   * @deprecated Superseded by `search.backend` (`@task:T12`). Kept only for
+   * backward compatibility with older configs and readers; the search
+   * descriptor below is the single source of truth.
    */
   supportsSearch?: boolean;
+  /**
+   * Declarative search capability — which backend satisfies the generic
+   * `web_search` capability for this provider. `undefined` behaves like
+   * `{ backend: 'none' }`. No provider-name branch is needed downstream.
+   * (`@task:T12`)
+   */
+  search?: ProviderSearchConfig;
   /**
    * Transport-level facts the agent loop adapts to (streaming, native tool
    * calls, session state, endpoint paths). `capabilities` below is the single
@@ -137,10 +175,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // of the chosen model, and `deepseek-v4-pro` never supports vision.
     // Kept in sync with DEEPSEEK_MODELS in providers/deepseek/DeepSeekModels.ts.
     models: [...DEEPSEEK_MODELS],
-    // Reasoning depth is a request option (thinking {type}); the official API
-    // has no server-side web-search switch.
+    // Reasoning depth is a request option (thinking {type}). Web search is a
+    // *server tool*: declared in `tools`, executed by the API; the model — not
+    // the client — decides when to use it. (`@task:T12`)
     supportsThinking: true,
     supportsSearch: false,
+    search: { backend: 'server-tools', serverTools: ['deepseek_web_search', 'deepseek_read_url'] },
     maxContextLength: 1000000,
     // Must stay in sync with DeepSeekProvider.getCapabilities(): native
     // tool_calls, structured messages, stateless, `/chat/completions`.
@@ -186,6 +226,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: ['deepseek-v4.1-flash'],
     supportsThinking: true,
     supportsSearch: true,
+    // The proxy executes the search and emits `sources`. (`@task:T12`)
+    search: { backend: 'proxy-sources' },
     maxContextLength: 64000,
     transport: {
       streaming: true,
@@ -226,9 +268,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: '3dllm',
     defaultModel: 'deepseek-chat',
     maxContextLength: 64000,
-    // The proxy takes thinking/search as request options too.
+    // The proxy takes thinking/search as request options too, and executes
+    // the search itself, emitting `sources`. (`@task:T12`)
     supportsThinking: true,
     supportsSearch: true,
+    search: { backend: 'proxy-sources' },
     transport: {
       streaming: true,
       nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt

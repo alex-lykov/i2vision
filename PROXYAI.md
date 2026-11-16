@@ -1,28 +1,39 @@
-# ProxyAI Instructions
+# ProxyAI entry point
 
-Describe goals, conventions, risky areas, and review rules here.
+Single source of truth for this project is `AGENTS.md` (repo root).
+**At the start of every task, read `AGENTS.md` once and follow it.** Do not re-read it unless it changed.
+This file only adds ProxyAI-specific rules; if the two disagree, `AGENTS.md` wins.
 
----
+## Language
+Think and reply in English only. Code, commits and docs in English.
 
-## Agent Session Caching & Workspace Scoping
+## Shell (ProxyAI on Windows)
+- Shell here is cmd.exe: `cd vscode-app && ...`, `findstr`, `dir` work. No PowerShell syntax.
+- Do not use shell to read or search files. Use the Read and Search tools.
+- Shell is for git, build, tests and the canonical checks in `AGENTS.md`.
 
-**Risky area.** The extension keeps three tiers of cache. Only Tier 1/2 are workspace-scoped, and only if `AgentTabManager` is rebuilt per workspace. Tier 3 (proxy sticky session) is keyed by `tabId` and is **not** workspace-scoped.
+## Autonomy (do not stop between steps)
+- Work autonomously until the task is done. Do not wait for "go" or confirmation between steps.
+- Never end a turn with an announcement of the next step ("Now I will update X:"). Either make the tool call in the same turn, or finish with a final summary.
+- Do not narrate before tool calls; one short line at most.
+- Ask the user only when blocked (missing info, destructive action) or after 3 identical failures.
+- At task close, run the Definition of Done from `AGENTS.md` / `tasks/README.md` in one pass, then give a final summary.
 
-| Tier | Location | Scope | Workspace-safe? |
-| :--- | :--- | :--- | :--- |
-| 1. In-memory | `AgentTabManager.tabs`, `currentAgentBridge` (`SearchCache`, `ContextMeter`, `SessionManagerBridge._pendingMessages`) | process lifetime | ⚠️ only if `AgentTabManager` is recreated |
-| 2. Disk | `{workspaceRoot}/.vision-ai/history/{tabId}.json` (`ConversationHistoryManager`) | per workspaceRoot | ⚠️ dir captured once in ctor; `load()` does **not** validate `saved.workspace` |
-| 3. Proxy | `FreeDeepseekAPI` / `WebDeepSeek` sticky session, keyed by `agentId == tabId` | global | ❌ never scoped |
+## Tool use
+- Edit files with the Edit tool. If an edit fails or is a noop, re-read the file before retrying.
+- Batch independent reads. Check `git status` once per task, again only after your own edits.
+- On "go on": continue from the last known state, do not re-verify unchanged state.
+- If a tool call fails twice, change approach and say why.
 
-### Rules
+## Debugging and tests
+- Run a single test file, not the whole suite: `cd vscode-app && node ./node_modules/jest/bin/jest.js <path> --verbose`.
+- Read the failure message and stack first, not the summary line. Red stderr text is not itself an error.
+- One hypothesis at a time: state it, make one change, run once, read the result.
+- Never re-run the same command unless something that can change its output was changed.
+- After 3 runs with the same result, stop adding logs and switch approach: re-read the code, form a new hypothesis, try a different angle. Keep working; ask the user only if you have no hypothesis left.
+- Mark every temporary debug edit with `TMP-DEBUG`. Before finishing: remove all of them,
+  confirm with `git diff --stat`, and list any file you changed outside the task scope.
 
-1. `ConversationHistoryManager` captures `storageDir` from `workspaceRoot` **at construction**. Never reuse a manager instance across a workspace switch — recreate it.
-2. `AgentTabManager.loadConversationData()` **must** reject a saved conversation whose `workspace`/`workspaceRoot` does not match the active workspace; otherwise `history`, `sessionState.visitedPaths`, `sessionState.searchCache`, `resolvedDomain`, `lastTokenUsage`, and `proxySession` leak across projects.
-3. `searchCache` entries carry their own `workspaceRoot` (`AgentSessionState.searchCache[].workspaceRoot`). On restore, filter to the current workspace.
-4. Tier 3 is the dangerous one: resuming a `tabId` in a different workspace will re-attach the LLM to the *other project's* server-side history via `syncSession(tabId)`. `tabId` must therefore encode the workspace (or the proxy session must be explicitly reset on workspace mismatch) before Tier 3 is reused.
-
-### Review checklist for cache changes
-
-- [ ] Does the change touch `loadConversationData`, `ConversationHistoryManager.load/save`, or `syncSession`?
-- [ ] Is the active `workspaceRoot` compared against the value persisted in the conversation / sessionState / searchCache entry?
-- [ ] On mismatch: drop Tier 1 `sessionState`, drop `searchCache` entries with foreign `workspaceRoot`, and **do not** reuse the proxy sticky session.
+## Never
+- `npx tsc` / bare `tsc` (hijacked stubs, prove nothing). Use the local compiler from `AGENTS.md`.
+- Claim a check passed without running it and reading the output.

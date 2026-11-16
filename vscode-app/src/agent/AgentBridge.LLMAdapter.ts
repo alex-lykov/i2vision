@@ -18,7 +18,13 @@
 
 import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegration';
 import {LLMProviderCapabilities} from '../types/provider-types';
-import {getSearchTurnRule, getToolRules, ProviderProfile} from '../providers/ProviderProfile';
+import {
+  getSearchTurnRule,
+  getToolRules,
+  ProviderProfile,
+  stripSearchTurnRule,
+  wrapSearchTurnRule,
+} from '../providers/ProviderProfile';
 import {Diagnostics} from './AgentBridge.Diagnostics';
 import {PromptConfig} from './prompt/PromptConfig';
 import {assemblePrompt, defaultPromptParts} from './prompt/PromptAssembler';
@@ -400,7 +406,12 @@ export class LLMAdapter {
    * on every LLM request. Core rules go to system (or first user), context chunks go
    * to the first user message, and tool protocol is sent only when tools are present.
    */
-  private async prepareMessages(config: LLMAdapterConfig, messages: LLMMessage[], tools: LLMTool[]): Promise<LLMMessage[]> {
+  // Public on purpose: the search-turn injection below lived in this `private`
+  // method, and the shipped `out/agent/AgentBridge.*` build had lost the method
+  // entirely (no prompt assembly in a live session at all). Whatever step
+  // stripped it, a public member cannot be treated as an unused-private-member
+  // candidate. (`@anchor:search-turn-prompt`) (`@task:T12`)
+  async prepareMessages(config: LLMAdapterConfig, messages: LLMMessage[], tools: LLMTool[]): Promise<LLMMessage[]> {
     const promptCfg = config.prompt;
     const modelProfile = config.modelProfiles?.[config.modelId];
     const coreRules = promptCfg?.coreRulesEnabled === false
@@ -410,23 +421,33 @@ export class LLMAdapter {
       ? undefined
       : ([config.projectContext, modelProfile?.projectContextText || promptCfg?.projectContextText].filter(Boolean).join('\n\n') || undefined);
     const toolProtocolEnabled = modelProfile?.toolProtocolEnabled ?? promptCfg?.toolProtocolEnabled;
-    const toolProtocol = toolProtocolEnabled === false
+    // Search turns state the provider's web capability explicitly. Without it
+    // the model reasons from the workspace tool catalog (file / git / terminal /
+    // build) and answers "I have no web access" although the request carries
+    // search. It is injected on EVERY call (not into the one-shot `tool-rules`
+    // part), because a cached system message is frozen for the whole session and
+    // the Search toggle can change between turns. (`@task:T12`)
+    const searchTurnRule = config.providerProfile
+      ? getSearchTurnRule(config.providerProfile, config.searchEnabled)
+      : undefined;
+    let toolProtocol = toolProtocolEnabled === false
       ? ''
       : this.formatToolsForSystemPrompt(tools);
+    if (searchTurnRule && toolProtocol) {
+      // The catalog ends with "do not describe a tool call in prose". On a
+      // search turn the search is decided by the model without a function call
+      // (server-tools) or by the service (proxy-sources), so that sentence is
+      // what made the model refuse to answer at all. Scope it to the listed
+      // function tools. (`@task:T12`)
+      toolProtocol = `${toolProtocol}\n\nThe rule above applies to the function tools listed here. Web search is separate and needs no function call.`;
+    }
     const providerPromptOverrides = config.providerPromptRules?.[config.provider];
     const baseToolRules = providerPromptOverrides?.toolRules
       ?? providerPromptOverrides?.promptRules
       ?? (config.providerProfile
         ? getToolRules(config.providerProfile, tools.length > 0)
         : undefined);
-    // Search turns state the provider's web capability explicitly. Without it
-    // the model reasons from the workspace tool catalog (file / git / terminal /
-    // build) and answers "I have no web access" although the request carries
-    // search. (`@task:T12`)
-    const searchTurnRule = config.providerProfile
-      ? getSearchTurnRule(config.providerProfile, config.searchEnabled)
-      : undefined;
-    const toolRules = [baseToolRules, searchTurnRule].filter(Boolean).join('\n\n') || undefined;
+    const toolRules = baseToolRules || undefined;
     const ctx: PromptContext = {
       userPrompt: config.modelId,
       projectContext,
@@ -502,6 +523,29 @@ export class LLMAdapter {
       this._toolProtocolInjected = true;
       this._injectedParts.add('tool-protocol');
       this._injectedParts.add('project-context');
+    }
+
+    // Inject the search-turn capability block (dynamic) — every call, so the
+    // Search toggle works mid-session. Any previous copy is stripped first, so
+    // the block never accumulates and never survives a Search-off turn.
+    // (`@task:T12`)
+    if (searchTurnRule) {
+      const searchBlock = wrapSearchTurnRule(searchTurnRule);
+      const systemIdx = trimmedMessages.findIndex(m => m.role === 'system');
+      if (systemIdx >= 0) {
+        const cleaned = stripSearchTurnRule(trimmedMessages[systemIdx].content);
+        trimmedMessages[systemIdx] = { ...trimmedMessages[systemIdx], content: `${cleaned}\n\n${searchBlock}` };
+      } else {
+        trimmedMessages.unshift({ role: 'system', content: searchBlock });
+      }
+    } else {
+      for (let i = 0; i < trimmedMessages.length; i++) {
+        if (trimmedMessages[i].role !== 'system') continue;
+        const cleaned = stripSearchTurnRule(trimmedMessages[i].content);
+        if (cleaned !== trimmedMessages[i].content) {
+          trimmedMessages[i] = { ...trimmedMessages[i], content: cleaned };
+        }
+      }
     }
 
     // Inject state-guidance (dynamic) — every call, appended to system message.
@@ -688,7 +732,10 @@ export class LLMAdapter {
     let text = '## AVAILABLE TOOLS (JSON format)\n';
     text += 'Output ONLY: {"name":"tool_name","arguments":{"param":"value"}}\n\n';
     text += '## TOOL CALL FORMAT (STRICT)\n';
-    text += 'Emit exactly ONE JSON object per tool call. No prose, no code fences, no XML/DSML tags.\n';
+    // "Output ONLY" / "No prose" is what stopped a web-fact answer on a search
+    // turn from being written at all (the model decided it had no legal way to
+    // continue). Keep the JSON shape, drop the absolute wording. (`@task:T12`)
+    text += 'When you call one of these tools, emit exactly ONE JSON object per tool call. No prose, no code fences, no XML/DSML tags.\n';
     text += 'CORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\n';
     text += 'INCORRECT: never use DSML/XML tags around tool calls\n';
     text += 'INCORRECT: {"name":"run_terminal","arguments":{}}  (never emit empty arguments)\n';

@@ -219,7 +219,7 @@ Search support is profile data, not a provider-name branch. The boolean
 | backend          | who searches            | client `web_search` tool | request shape                         |
 | ---------------- | ----------------------- | ------------------------ | ------------------------------------- |
 | `proxy-sources`  | the proxy               | never offered            | function tools + `search_enabled: true` + `search: true` |
-| `server-tools`   | the provider's API      | never offered            | `tools:[{type:'server_tool',name}]`, **no** function tools, **no** `tool_choice` |
+| `server-tools`   | the provider's API      | never offered            | `tools:[{type:'deepseek_web_search'}]`, **no** function tools, **no** `tool_choice` |
 | `none`           | nobody                  | never offered            | search toggle not forwarded           |
 
 - The search shape is composed **once**, in `CLI.callLLM`, from the provider
@@ -265,6 +265,39 @@ and is never dropped as "unanswered" (`@task:T12`).
   "This provider has no server-side web search, so web_search is not offered for it."
   (only when `getSearchBackend` is `none`).
 
+#### 9.2.3 The model must be told the capability exists
+
+A declared server tool is invisible in the function-tool catalog, and the
+workspace tool rules say "use only tools that are currently available", so a
+search turn used to answer "none of my tools can fetch the weather". The prompt
+now carries a capability block on **every search turn**:
+
+- `SEARCH_TURN_RULES[backend]` (or the profile's `search.systemRule`) is a
+  positive instruction — web access is on, do not answer "I have no web access",
+  do not defer to the user, search and cite; thinking on = deep thinking search,
+  thinking off = plain web search.
+- `LLMAdapter.prepareMessages()` injects it as a delimited block
+  (`<!-- i2vision:search-turn:begin/end -->`) appended to the system message on
+  each call. Because the cached system message is frozen for a session, the
+  block is **not** put in the one-shot `tool-rules` part: it is re-injected
+  every turn and stripped again when Search is turned off, so a mid-session
+  toggle both adds and removes it (`stripSearchTurnRule()` is idempotent).
+- A `none` backend never gets the block, so a provider without search never
+  claims web access.
+- The block is deliberately phrased as *already enabled* ("searching needs no
+  function call from you and no confirmation from the user"), never as "the
+  tool exists but you must not emit it": a thinking-on live run quoted the
+  latter and concluded there was "no mechanism to emit search calls". On a
+  search turn the strict catalog line is also scoped ("when you call one of
+  these tools …"), with "Web search is separate and needs no function call".
+- A direct-API probe pinned the behaviour: with only the rule the model runs
+  deep thinking search (5–6 calls, 14–32 sources); with only the workspace
+  catalog it answers "I don't have a weather tool" and never searches.
+- `prepareMessages()` in `AgentBridge.LLMAdapter` is **public** on purpose: the
+  shipped `out/agent/AgentBridge.*` build had lost the method (and this whole
+  block), so live sessions ran without it. A public member cannot be treated as
+  an unused-private-member candidate by a bundler.
+
 ### 9.3 Tests
 
 `src/agent/__tests__/serverSideSearch.test.ts` — `normalizeSearchSources` field
@@ -272,3 +305,7 @@ aliases / wrapper shape / malformed input, and the profile-driven availability
 predicate. `@task:T12` adds a regression test that `repairToolMessageOrder()`
 leaves a `server_tool_calls` assistant turn untouched (no dropped declarations,
 no grafted `tool` result, records echoed verbatim).
+`src/agent/__tests__/searchRequestComposition.test.ts` pins the request shape per
+backend and the capability block: present for `server-tools` and
+`proxy-sources`, absent for `none`, exactly once per call, and removed after
+Search is turned off.

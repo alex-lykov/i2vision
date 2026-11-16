@@ -69,21 +69,30 @@ export interface ProviderSearchConfig {
  * backends: on `proxy-sources` the provider searches for the answer itself, on
  * `server-tools` the model's own search tool runs on the API side. Either way
  * the model must not answer "I have no web access".
+ *
+ * Phrasing matters: the workspace tool rules say "use only tools that are
+ * currently available", and that sentence is what made a search turn answer
+ * "none of the tools in this workspace can fetch it". The rule therefore
+ * positively instructs the model to answer web-fact questions itself instead of
+ * deferring to the user. (`@task:T12`)
  */
 export const SEARCH_TURN_RULES: Record<Exclude<SearchBackendKind, 'none'>, string> = {
   'server-tools':
-    'Web access is available on this turn through the provider\'s own tools ' +
-    '(`deepseek_web_search`, `deepseek_read_url`). They are not in the workspace ' +
-    'tool list and you must not emit them as function calls — the service runs them. ' +
-    'For anything that depends on current facts (weather, prices, news, releases, ' +
-    'documentation changes), rely on that search instead of answering "I have no ' +
-    'web access". Cite the URLs you used.',
+    'WEB SEARCH IS ON for this turn. The service has already enabled web search ' +
+    '(`deepseek_web_search`, `deepseek_read_url`) for this request: searching needs ' +
+    'no function call from you and no confirmation from the user, and the service ' +
+    'decides when it runs. So when the question depends on current facts ' +
+    '(weather, prices, news, releases, documentation changes), answer it — never ' +
+    'reply that you have no web access and never tell the user to check a site ' +
+    'themselves. Thinking is enabled this turn, so search runs as deep thinking ' +
+    'search over several steps; state what you searched for and cite the URLs.',
   'proxy-sources':
-    'Web access is available on this turn: the provider performs the search ' +
-    'server-side and returns the findings with the answer. For anything that ' +
-    'depends on current facts (weather, prices, news, releases, documentation ' +
-    'changes), answer from that search instead of claiming you have no web ' +
-    'access, and do not call a `web_search` function.',
+    'WEB SEARCH IS ON for this turn: the service runs the search for this request ' +
+    'and returns the findings with the answer — it needs no function call from you ' +
+    'and no confirmation from the user. When the question depends on current ' +
+    'facts (weather, prices, news, releases, documentation changes), answer it ' +
+    'from that search; never reply that you have no web access and never tell the ' +
+    'user to check a site themselves.',
 };
 
 /**
@@ -379,4 +388,28 @@ export function getSearchTurnRule(profile: ProviderProfile, searchEnabled: boole
   const search = profile.search;
   if (!search || search.backend === 'none') return undefined;
   return search.systemRule ?? SEARCH_TURN_RULES[search.backend];
+}
+
+/** Stable marker around the search-turn rule so re-injection can replace it. */
+export const SEARCH_TURN_RULE_BEGIN = '<!-- i2vision:search-turn:begin -->';
+export const SEARCH_TURN_RULE_END = '<!-- i2vision:search-turn:end -->';
+
+/** Wrap a search-turn rule in the replaceable block delimiters. */
+export function wrapSearchTurnRule(rule: string): string {
+  return `${SEARCH_TURN_RULE_BEGIN}\n${rule}\n${SEARCH_TURN_RULE_END}`;
+}
+
+/**
+ * Remove a previously injected search-turn block, if any. Returns the input
+ * unchanged when the block is absent. Idempotent, so callers can strip before
+ * deciding whether the current turn still needs it. (`@task:T12`)
+ */
+export function stripSearchTurnRule(text: string): string {
+  const begin = text.indexOf(SEARCH_TURN_RULE_BEGIN);
+  if (begin < 0) return text;
+  const end = text.indexOf(SEARCH_TURN_RULE_END, begin);
+  const tail = end < 0 ? '' : text.slice(end + SEARCH_TURN_RULE_END.length);
+  const head = text.slice(0, begin).trimEnd();
+  const rest = tail.replace(/^\s*\n/, '').trim();
+  return [head, rest].filter(Boolean).join('\n\n');
 }

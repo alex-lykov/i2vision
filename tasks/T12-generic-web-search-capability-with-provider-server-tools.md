@@ -4,7 +4,7 @@ title: "Generic web-search capability with provider server tools"
 type: feat
 status: pending
 priority: P1
-progress: 0
+progress: 82
 docs:
   - README.md#configuration
   - architecture/tool-system.md#search-tools
@@ -151,6 +151,19 @@ existing search card.
       `tool_calls` and must not be treated as such.
 - [ ] 2.6 Guard: `repairToolMessageOrder()` must leave assistant messages that
       carry `server_tool_calls` alone (add a regression test).
+- [ ] 2.7 **Stream terminal contract (Live run 3).** A reasoning-only search
+      turn yields no answer text and no terminal signal: the final
+      `toResponse(...)` has `text=''`, no `reasoning`, and no `done` flag, so
+      `AgentBridge` never sees text for that turn and never enters its
+      search-card/`done` branch. Decide the shape (text from `content` only;
+      reasoning stays on the reasoning channel; terminal chunk must be
+      distinguishable as terminal) and add a regression test on the
+      reasoning-only fixture.
+- [ ] 2.8 Verify the documented `thinking` request field. We send
+      `thinking: { type: 'enabled' | 'disabled' }` unconditionally
+      (`@anchor:thinking-flag`); the contract recorded here is a marker plus
+      `reasoning_effort`. Capture one outgoing body or re-read the docs before
+      changing anything — AC4 depends on it.
 
 ### Phase 3 — agent loop routing
 
@@ -171,6 +184,18 @@ existing search card.
       `done.sources` → search-card path; one card per turn, no duplicates.
 - [ ] 3.4 Confirm `thinking` on/off maps to deep-thinking-search / web-search
       and that the UI toggle text reflects it.
+      The search-turn rule now states both modes to the model (thinking on =
+      deep thinking search, thinking off = plain web search); the runtime half
+      is still open.
+      Live run 3: thinking on and off behaved identically (no search either
+      way) and the toggle did reproject on the wire
+      (`callAPI START thinking=false` after `change_thinking`). Suspect the
+      `thinking: {type}` object we send; not proven yet.
+- [ ] 3.5 The model must be told the capability exists before it will use it:
+      capability block injected on every search turn and stripped on Search-off
+      turns (see Log 2026-11-16 "Live run 2"). Runtime confirmation still open.
+      Live run 3: injection confirmed in the request on every call and the
+      model now repeats the rule back — but still emits `server_tool_calls=0`.
 
 ### Phase 4 — generic backend registry
 
@@ -221,19 +246,28 @@ existing search card.
       the Search switch and the request shape carry the capability instead
       (evidence: `providerList.test.ts` toggle-flag test; request composition
       test). Runtime evidence still pending.
-- [x] AC3 — With `provider=deepseek` and Search on, a request declares
+- [ ] AC3 — With `provider=deepseek` and Search on, a request declares
       `deepseek_web_search` and contains **no** function tools, and returns
       citations (evidence: request log + search card with ≥1 source).
       Request half pinned by `DeepSeekProvider.test.ts` ("declares only the
       server tools and drops function tools + tool_choice") and
-      `searchRequestComposition.test.ts`; the live citation card is still
-      pending a proxy/API run.
+      `searchRequestComposition.test.ts`; **now also live** (Live run 3:
+      `[LLM SUCCESS] Streaming generator received in 452ms`, no 422).
+      Citation half still pending: the API executed no search
+      (`server_tool_calls=0`) and the DeepSeek stream never reaches a `done`
+      chunk, so a card cannot render yet.
 - [ ] AC4 — Search on `provider=deepseek` with thinking on/off selects
       deep-thinking-search / web-search respectively (evidence: unit test on the
       request builder + runtime log line).
+      Live run 3: both modes produced an identical no-search turn; the builder
+      log line (`callAPI START … thinking=`) exists but the API effect is
+      unproven — suspect the `thinking: {type}` request shape.
 - [ ] AC5 — Citations reach the tab through the single `searchSources` →
       `done.sources` path and render exactly one card per turn (evidence:
       `serverSideSearch.test.ts` extended; runtime screenshot/log).
+      Live run 3: the `done` chunk is never produced on the DeepSeek streaming
+      path (the terminal response carries no `done` flag), so this path is not
+      exercised by the official provider at all yet.
 - [ ] AC6 — A follow-up turn passes `server_tool_calls` back unchanged and
       `repairToolMessageOrder()` does not rewrite such messages (evidence:
       `toolMessageOrder.test.ts` new case).
@@ -371,6 +405,112 @@ Two defects, both from real runs against `api.deepseek.com`
 
    Not done in this pass because it changes prompt behaviour for every
    provider, not just `deepseek`.
+
+### [2026-11-16] — Live run 2: capability block injected, model still declines
+
+- Live log (`provider=deepseek`, `model=deepseek-flash`, thinking **off**,
+  Search **on**): the request was accepted and declared only the server tools
+  (`search turn: declaring server tools … (function tools dropped)`), but the
+  reply was text-only, 0 tool calls, and literally said *"I don't have a
+  weather-specific tool, but web search is available on this turn … I can't
+  reliably state live numbers without seeing the search result come back"*,
+  ending in `Turn ended: awaiting user input (question detected)`.
+- So the prompt side of the diagnosis is confirmed: the model now **knows** the
+  capability exists (it repeats the wording back), but it treats it as
+  something that would happen *to* the conversation rather than something it
+  can trigger. `server_tool_calls=0` means the API decided not to take the
+  search branch, i.e. the model chose not to search.
+- Also found: the rule was merged into the one-shot `tool-rules` part, so it
+  lived only in a cached system message — turning Search on mid-session (the
+  exact flow above) could never add it, and turning it off never removed it.
+- Fix this pass:
+  - rule reworded as an imperative capability ("WEB ACCESS IS ON for this
+    turn … DO NOT answer that you have no web access and DO NOT ask the user to
+    look it up … thinking on = deep thinking search, thinking off = plain web
+    search — both are available, so just try") for both backends;
+  - injected as a delimited dynamic block on **every** call
+    (`wrapSearchTurnRule` / `stripSearchTurnRule`, markers
+    `<!-- i2vision:search-turn:begin/end -->`), strip-then-add so it never
+    duplicates and disappears on a Search-off turn;
+  - tests: `searchRequestComposition.test.ts` +5 (presence per backend, absent
+    for `none`, one copy per call, stripped after Search off, idempotent strip).
+- Still open (runtime only): whether the model now actually emits
+  `server_tool_calls` — needs a live run; AC4's runtime line and AC3's
+  citation card likewise.
+
+### [2026-11-16] — Live run 3: the search turn never reached the API; the answer only existed as reasoning
+
+Provider `deepseek` / `deepseek-flash`. First call thinking **on**, then the log
+is followed by `change_thinking` → `thinking=false` and a second turn thinking
+**off**. Both turns behaved the same, and neither one produced a text stream.
+
+What the log proves (as opposed to what it suggests):
+
+1. **The search-turn capability block is in every request.** `prepareMessages`
+   runs on every call with `includedParts=[core-rules,project-context,tool-protocol]`
+   and the dynamic block is appended after that (`AgentBridge.LLMAdapter.ts:528`).
+   Its absence from `includedParts` is expected, not a defect.
+2. **The server-tool request shape is accepted.** The first call logged
+   `[LLM SUCCESS] Streaming generator received in 452ms` — fast, no 422/400/retry.
+   The second, thinking-off call logged
+   `[DeepSeek] search turn: declaring server tools [deepseek_web_search,deepseek_read_url] (function tools dropped)`.
+   So the Phase-2 request half (2.1/3.2) is confirmed against the real API.
+   Caveat for reproduction: the success line carries no `model`/`thinking`, so a
+   run cannot be attributed to a thinking mode from the log alone — the second
+   turn's `callAPI START thinking=false` is the only explicit evidence.
+3. **`isAsyncGenerator=true ctor= keys=` is normal.** An async generator has an
+   empty prototype chain name and no own enumerable keys
+   (`AgentBridge.ts:1634`). This is NOT a failed check.
+4. **No turn produced any text channel.** For the thinking-on turn the first five
+   stream chunks were `keys=reasoning,done` only (`textLen=0 toolCalls=0`).
+   `turn-end` reported `reasoningLen=881 textLen=2906 tools=0` — i.e. the whole
+   visible answer arrived on the **reasoning** channel. Thinking-off replay:
+   `reasoningLen=0 textLen=3895` via `[chunk] type=text`, and
+   `Turn ended: completion detected (0 explorations, 0 actions)`.
+5. **No search happened.** `server_tool_calls=0` for both turns; no search card,
+   `tools=0`. This matches Live run 2: the model *quotes the rule back* ("web
+   search is enabled for this turn", "FINAL ANSWER: I wasn't able to pull a live
+   reading") and still does not trigger a search.
+6. **Suspected API-contract mismatch (would explain point 5).** We send
+   `thinking: {type: 'enabled' | 'disabled'}` unconditionally
+   (`DeepSeekProvider.ts:230`, `@anchor:thinking-flag`). The documented contract
+   this task records is `thinking` as a marker with `reasoning_effort` tuning the
+   effort (and search mode: thinking on = deep thinking search, thinking off =
+   web search) — an object shape is not the documented form. If the API ignores
+   the malformed field, every turn runs in its default mode regardless of the
+   toggle, which is exactly what AC4 must detect. Not yet proven; needs one
+   request-body capture or a docs re-read before changing it.
+7. **NEW BLOCKING DEFECT — the visible answer is produced from reasoning text,
+   and the provider drops it.** Reproduced in isolation with a temporary probe
+   (since deleted):
+
+   | stream                      | streamed text | terminal `text` | terminal `reasoning` | terminal `done` |
+   |---|---|---|---|---|
+   | reasoning-only, `finish_reason=stop` | `""` | `""` | `undefined` | `undefined` |
+
+   The probe fed word-sized `reasoning_content` deltas ending in
+   `FINAL ANSWER: …` (the live shape) through `DeepSeekProvider.streamResponse`.
+   Causes, each a separate bug:
+   - `DeepSeekProvider.ts:475` passes `''` for reasoning into `toResponse`, so
+     the terminal chunk cannot carry it;
+   - `AgentBridge.ts:1714` appends only `chunk.text` to `responseText`, so
+     reasoning never becomes the answer, yet `turn-end` shows `textLen=2906`,
+     which means `AgentTabManager.responseText` (`AgentTabManager.ts:642`) was
+     filled from something that never came out of the provider stream;
+   - the terminal object has no `done: true`, so `chunk.done`'s search-card +
+     `break` branch (`AgentBridge.ts:1783`) never runs on the DeepSeek path —
+     this is why a server-tool turn could never render a card even if it had
+     citations.
+   - Not claimed: the exact path by which reasoning text reached
+     `AgentTabManager.responseText`. The probe proves the provider cannot supply
+     it; the remaining step is an AgentBridge `[chunk] type=text` trail with
+     source tags. Do not redesign the stream contract before that trail exists.
+
+Open items after this run: 2.2–2.6, 3.4, 3.5, 4.1, 4.3, 5.4, AC2–AC6. New
+follow-ups from this log: fix the terminal `done`/`reasoning`/text contract for
+reasoning-only search turns, then re-read the documented `thinking` field and
+capture one request body. Checks this pass: affected 4 suites 44/44 passed,
+`tsc --noEmit -p ./` exit 0 (T12 file edit only; no source change).
 
 ## Definition of Done
 

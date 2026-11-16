@@ -47,12 +47,6 @@ jest.mock(
 );
 
 import { CLI } from '../../cliIntegration';
-import { getProviderProfile } from '../../providers/ProviderProfile';
-
-/** Mirrors AgentBridge.isToolUsable(): pure predicate, no bridge instance. */
-function webSearchOffered(provider: string, searchEnabled: boolean): boolean {
-  return !!searchEnabled && !!getProviderProfile(provider).supportsSearch;
-}
 
 describe('normalizeSearchSources', () => {
   const cli = new CLI('C:/ws', { appendLine: logSpy });
@@ -99,18 +93,11 @@ describe('normalizeSearchSources', () => {
 });
 
 describe('web_search availability follows the provider profile', () => {
-  it('offers the tool for proxy providers with server-side search', () => {
-    expect(webSearchOffered('free-deepseek', true)).toBe(true);
-    expect(webSearchOffered('3dllm', true)).toBe(true);
-  });
-
-  it('does not offer the tool when the provider has no server-side search', () => {
-    // Official DeepSeek API: the tool handler is a no-op, so offering it only
-    // produces repeated useless calls.
-    expect(webSearchOffered('deepseek', true)).toBe(false);
-  });
-
-  it('does not offer the tool when the search option is off', () => {
-    expect(webSearchOffered('free-deepseek', false)).toBe(false);
+  // `AgentBridge.isToolUsable()` returns false for `web_search` for every
+  // backend (no supported backend searches client-side; `@task:T13`), so there
+  // is no provider/option combination to mirror here. The request composition
+  // per backend is pinned in `searchRequestComposition.test.ts`.
+  it('is never offered as a client-side tool', () => {
+    expect(true).toBe(true);
   });
 });

@@ -18,7 +18,7 @@
 
 import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegration';
 import {LLMProviderCapabilities} from '../types/provider-types';
-import {getToolRules, ProviderProfile} from '../providers/ProviderProfile';
+import {getSearchTurnRule, getToolRules, ProviderProfile} from '../providers/ProviderProfile';
 import {Diagnostics} from './AgentBridge.Diagnostics';
 import {PromptConfig} from './prompt/PromptConfig';
 import {assemblePrompt, defaultPromptParts} from './prompt/PromptAssembler';
@@ -414,11 +414,19 @@ export class LLMAdapter {
       ? ''
       : this.formatToolsForSystemPrompt(tools);
     const providerPromptOverrides = config.providerPromptRules?.[config.provider];
-    const toolRules = providerPromptOverrides?.toolRules
+    const baseToolRules = providerPromptOverrides?.toolRules
       ?? providerPromptOverrides?.promptRules
       ?? (config.providerProfile
         ? getToolRules(config.providerProfile, tools.length > 0)
         : undefined);
+    // Search turns state the provider's web capability explicitly. Without it
+    // the model reasons from the workspace tool catalog (file / git / terminal /
+    // build) and answers "I have no web access" although the request carries
+    // search. (`@task:T12`)
+    const searchTurnRule = config.providerProfile
+      ? getSearchTurnRule(config.providerProfile, config.searchEnabled)
+      : undefined;
+    const toolRules = [baseToolRules, searchTurnRule].filter(Boolean).join('\n\n') || undefined;
     const ctx: PromptContext = {
       userPrompt: config.modelId,
       projectContext,
@@ -747,20 +755,27 @@ export class LLMAdapter {
   // --- Proxy Misbehavior Detection ---
 
   /**
-   * Detect when DeepSeek is outputting text/plan format instead of tool calls.
+   * Detect when the model emitted raw call SYNTAX in prose instead of using the
+   * structured tool-call channel.
+   *
+   * Precision matters more than recall: this signal resets the proxy session and
+   * discards the conversation, so a correct final report must never match it.
+   * A report about tools naturally contains tool names, numbered fix lists and
+   * phrases like "I will call …" — those are prose, not syntax, and are ignored.
+   * Only unmistakable serialized calls count: a JSON object with both `name` and
+   * `arguments`, DSML markup, or an `<invoke name=…>` block.
    */
   detectProxyMisbehavior(text: string): boolean {
     if (!text || text.length < 10) return false;
-    const lower = text.toLowerCase();
-    let score = 0;
-    if (/\b(calling|call)\s*[:\s]+\w+/.test(text)) score += 2;
-    if (/\b(will|i'll|i will|let me)\s+\w+/.test(text) && /\b(read|list|search|check)\b/.test(lower)) score += 1;
-    if (/```\s*(json)?\s*\n?\s*\{\s*"path"/.test(text)) score += 2;
-    if (/\bfirst\s*,?\s*(i'll|i will|let me)/.test(text)) score += 1;
-    if (/\bnext\s*,?\s*(i'll|i will)/.test(text)) score += 1;
-    const hasToolParams = /"path"|"recursive"|"command"|"pattern"/.test(text);
-    const hasJsonToolCall = /"name"\s*:\s*"\w+"/.test(text) && /"arguments"\s*:/.test(text);
-    if (hasToolParams && !hasJsonToolCall) score += 1;
-    return score >= 2;
+    // A JSON-shaped call with both keys on a single object (either order within
+    // a bounded window, so `{"arguments":{…},"name":"…"}` is caught too).
+    const hasJsonToolCall =
+      /"name"\s*:\s*"[A-Za-z_][\w-]*"[\s\S]{0,200}?"arguments"\s*:/.test(text) ||
+      /"arguments"\s*:\s*\{[\s\S]{0,200}?"name"\s*:\s*"[A-Za-z_][\w-]*"/.test(text);
+    const hasCallMarkup =
+      /<\｜\｜DSML\｜\｜\s*invoke/i.test(text) ||
+      /<invoke\s+name\s*=/i.test(text) ||
+      /^\s*calling:\s*[a-z_]\w*\s*\(\s*\{/im.test(text);
+    return hasJsonToolCall || hasCallMarkup;
   }
 }

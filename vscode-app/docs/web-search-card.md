@@ -218,17 +218,28 @@ Search support is profile data, not a provider-name branch. The boolean
 
 | backend          | who searches            | client `web_search` tool | request shape                         |
 | ---------------- | ----------------------- | ------------------------ | ------------------------------------- |
-| `proxy-sources`  | the proxy               | offered (model-callable)| function tools + `search_enabled`     |
-| `server-tools`   | the provider's API      | hidden (API-decided)     | `tools:[{type:'server_tool',name}]`, **no** function tools, **no** `tool_choice` |
-| `none`           | nobody                  | hidden                   | unchanged                             |
+| `proxy-sources`  | the proxy               | never offered            | function tools + `search_enabled: true` + `search: true` |
+| `server-tools`   | the provider's API      | never offered            | `tools:[{type:'server_tool',name}]`, **no** function tools, **no** `tool_choice` |
+| `none`           | nobody                  | never offered            | search toggle not forwarded           |
 
-- `AgentBridge.isToolUsable()` hides the client `web_search` function unless
-  `model.searchEnabled` is on **and** `getSearchBackend(profile) === 'proxy-sources'`.
-  For `server-tools` the model cannot call a function tool on a search turn
-  (the request must not mix `deepseek_web_search` with function tools — 400), so
-  the client tool is hidden and the search is API-decided.
+- The search shape is composed **once**, in `CLI.callLLM`, from the provider
+  profile (`getSearchBackend()` → `search.serverTools`) — not by a provider-name
+  branch. Both backends therefore satisfy the same generic `web_search`
+  capability: `search: true` marks a search turn for either, and
+  `serverTools` is attached only for `server-tools`. A `none` backend gets
+  `search_enabled: false` whatever the toggle says, with a log line saying why.
+  (`@anchor:server-side-search`) (`@task:T12`)
+- The client `web_search` function is **never** offered
+  (`AgentBridge.isToolUsable()` returns `false` for it unconditionally,
+  `@task:T13`): proxy search is performed by the proxy and only baked into the
+  answer text, and a server-tools turn may not carry function tools (400). The
+  registry entry stays so the capability model has a declared tool and the card
+  can render.
 - The synthetic card on `done` is emitted when search is enabled **and** the
-  backend is not `none` — for both `proxy-sources` and `server-tools`.
+  backend is not `none` — for `proxy-sources` always (with a truthful
+  "no structured citations" fallback), for `server-tools` only when real
+  citations were returned, because there the search is API-decided and an empty
+  card would claim a search that never happened.
 
 #### 9.2.1 Server tools are mutually exclusive with function tools
 

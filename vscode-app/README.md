@@ -200,10 +200,23 @@ selector — is generated from one inventory (`PROVIDER_PROFILES`), so a provide
 that is configured in an agent YAML is always selectable, and agents are
 labelled `<Layer> Agent (<provider> <model>)`.
 
-The **Thinking** and **Search** switches follow the selected provider
-(`supportsThinking` / `supportsSearch` in the profile). Switching to a provider
-that has no server-side web search shows the Search switch greyed out with an
-explanation — search is then available to the model as the `web_search` tool.
+The **Thinking** and **Search** switches follow the selected provider's profile
+(`supportsThinking` and `getSearchBackend(profile) !== 'none'`). Web search is
+one capability with two backends, selected by the profile and composed once in
+`CLI.callLLM`:
+
+- `proxy-sources` (`free-deepseek`, `3dllm`) — the proxy runs the search and
+  bakes the result into the answer text; the request carries
+  `search_enabled: true`.
+- `server-tools` (`deepseek`) — the API declares and runs
+  `deepseek_web_search` / `deepseek_read_url`; a search turn declares only those
+  server tools (function tools are dropped for that turn, as the API rejects
+  mixing them).
+
+In both cases the client-side `web_search` function is **not** offered to the
+model — it has no client backend to run, so calling it could only return a dead
+end. Switching to a provider with no search backend (`none`) greys the Search
+switch out with an explanation, and the toggle is then ignored.
 Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
 them under the tab's Model selector; fixed-list providers (`mistral`,
 `deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.

@@ -1108,7 +1108,7 @@ function toggleHistorySidebar() {
       applyToggleSupport('thinkingToggleGroup', thinkingToggle, toggles.thinking,
         'Extended reasoning for this provider');
       applyToggleSupport('searchToggleGroup', searchToggle, toggles.search,
-        'This provider has no server-side web search, so web_search is not offered for it.');
+        'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
 
       modelSelect.innerHTML = '';
       if (models && models.length > 0) {

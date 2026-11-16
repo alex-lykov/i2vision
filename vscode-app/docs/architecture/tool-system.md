@@ -172,14 +172,25 @@ type ToolFilter = 'all' | 'fix_only' | 'read_only' | 'action_only'
 
 | Tool | Description | Parameters | Layer |
 |------|-------------|------------|-------|
-| `web_search` | Web search (performed server-side by the proxy) | `query: string` | All |
+| `web_search` | Web search capability (executed by the provider, never client-side) | `query: string` | All |
 
-`web_search` is conditional, not unconditional: `AgentBridge.isToolUsable()`
-drops it unless the search option is enabled **and**
-`getProviderProfile(provider).supportsSearch` is true, because the client
-handler is a no-op and only proxy providers (free-deepseek, 3dllm) run the
-search. Citations arrive as `sources` on the stream and are rendered as a search
-card — see [`docs/web-search-card.md`](../web-search-card.md).
+`web_search` is **declared** (registry entry, card metadata) but **never
+offered** to the model: `AgentBridge.isToolUsable()` returns `false` for it, and
+its handler returns an explicit `NO_RESULTS:` marker instead of a fake success,
+because no supported backend runs search client-side. The search itself is
+provider-profile data — `getSearchBackend(profile)`:
+
+- `proxy-sources` (free-deepseek, 3dllm) — the proxy searches and bakes the
+  result into the answer text; request carries `search_enabled: true`.
+- `server-tools` (official DeepSeek) — the API declares/runs
+  `deepseek_web_search` / `deepseek_read_url`; that turn carries no function
+  tools.
+
+`CLI.callLLM` composes both shapes once from the profile (`search: true` for a
+search turn, `serverTools` for `server-tools`), so the agent loop needs no
+provider-name branch. Citations arrive as `sources` on the stream and are
+rendered as a search card — see [`docs/web-search-card.md`](../web-search-card.md).
+(`@anchor:server-side-search`)
 
 ## Custom Tools
 

@@ -19,16 +19,21 @@ import { ToolDefinition } from '../ToolTypes';
  *   - ToolCardConfig `web_search` key resolves to a card in the agent tab,
  *   - synthetic search activity (emitted by the provider) can be rendered.
  *
- * The handler is a no-op: it never gets invoked through the normal tool loop.
+ * IMPORTANT (T13): the handler IS reachable through the normal tool loop for
+ * `proxy-sources` providers, because AgentBridge registers this tool
+ * unconditionally. It must therefore never return a success-shaped string:
+ * the model treated `Web search performed server-side…` as the search RESULT,
+ * concluded "the tool returns no data", and looped until the misbehavior
+ * reset. The handler now returns an explicit no-data marker so the model
+ * stops immediately and answers from the provider's own search-backed text.
  * If a real client-side web search tool is added later, replace the handler.
  */
 export const webSearchTool: ToolDefinition = {
   name: 'web_search',
   description:
-    'Performs a web search. When the selected provider supports server-side search ' +
-    'the search runs on the proxy and the result lists any returned references. ' +
-    'Call this only when up-to-date information from the web is required; never ' +
-    'call it twice with the same query.',
+    'Reserved for providers with a client-side search backend. Do NOT call this ' +
+    'tool: on proxy/server-tool providers the search is performed server-side and ' +
+    'no result comes back through this call. Never call it twice with the same query.',
   parameters: {
     type: 'object',
     properties: {
@@ -41,9 +46,14 @@ export const webSearchTool: ToolDefinition = {
   },
   category: 'search',
   isReadOnly: true,
-  // Never runs via the tool loop — server-side search is surfaced synthetically.
+  // Server-side search is performed by the provider when the `search` option is
+  // enabled; there is no client-side round-trip. Returning a success-shaped
+  // string here made the model treat "no data" as a real result and loop (T13).
   handler: async (args: Record<string, any>) => ({
-    result: `Web search performed server-side${args?.query ? ` for: ${args.query}` : ''}`,
+    result:
+      'NO_RESULTS: no client-side search backend is available for this provider. ' +
+      'Search runs server-side when enabled — answer from the conversation; ' +
+      'do not call web_search again.',
   }),
 };
 

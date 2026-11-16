@@ -26,6 +26,7 @@ import {promisify} from 'util';
 import * as vscode from 'vscode';
 import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/DomainDetector';
 import {ProviderFactory} from './providers/ProviderFactory';
+import {getProviderProfile, getSearchBackend} from './providers/ProviderProfile';
 import {LLMProvider} from './types/provider-types';
 
 const execAsync = promisify(exec);
@@ -67,6 +68,12 @@ export interface LLMOptions {
   /** User actually toggled thinking; false means "provider default". */
   thinkingExplicit?: boolean;
   search_enabled?: boolean;
+  /**
+   * Server-tool names to declare on a search turn (`backend === 'server-tools'`).
+   * Composed from the provider profile by `CLI.callLLM`, never by a
+   * provider-name branch. (`@task:T12`)
+   */
+  serverTools?: string[];
   /** Per-request timeout in seconds (forwarded to the provider). */
   timeoutSeconds?: number;
   /** Session/conversation identifier used by session-aware providers (e.g. 3D LLM proxy). */
@@ -423,9 +430,9 @@ export class CLI {
     let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
     
     if (modelId.startsWith('free-deepseek:') || modelId === 'deepseek-v4.1-flash' || modelId === 'deepseek-v4-flash') {
-      // FreeDeepSeek: same proxy as 3dllm. Use the alias-style base model id
-      // (deepseek-chat) — the proxy rejects 'deepseek-v4.1-flash'. thinking/
-      // search are then expressed via the *-reasoner / *-search suffix ids.
+      // FreeDeepSeek: same proxy as 3dllm, a single logical model. The wire
+      // alias (deepseek-chat / deepseek-reasoner / *-search) is picked from the
+      // thinking/search request options by FreeDeepSeekProvider.resolveProxyAlias.
       providerType = 'free-deepseek';
       baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
       actualModelId = 'deepseek-v4.1-flash';
@@ -539,14 +546,10 @@ export class CLI {
     
     const baseModel = modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', '').replace('free-deepseek:', '');
     let wireModel = baseModel;
-    if (providerType === 'free-deepseek') {
-      const thinking = request.thinking ?? request.thinking_enabled ?? false;
-      const search = request.search ?? request.search_enabled ?? false;
-      if (thinking && search) wireModel = 'deepseek-reasoner-search';
-      else if (thinking) wireModel = 'deepseek-reasoner';
-      else if (search) wireModel = 'deepseek-chat-search';
-      else wireModel = 'deepseek-chat';
-    }
+    // `free-deepseek` is routed through FreeDeepSeekProvider (ProviderFactory),
+    // which maps the single logical model + option flags onto a proxy alias.
+    // Never stamp a proxy alias / request option on the body here for that
+    // provider — this path has no provider-specific handling.
 
     const body: any = {
       model: wireModel,
@@ -796,7 +799,26 @@ export class CLI {
 
       // Build prompt string for logging/fallback, but pass structured messages to provider
       const prompt = this.convertMessagesToPrompt(messages);
-      
+
+      // Search capability is provider PROFILE data, not a provider-name branch.
+      // Resolve which backend satisfies the generic `web_search` capability and
+      // compose its request shape once, so every provider gets the same seam:
+      //   - `server-tools`: the API declares/executes the search. The provider
+      //     must receive the tool names and a `search: true` turn marker.
+      //   - `proxy-sources`: the proxy searches server-side; a plain boolean
+      //     flag is the whole request shape.
+      //   - `none`: search is not attached at all, whatever the toggle says.
+      // (`@anchor:server-side-search`) (`@task:T12`)
+      const searchProfile = provider ? getProviderProfile(provider) : undefined;
+      const searchBackend = searchProfile ? getSearchBackend(searchProfile) : 'none';
+      const searchWanted = options?.search_enabled === true && searchBackend !== 'none';
+      const serverTools = searchBackend === 'server-tools'
+        ? (searchProfile?.search?.serverTools ?? options?.serverTools ?? [])
+        : [];
+      if (options?.search_enabled === true && searchBackend === 'none') {
+        this.log(`[LLM] search toggle ignored: provider ${provider} declares no search backend`);
+      }
+
       // Call the provider with structured messages (preferred) and flat prompt as fallback
       const result = await llmProvider.callAPI({
         prompt: prompt,
@@ -808,7 +830,12 @@ export class CLI {
         stream: stream,
         thinking_enabled: options?.thinking_enabled,
         thinkingExplicit: options?.thinkingExplicit,
-        search_enabled: options?.search_enabled,
+        search_enabled: searchBackend === 'none' ? false : options?.search_enabled,
+        // `search: true` is the backend-agnostic "this is a search turn" marker:
+        // DeepSeekProvider turns it into server-tool declarations, the proxy
+        // providers map it onto their alias + `search_enabled` flags.
+        ...(searchWanted ? { search: true } : {}),
+        ...(searchWanted && serverTools.length > 0 ? { serverTools } : {}),
         user: options?.user,
         timeoutSeconds: options?.timeoutSeconds,
         onToken: options?.onToken,

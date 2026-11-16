@@ -129,6 +129,11 @@ export class ToolPipeline {
         const readLimit = toolCall.arguments.limit || -1;
         const readKey = filePath + ':' + readOffset + ':' + readLimit;
         const sameCount = ((ToolPipeline as any)._lastReadKey === readKey) ? ((ToolPipeline as any)._sameReadCount || 0) : 0;
+        // `sameCount === 0` means this call is a different slice: the "in a row"
+        // streak is broken, so the earlier file-level limit must not claim the
+        // same slice was "already read N times". Otherwise, after a short session
+        // restart ("go on" with pruned history), a single read of a new region
+        // was blocked with "already read 20 times".
         if (sameCount >= ToolPipeline.MAX_CONSECUTIVE_SAME_READS) {
           this.log('READ LOOP: ' + filePath + ' slice read ' + sameCount + 'x consecutively. Forcing action.');
           return { result: '', error: '⚠️ READ LOOP: you re-read "' + toolCall.arguments.path + '" (offset ' + readOffset + ', limit ' + readLimit + ') ' + sameCount + ' times in a row. Use apply_edits/write_file, or read a DIFFERENT region/file.' };
@@ -136,7 +141,7 @@ export class ToolPipeline {
         const count = this.host._readFileCount.get(filePath) || 0;
         if (count >= ToolPipeline.MAX_READS_PER_FILE) {
           this.log(`READ LIMIT: "${filePath}" already read ${count} times (via ${toolCall.name}). Forcing action.`);
-          return { result: '', error: `⚠️ READ LIMIT: "${toolCall.arguments.path}" has been read ${count} times already. You have enough information. Use apply_edits or write_file to make changes. Stop reading and take action now.` };
+          return { result: '', error: `⚠️ READ LIMIT: "${toolCall.arguments.path}" has been read ${count} times already (different regions). If you still need this file, read a region you have not asked for yet or work from the earlier output; else use apply_edits or write_file.` };
         }
       }
 

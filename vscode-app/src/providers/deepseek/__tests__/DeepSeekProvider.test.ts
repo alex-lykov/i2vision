@@ -393,3 +393,76 @@ describe('DeepSeekProvider streaming', () => {
     expect(res.finish_reason).toBe('tool_calls');
   });
 });
+
+describe('DeepSeekProvider server-tool search turn (aligned web-search capability)', () => {
+  let fetchSpy: jest.SpyInstance;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('declares only the server tools and drops function tools + tool_choice', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    // Exactly the shape `CLI.callLLM` composes for `backend === 'server-tools'`.
+    await newProvider().callAPI({
+      prompt: 'weather in Brussels?',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'weather in Brussels?' }],
+      stream: false,
+      search_enabled: true,
+      search: true,
+      serverTools: ['deepseek_web_search', 'deepseek_read_url'],
+      tools: [{ type: 'function', function: { name: 'read_file', parameters: {} } }],
+      tool_choice: 'auto',
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    // The tool NAME is the type (api-docs/guides/web_tools); there is no
+    // `server_tool` wrapper — the API answers 422 "unknown variant".
+    expect(body.tools).toEqual([
+      { type: 'deepseek_web_search' },
+      { type: 'deepseek_read_url' },
+    ]);
+    // Mixing server tools with function tools is a 400/422.
+    expect(JSON.stringify(body.tools)).not.toContain('read_file');
+    expect(body).not.toHaveProperty('tool_choice');
+  });
+
+  it('falls back to the default server-tool set when none is passed', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      search: true,
+    } as any);
+
+    const types = (sentBody(fetchSpy).tools as any[]).map((t) => t.type);
+    expect(types).toEqual(['deepseek_web_search', 'deepseek_read_url']);
+  });
+
+  it('keeps function tools on a non-search turn', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    const fnTools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
+    await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      search_enabled: false,
+      tools: fnTools,
+    } as any);
+
+    expect(sentBody(fetchSpy).tools).toEqual(fnTools);
+  });
+});

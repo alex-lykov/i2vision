@@ -276,6 +276,17 @@ export class AgentBridge {
   
   // Store original user input for misbehavior rebuild (don't use auto-generated tool-result messages)
   private _lastUserInput: string = '';
+  // The substantive task for the current turn (first user message that carried
+  // real instructions). Follow-up pings like "go on" are skipped so a session
+  // rebuild never degrades the task into a two-word prompt.
+  private _sessionTask: string = '';
+
+  /** True when the input carries an actual instruction (not a bare "go on"/"continue"). */
+  private static isFollowUpPing(input: string): boolean {
+    const t = (input || '').trim().toLowerCase().replace(/[.!?…]+$/, '');
+    if (t.length === 0) return true;
+    return /^(go on|go ahead|continue|keep going|proceed|next|дальше|продолжай(те)?|давай|ок|ok|okay|yes|так)$/.test(t);
+  }
   
   // Pre-flight check for server start commands
   private _hasCheckedRunningServers: boolean = false;
@@ -769,21 +780,32 @@ export class AgentBridge {
   }
 
   /**
-   * Drop tools the current provider cannot actually execute. `web_search` is
-   * performed server-side by the proxy; when the profile declares no
-   * server-side search (e.g. the official DeepSeek API), offering the tool
-   * only makes the model call a no-op and loop. (`@anchor:server-side-search`)
+   * Drop tools the current provider cannot actually execute. `web_search` is a
+   * **client-side** search tool. Every backend we currently support performs
+   * search server-side:
+   *   - `proxy-sources` — the proxy runs the search and bakes the answer into
+   *     the response text; it never emits a `sources` array the client can
+   *     surface, so a client `web_search` call can only return a dead end.
+   *     (T13 curl probe: neither streaming nor non-streaming responses carry
+   *     `sources`/`search_results`/`annotations`.)
+   *   - `server-tools` — the provider API runs its own server tools; the model
+   *     cannot call a `web_search` function because the request carries no
+   *     function tools alongside `deepseek_web_search` (400).
+   *   - `none` — no search at all.
+   * Offering the tool in any of these cases only makes the model call a no-op,
+   * read "no data", and loop until the misbehavior reset. Keep the registry
+   * entry (the capability model in T12 needs a declared `web_search`), but do
+   * NOT offer it to the model. Only a genuine client-side backend (none yet)
+   * would make it usable. (`@anchor:server-side-search`)
    */
   private isToolUsable(tool: LLMTool): boolean {
     const name = (tool as any).function?.name ?? (tool as any).name;
     if (name === 'web_search') {
-      // `server-tools` search is API-decided: the model cannot call a
-      // `web_search` function because the request carries no function tools
-      // alongside `deepseek_web_search` (400). Hide the client tool for that
-      // backend; the synthetic card below still renders citations.
-      // (`@task:T12`)
-      const backend = getSearchBackend(getProviderProfile(this.config.model.provider));
-      return !!this.config.model.searchEnabled && backend === 'proxy-sources';
+      // No supported backend performs search client-side; hide it everywhere.
+      // (A future client-side backend would compare
+      // `getSearchBackend(getProviderProfile(...))` against its kind here.)
+      // (`@task:T13`)
+      return false;
     }
     return true;
   }
@@ -1031,6 +1053,7 @@ export class AgentBridge {
       this._consecutiveToolErrors = 0;    // Reset error counter
       this._lastLLMCallTime = 0;          // Reset LLM rate limit timer
       this._lastUserInput = '';
+      this._sessionTask = '';
       this._triedStrategies = new Set<string>();
       this._strategyRotationCount = 0;
       this._hasCheckedRunningServers = false;
@@ -1129,8 +1152,15 @@ export class AgentBridge {
     // Add current user input
     messages.push({ role: 'user', content: userInput });
 
-    // Store original user input for potential misbehavior rebuild
+    // Store original user input for potential misbehavior rebuild.
+    // `_sessionTask` keeps the first substantive instruction of the turn: a
+    // follow-up ping ("go on") must not become the rebuilt "original task".
     this._lastUserInput = userInput;
+    if (!AgentBridge.isFollowUpPing(userInput)) {
+      this._sessionTask = userInput;
+    } else if (!this._sessionTask) {
+      this._sessionTask = userInput;
+    }
 
     let maxIterations = this.config.iterationSettings.maxIterations;
     // Override with VSCode settings if available (highest priority)
@@ -1768,9 +1798,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 }
                 if (sources.length > 0) searchSources = sources;
                 const profile = getProviderProfile(this.config.model.provider);
+                const backend = getSearchBackend(profile);
                 // Search card is shown for both `proxy-sources` and
                 // `server-tools`; `none` gets no card. (`@task:T12`)
-                if (getSearchBackend(profile) === 'none') break;
+                if (backend === 'none') break;
+                // `server-tools` search is API-decided: the model may not have
+                // searched at all this turn. Without real sources there is
+                // nothing to show, and a "no citations" card would claim a
+                // search that never happened — render nothing instead.
+                if (backend === 'server-tools' && sources.length === 0) break;
                 const query = (() => {
                   for (let mi = messages.length - 1; mi >= 0; mi--) {
                     const m: any = messages[mi];
@@ -2141,12 +2177,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         const isExploreIntent = currentIntent === 'explore' || currentIntent === 'default';
         const totalExplorationCount = this._toolCallHistory.filter(tc => 
           ['list_directory', 'read_file', 'search_files', 'get_file_context'].includes(tc.toolName)).length;
-        const isMisbehavior = (!isExploreIntent || totalExplorationCount < 5) && !isQuestionToUser
+        // Substantive answers are never misbehavior: a long report that follows
+        // successful tool calls is the deliverable, not a broken call. Without
+        // this gate a correct analysis (which necessarily names tools) was
+        // wiped by a session reset right after it was produced.
+        const isSubstantiveAnswer = responseText.trim().length >= 150 && explorationCount > 0;
+        const isMisbehavior = (!isExploreIntent || totalExplorationCount < 5) && !isQuestionToUser && !isSubstantiveAnswer
           ? this.detectProxyMisbehavior(responseText)
           : false;
         if (isMisbehavior) {
           this._consecutiveTextResponsesWithoutToolCalls++;
-          this.log(`DeepSeek misbehavior detected (${this._consecutiveTextResponsesWithoutToolCalls}/3): text response contains plan/tool-like patterns`);
+          this.log(`DeepSeek misbehavior detected (${this._consecutiveTextResponsesWithoutToolCalls}/3): raw tool-call syntax in text, 0 parsed calls`);
 
           // THIRD misbehavior: hard stop — the model is stuck in a loop
           if (this._consecutiveTextResponsesWithoutToolCalls >= 3) {
@@ -2188,39 +2229,61 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               }
             }
 
-            // Rebuild messages: keep system prompt + original user task, drop everything else.
-            const systemPrompt = messages.find(m => m.role === 'system');
+            // Rebuild messages: keep the system prompts, the turn's user task(s) and a
+            // compact state summary; drop everything else.
+            const systemPrompts = messages.filter(m => m.role === 'system');
 
             // Step D2: preserve a compact summary of actions already taken so the
             // rebuilt context does not lose all progress (prevents the model from
             // repeating the identical reads/searches after a reset).
             const priorActions: string[] = [];
+            const changedFiles: string[] = [];
+            const priorUserMessages: string[] = [];
+            const mutatingTools = ['apply_edits', 'write_file', 'create_file'];
             for (const m of messages) {
               const anyM = m as any;
-              if (m.role === 'assistant' && Array.isArray(anyM.tool_calls)) {
+              if (m.role === 'user' && !anyM._isNudge && typeof m.content === 'string' && m.content.trim()) {
+                // Keep the task text, not the synthetic nudges/errors.
+                if (!/^[❌⚠️🛑]/.test(m.content.trim())) priorUserMessages.push(m.content.trim());
+              } else if (m.role === 'assistant' && Array.isArray(anyM.tool_calls)) {
                 for (const tc of anyM.tool_calls) {
                   const name = tc?.function?.name ?? tc?.name ?? 'tool';
                   priorActions.push('  - called ' + name);
+                  if (mutatingTools.includes(name)) {
+                    let args: any = tc?.function?.arguments ?? tc?.arguments;
+                    if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+                    const p = args?.path ?? args?.file ?? args?.file_path;
+                    if (typeof p === 'string' && p && !changedFiles.includes(p)) changedFiles.push(p);
+                  }
                 }
               } else if (m.role === 'tool') {
                 const c = typeof m.content === 'string' ? m.content : '';
-                const preview = c.slice(0, 120).replace(/\s+/g, ' ');
+                const preview = c.slice(0, 160).replace(/\s+/g, ' ');
                 if (preview) priorActions.push('    -> ' + preview);
               }
             }
-            messages = systemPrompt ? [systemPrompt] : [];
+            messages = [...systemPrompts];
+            const stateLines: string[] = [];
+            if (changedFiles.length > 0) {
+              stateLines.push('FILES CHANGED THIS SESSION:');
+              for (const f of changedFiles) stateLines.push('  - ' + f);
+            }
             if (priorActions.length > 0) {
-              messages.push({
-                role: 'system',
-                content:
-                  'ACTIONS ALREADY TAKEN THIS SESSION (do NOT repeat these; continue from here):\n' +
-                  priorActions.slice(-12).join('\n'),
-              });
+              stateLines.push('ACTIONS ALREADY TAKEN THIS SESSION (do NOT repeat these; continue from here):');
+              stateLines.push(...priorActions.slice(-12));
             }
-            if (this._lastUserInput) {
-              messages.push({ role: 'user', content: this._lastUserInput });
+            if (stateLines.length > 0) {
+              messages.push({ role: 'system', content: stateLines.join('\n') });
             }
-            this.log(`Rebuilt messages: ${messages.length} items (system + original user task)`);
+            // Rebuild the user side: all substantive user messages of this turn,
+            // falling back to the last input only if none were recorded.
+            const userTexts = priorUserMessages.slice(-3).filter(t => !AgentBridge.isFollowUpPing(t));
+            if (userTexts.length === 0) {
+              const fallback = this._sessionTask || this._lastUserInput;
+              if (fallback) userTexts.push(fallback);
+            }
+            for (const t of userTexts) messages.push({ role: 'user', content: t });
+            this.log(`Rebuilt messages: ${messages.length} items (system + state summary + ${userTexts.length} user task message(s))`);
 
             // Reset LLMAdapter injection flags so prompt parts (core-rules, tool-protocol,
             // project-context) are re-injected into the rebuilt messages.

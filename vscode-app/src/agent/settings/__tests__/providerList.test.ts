@@ -22,7 +22,23 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { buildSettingsView } from '../view/settingsViewBuilder';
 import type { SettingsState } from '../viewmodel/SettingsViewModel';
-import { PROVIDER_PROFILES } from '../../../providers/ProviderProfile';
+import { PROVIDER_PROFILES, getSearchBackend } from '../../../providers/ProviderProfile';
+import { buildToggleSupport } from '../../AgentTabManager';
+
+// The agent-tab manager now imports `vscode`; the rest of this suite is pure.
+jest.mock(
+  'vscode',
+  () => {
+    const noop = () => undefined;
+    const recursive: any = new Proxy(function () {}, {
+      get: (_t, prop) => (prop === 'then' ? undefined : recursive),
+      apply: () => recursive,
+      construct: () => recursive,
+    });
+    return { workspace: {}, window: {}, Uri: recursive, commands: { registerCommand: noop } };
+  },
+  { virtual: true }
+);
 import { SettingsRegistry } from '../registry/SettingsRegistry';
 
 function makeState(overrides: Partial<SettingsState> = {}): SettingsState {
@@ -147,5 +163,20 @@ describe('Agent tab — generated provider picker (T11)', () => {
     for (const name of declared) {
       expect(liveLines.some((l) => l.includes(`html.replace(/{${name}}/g`))).toBe(true);
     }
+  });
+
+  it('AC4: the shipped toggle flags enable Search for both search backends', () => {
+    // The agent tab is driven by this map, not by a provider-name allowlist.
+    // Both the proxy search (`proxy-sources`) and the official API's server
+    // tools (`server-tools`) satisfy the same `web_search` capability, so the
+    // Search switch must be enabled for each of them and disabled only for a
+    // provider with no backend at all. (`@anchor:server-side-search`)
+    const map = buildToggleSupport();
+    for (const [id, profile] of Object.entries(PROVIDER_PROFILES)) {
+      expect(map[id].search).toBe(getSearchBackend(profile) !== 'none');
+    }
+    expect(map['free-deepseek'].search).toBe(true);
+    expect(map['deepseek'].search).toBe(true);
+    expect(map['ollama'].search).toBe(false);
   });
 });

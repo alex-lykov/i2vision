@@ -127,7 +127,7 @@ export const stateGuidancePart: PromptPart = {
     const state = ctx.state!;
     const guidance: Record<string, string> = {
       [AgentState.INTENT]: '## CURRENT PHASE: INTENT\nAnalyze the user\'s request and determine the task type. Respond concisely.',
-      [AgentState.REASONING]: '## CURRENT PHASE: REASONING\nYou are analyzing the problem. Use read-only tools to explore the codebase. After at most 2 turns, you MUST either call tools or describe your plan. Do NOT keep producing text-only responses.',
+      [AgentState.REASONING]: '## CURRENT PHASE: REASONING\nYou are analyzing the problem. Use read-only tools to explore the codebase. Prefer calling tools over narrating intent. If the user asked only for analysis, review or explanation (no edits), you may end the turn with a final report — start it with "FINAL ANSWER:" and do not call tools afterwards. Otherwise, after at most 2 turns, call tools or describe your plan.',
       [AgentState.PLANNING]: '## CURRENT PHASE: PLANNING\nFormulate a concrete action plan. Call tools to execute it. Do NOT produce more than 1 turn of planning text.',
       [AgentState.ACTION]: '## CURRENT PHASE: ACTION\nExecute the planned actions by calling tools. Do NOT respond with text only — you must call at least one tool.',
       [AgentState.PLAN]: '## CURRENT PHASE: PLAN\nReview and finalize your plan, then call tools to execute it.',

@@ -55,7 +55,36 @@ export interface ProviderSearchConfig {
   backend: SearchBackendKind;
   /** Only meaningful when `backend === 'server-tools'`. */
   serverTools?: ProviderServerToolName[];
+  /**
+   * One-line capability statement injected into the prompt **only on search
+   * turns**. Without it the model reasons from the workspace tool catalog
+   * (file / git / terminal / build) and concludes it has no web access, even
+   * though the request carries search. (`@task:T12`)
+   */
+  systemRule?: string;
 }
+
+/**
+ * What the model is told on a turn where search is enabled. Phrased to fit both
+ * backends: on `proxy-sources` the provider searches for the answer itself, on
+ * `server-tools` the model's own search tool runs on the API side. Either way
+ * the model must not answer "I have no web access".
+ */
+export const SEARCH_TURN_RULES: Record<Exclude<SearchBackendKind, 'none'>, string> = {
+  'server-tools':
+    'Web access is available on this turn through the provider\'s own tools ' +
+    '(`deepseek_web_search`, `deepseek_read_url`). They are not in the workspace ' +
+    'tool list and you must not emit them as function calls — the service runs them. ' +
+    'For anything that depends on current facts (weather, prices, news, releases, ' +
+    'documentation changes), rely on that search instead of answering "I have no ' +
+    'web access". Cite the URLs you used.',
+  'proxy-sources':
+    'Web access is available on this turn: the provider performs the search ' +
+    'server-side and returns the findings with the answer. For anything that ' +
+    'depends on current facts (weather, prices, news, releases, documentation ' +
+    'changes), answer from that search instead of claiming you have no web ' +
+    'access, and do not call a `web_search` function.',
+};
 
 /**
  * Resolve a profile's search backend. `undefined` / legacy `supportsSearch`
@@ -338,4 +367,16 @@ export function getToolRules(profile: ProviderProfile, toolsEnabled: boolean): s
     return undefined;
   }
   return profile.prompt?.toolRules ?? profile.toolPolicy.promptRules;
+}
+
+/**
+ * The rule to add on a search turn, if any. `searchEnabled === false` or a
+ * `none` backend yields `undefined`, so a provider without search never claims
+ * web access. (`@task:T12`)
+ */
+export function getSearchTurnRule(profile: ProviderProfile, searchEnabled: boolean): string | undefined {
+  if (!searchEnabled) return undefined;
+  const search = profile.search;
+  if (!search || search.backend === 'none') return undefined;
+  return search.systemRule ?? SEARCH_TURN_RULES[search.backend];
 }

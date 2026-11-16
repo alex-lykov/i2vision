@@ -199,6 +199,12 @@ export class DeepSeekProvider implements LLMProvider {
                     ...(echoReasoning ? { reasoning_content: reasoning } : {}),
                     ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
                     ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+                    // Web-tool steps must be passed back **unchanged** (incl.
+                    // `kind` and `signature`, which restores read pages into
+                    // the context). They are not `tool_calls` and must not be
+                    // treated as such. (`@task:T12`)
+                    ...((msg as any).server_tool_calls ? { server_tool_calls: (msg as any).server_tool_calls } : {}),
+                    ...((msg as any).annotations ? { annotations: (msg as any).annotations } : {}),
                   };
                 })
               : [{ role: 'user', content: request.prompt }];
@@ -234,16 +240,23 @@ export class DeepSeekProvider implements LLMProvider {
             }
 
             // Server-tool (search) turns and function-tool turns are MUTUALLY
-            // EXCLUSIVE: the API rejects a request that mixes
-            // `deepseek_web_search` with function tools (400 tools: other tools
-            // cannot be used together). So a search turn declares ONLY the
-            // server tools and drops function tools + tool_choice entirely; a
-            // function-tool turn never declares server tools. (`@task:T12`)
+            // EXCLUSIVE: the API returns 422/`tools: other tools cannot be used
+            // together with deepseek_web_search…` for a mixed request. So a
+            // search turn declares ONLY the server tools and drops function
+            // tools + tool_choice entirely; a function-tool turn never declares
+            // server tools. (`@task:T12`)
+            //
+            // Wire shape (api-docs/guides/web_tools → Chat Completions): the
+            // tool name IS the type — `{"type":"deepseek_web_search"}`. There
+            // is no `server_tool` wrapper type (the API answers
+            // `tools[0].type: unknown variant 'server_tool', expected
+            // 'function'`), and a duplicate `name` is rejected too.
             const serverTools = this.resolveServerTools(request);
             if (serverTools.length > 0) {
-              body.tools = serverTools.map((name) => ({ type: 'server_tool', name }));
-              // tool_choice cannot force a server tool — the model decides —
-              // so it is intentionally NOT sent on a search turn. (`@task:T12`)
+              body.tools = serverTools.map((name) => ({ type: name }));
+              // tool_choice cannot force a server tool (400/`cannot be
+              // forced`) — the model decides — so it is NOT sent on a search
+              // turn. (`@task:T12`)
               this.log(`search turn: declaring server tools [${serverTools.join(',')}] (function tools dropped)`);
             } else {
               // Forward tools if provided (OpenAI-compatible tools parameter).

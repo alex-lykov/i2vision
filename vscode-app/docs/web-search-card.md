@@ -186,3 +186,44 @@ supplies a references/citations field.
 ## 8. Rollout
 
 Behind existing `showTools` config. If emit channel cannot be safely injected, fall back to Option A (remove inert card) and document search as a model-option badge instead.
+
+## 9. Citations end-to-end + capability gate (2026-11-15)
+
+The as-built path above never carried real citations: the live SSE parser dropped
+the proxy's `sources`, and `web_search` was still offered to providers that have
+no server-side search, so the model called a no-op tool in a loop.
+
+### 9.1 Citations through the live SSE parser
+
+- `src/cliIntegration.ts` `parseSSEStream` now reads
+  `chunk.sources|references|citations` (top-level or per-choice), normalizes via
+  the new `normalizeSearchSources()` and yields `sources` on the chunk — closing
+  step **C-j** of `docs/architecture/free-deepseek-contract-progress.md`.
+- `LLMChunk` / `LLMResponse` gained `sources?: LLMSearchSource[]`; the
+  non-streaming conversion (`convertProviderResponseToLLMResponse`) carries them
+  too, so both transports behave the same.
+- `AgentBridge` collects citations per turn into `searchSources` (stream terminal
+  frame, plain response, and the synthetic search card) and attaches
+  `doneChunk.sources` on **every** success `done` chunk.
+- `AgentTabManager` forwards the synthetic `tool_call_started`/`_completed` pair
+  during streaming and guards the `done` fallback with
+  `_syntheticSearchCardSent`, so a turn never renders two identical cards.
+
+### 9.2 Generic capability gate
+
+Search support is profile data, not a provider-name branch:
+
+- `AgentBridge.isToolUsable()` drops `web_search` from the offered tool list
+  unless `model.searchEnabled` is on **and**
+  `getProviderProfile(provider).supportsSearch` is true.
+- The synthetic card on `done` is emitted under the same condition, so a
+  provider without server-side search (official DeepSeek API) never shows a card
+  that claims a search did not happen.
+- The tab's Search toggle stays visible but disabled with the tooltip
+  "This provider has no server-side web search, so web_search is not offered for it."
+
+### 9.3 Tests
+
+`src/agent/__tests__/serverSideSearch.test.ts` — `normalizeSearchSources` field
+aliases / wrapper shape / malformed input, and the profile-driven availability
+predicate.

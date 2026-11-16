@@ -715,7 +715,8 @@ export class AgentBridge {
 
     // Get all tools from registry with layer filtering
     this.log(`getTools() called: layer=${this.currentLayer || 'none'}, toolFilter=${toolFilter || 'all'}, state=${state}`);
-    const allTools = this.toolRegistry.getLLMTools(this.currentLayer);
+    const allTools = this.toolRegistry.getLLMTools(this.currentLayer)
+      .filter(t => this.isToolUsable(t));
     this.log(`Tool registry returned ${allTools.length} tools`);
 
     if (toolFilter === 'fix_only') {
@@ -739,6 +740,21 @@ export class AgentBridge {
     }
 
     return allTools;
+  }
+
+  /**
+   * Drop tools the current provider cannot actually execute. `web_search` is
+   * performed server-side by the proxy; when the profile declares no
+   * server-side search (e.g. the official DeepSeek API), offering the tool
+   * only makes the model call a no-op and loop. (`@anchor:server-side-search`)
+   */
+  private isToolUsable(tool: LLMTool): boolean {
+    const name = (tool as any).function?.name ?? (tool as any).name;
+    if (name === 'web_search') {
+      return !!this.config.model.searchEnabled
+        && !!getProviderProfile(this.config.model.provider).supportsSearch;
+    }
+    return true;
   }
 
   /**
@@ -1106,6 +1122,11 @@ export class AgentBridge {
 
     const toolCalls: ToolCall[] = [];
     const toolCallHistory: ToolCallHistory[] = [];
+    // Citations returned by server-side (proxy) web search. They arrive on the
+    // terminal stream frame, are collected here and forwarded on the `done`
+    // chunk so the tab can render a real search card.
+    // (`@anchor:server-side-search`)
+    let searchSources: Array<{ title?: string; url?: string; snippet?: string }> = [];
 
     let iteration = 0;
     
@@ -1574,6 +1595,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             yield { type: 'thinkingComplete', timestamp: Date.now() };
           }
           streamingToolCalls = plainResponse.toolCalls?.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments })) || [];
+          if (Array.isArray(plainResponse.sources) && plainResponse.sources.length > 0) {
+            searchSources = plainResponse.sources;
+          }
           // Carry forward token usage from the response
           if (plainResponse.tokenUsage) {
             this._lastTokenUsage = plainResponse.tokenUsage;
@@ -1690,11 +1714,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             }
             if (chunk.done) {
               // Synthetic web_search card: the proxy performs search server-side,
-              // so there is no client tool call to render. When search is enabled,
-              // surface a web_search card — with real sources if the proxy attached
-              // any, otherwise a truthful fallback (the observed default).
+              // so there is no client tool call to render. When search is enabled
+              // AND the provider profile declares server-side search support,
+              // surface a web_search card — with real sources if the proxy
+              // attached any, otherwise a truthful fallback (the observed
+              // default). Providers without it (e.g. the official DeepSeek API)
+              // get no synthetic card: emitting one would claim a search that
+              // never happened. (`@anchor:server-side-search`)
               if (this.config.model.searchEnabled) {
                 const sources = Array.isArray((chunk as any).sources) ? (chunk as any).sources : [];
+                if (sources.length > 0) searchSources = sources;
+                const profile = getProviderProfile(this.config.model.provider);
+                if (!profile.supportsSearch) break;
                 const query = (() => {
                   for (let mi = messages.length - 1; mi >= 0; mi--) {
                     const m: any = messages[mi];
@@ -2042,6 +2073,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
           const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
           if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+          if (searchSources.length > 0) doneChunk.sources = searchSources;
           if (isQuestionToUser) doneChunk.awaitingUser = true;
           yield doneChunk;
         }
@@ -2266,6 +2298,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             }
             const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
             if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+            if (searchSources.length > 0) doneChunk.sources = searchSources;
             yield doneChunk;
           }
           this._consecutiveToolCallsWithoutResponse = 0;
@@ -2503,6 +2536,14 @@ Do NOT call ${loopTool} again with similar arguments.`;
       // the assistant "Executed:" message BEFORE the tool results (standard ordering).
       const preToolExecutionLength = messages.length;
 
+      // Guidance generated inside the loop. It is appended AFTER all tool
+      // results, so an assistant `tool_calls` turn is always immediately
+      // followed by the results it answers (official DeepSeek API: 400
+      // "must be followed by tool messages" / "tool must be a response to a
+      // preceding message with tool_calls").
+      // (`@anchor:tool-call-round-trip`)
+      const deferredNotes: Array<{ role: 'user' | 'assistant' | 'system' | 'tool'; content: string; _isAuto?: boolean; _isNudge?: boolean }> = [];
+
       for (const toolCall of streamingToolCalls) {
         const startTime = Date.now();
         
@@ -2678,10 +2719,14 @@ Do NOT call ${loopTool} again with similar arguments.`;
         }
         
         // OPTIMIZATION #2: Smart search strategy - narrow patterns after MANY_RESULTS
-        // When search_files returns too many results, guide the agent to use more specific patterns
+        // When search_files returns too many results, guide the agent to use more specific patterns.
+        // Injected guidance must NOT sit between later tool results and the
+        // assistant turn that produced them, so it is queued and appended after
+        // the loop (`deferredNotes`).
+        // (`@anchor:tool-call-round-trip`)
         if (toolCall.name === 'search_files' && (toolResult?.error === 'MANY_RESULTS' || toolResult?.error === 'NO_RESULTS')) {
           const originalPattern = toolCall.arguments?.pattern || toolCall.arguments?.query;
-          if (!originalPattern || typeof originalPattern !== 'string') continue;
+          if (originalPattern && typeof originalPattern === 'string') {
           const pipeCount = (originalPattern.match(/\|/g) || []).length;
           
           if (pipeCount >= 1) {
@@ -2701,8 +2746,8 @@ TIP: After finding relevant files, READ them directly instead of searching more.
             
             // Injected guidance is NOT a tool result: a `tool` message without a
             // preceding assistant `tool_calls` entry is rejected by the official
-            // DeepSeek API (400). Deliver it as a user note instead.
-            messages.push({
+            // DeepSeek API (400). Deliver it as a user note AFTER the loop.
+            deferredNotes.push({
               role: 'user',
               content: narrowSearchMessage,
               _isAuto: true
@@ -2719,13 +2764,14 @@ Try a SHORTER, more specific pattern:
 
 OR read files you already found instead of searching again.`;
             
-            messages.push({
+            deferredNotes.push({
               role: 'user',
               content: narrowSearchMessage,
               _isAuto: true
             });
             this.log(`Search optimization: pattern too long (${originalPattern.length} chars) - suggesting shorter pattern`);
           }
+          } // end if (originalPattern valid)
         }
         
         // Track consecutive tool errors to detect when agent is stuck
@@ -2770,7 +2816,7 @@ Reset your approach completely. If unsure, ask for clarification.`;
 - If searches fail: try a different pattern or explore directories
 - Consider using a different tool category entirely`;
             
-            messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            deferredNotes.push({ role: 'user', content: nudgeMessage, _isNudge: true });
             this.log(`Consecutive error nudge added after ${this._consecutiveToolErrors} failures`);
           }
         } else {
@@ -2787,7 +2833,7 @@ Reset your approach completely. If unsure, ask for clarification.`;
             const similarPattern = this.findSimilarSearch(searchPattern);
             if (similarPattern) {
               const similarSearchMessage = `[AUTO] You've already searched for a similar pattern ("${similarPattern}"). The results won't change. Read the files you found instead of searching again with a slightly different pattern.`;
-              messages.push({
+              deferredNotes.push({
                 role: 'user',
                 content: similarSearchMessage,
                 _isAuto: true
@@ -2824,7 +2870,7 @@ TIP: Use list_directory on these folders to understand the structure, THEN searc
 Example:
   list_directory(path: "${directoriesToList[0] || 'frontend/src'}")
 `;
-              messages.push({
+              deferredNotes.push({
                 role: 'user',
                 content: exploreMessage,
                 _isAuto: true
@@ -2846,6 +2892,19 @@ Example:
         }
       }
 
+      // Guidance generated during the loop is appended AFTER every tool result
+      // of this iteration. Placing it earlier splits the assistant
+      // `tool_calls` turn from its results, which the official DeepSeek API
+      // rejects with 400 ("insufficient tool messages following tool_calls
+      // message"). (`@anchor:tool-call-round-trip`)
+      if (deferredNotes.length > 0) {
+        for (const note of deferredNotes) {
+          messages.push(note as LLMMessage);
+        }
+        this.log(`Deferred ${deferredNotes.length} injected note(s) after the tool results`);
+        deferredNotes.length = 0;
+      }
+
       let assistantContent = responseText;
       // When model outputs text prose alongside actual JSON tool calls, don't save
       // the prose to history — it teaches the model that "I will: Calling X" is valid.
@@ -2856,8 +2915,6 @@ Example:
       }
       
       // Insert the assistant "Executed:" message BEFORE the tool results (at the
-      // position recorded before the tool execution loop started) to maintain the
-      // standard assistant→tool-result ordering that providers expect.
       //
       // `reasoning_content` is carried along because DeepSeek rejects the next
       // request (400) when `tools` is sent and prior assistant turns lost their
@@ -2876,15 +2933,12 @@ Example:
           type: 'function',
           function: { name: tc.toolName, arguments: JSON.stringify(tc.args ?? {}) },
         }));
-        // An assistant turn may only carry ONE set of tool results. If other
-        // tool messages already sit between the recorded position and the
-        // results we just pushed (multiple calls in one step), insert directly
-        // before the first of them so the assistant→tool ordering stays intact.
-        let insertAt = preToolExecutionLength;
-        while (insertAt < messages.length && messages[insertAt].role === 'tool') {
-          insertAt++;
-        }
-        messages.splice(insertAt, 0, {
+        // The assistant turn must sit immediately BEFORE its tool results.
+        // `preToolExecutionLength` is exactly where this iteration's first tool
+        // result was pushed (nothing else is appended inside the loop), so the
+        // insert stays there. Advancing past `tool` messages would place the
+        // assistant turn after its own results and break the contract.
+        messages.splice(preToolExecutionLength, 0, {
           role: 'assistant',
           content: assistantContent || '',
           tool_calls: toolCallsForHistory,

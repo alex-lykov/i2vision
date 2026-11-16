@@ -25,8 +25,10 @@ import { ToolDefinition } from '../ToolTypes';
 export const webSearchTool: ToolDefinition = {
   name: 'web_search',
   description:
-    'Performs a web search. For FreeDeepSeek this happens server-side when the ' +
-    'search option is enabled; the card reflects the query and any returned references.',
+    'Performs a web search. When the selected provider supports server-side search ' +
+    'the search runs on the proxy and the result lists any returned references. ' +
+    'Call this only when up-to-date information from the web is required; never ' +
+    'call it twice with the same query.',
   parameters: {
     type: 'object',
     properties: {

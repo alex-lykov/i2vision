@@ -121,6 +121,8 @@ export class AgentTabManager {
   private liveActivity: Map<string, { tool?: string; progress?: number; startedAt: number }> = new Map();
   /** Id of the task currently bound to this session, if any. @anchor:task-tracker */
   private activeTaskId: string | null = null;
+  /** True once a synthetic web_search card was emitted this turn. @anchor:server-side-search */
+  private _syntheticSearchCardSent: boolean = false;
 
   constructor(context: vscode.ExtensionContext, outputChannel: vscode.OutputChannel, agentProvider: LocalAgentProvider) {
     this.context = context;
@@ -582,6 +584,7 @@ export class AgentTabManager {
     const taskId = await this.bindTaskForTurn(userInput, currentFile);
     try {
       tabState.accumulatedToolCalls = [];
+      this._syntheticSearchCardSent = false;
       this.cancelTokenSource = new vscode.CancellationTokenSource();
       let responseText = '';
       let hasAgentError = false;
@@ -625,6 +628,7 @@ export class AgentTabManager {
             this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
             break;
           case 'tool_call_started':
+            if (chunk.synthetic && chunk.toolName === 'web_search') this._syntheticSearchCardSent = true;
             this.sendToWebview({ command: 'tool_start', toolName: chunk.toolName, args: chunk.args, timestamp: chunk.timestamp });
             // @anchor:agent-tasks-registry — surface the running tool in the card.
             this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
@@ -668,11 +672,14 @@ export class AgentTabManager {
             // Synthetic web_search card: the proxy performs search server-side, so
             // there is no discrete tool call. Surface the returned citations as a
             // web_search tool_start/tool_complete pair (rendered as a search card).
-            if (chunk.sources && Array.isArray(chunk.sources) && chunk.sources.length > 0) {
+            // Only emitted as a fallback — when streaming already forwarded the
+            // synthetic pair per chunk (with the same sources), the card exists.
+            if (chunk.sources && Array.isArray(chunk.sources) && chunk.sources.length > 0
+                && !this._syntheticSearchCardSent) {
               const wsQuery = (tabState.history.filter(m => m.role === 'user').pop() || ({} as any)).content || '';
               this.sendToWebview({ command: 'tool_start', toolName: 'web_search', args: { query: wsQuery }, timestamp: chunk.timestamp });
               this.sendToWebview({ command: 'tool_complete', toolName: 'web_search', result: chunk.sources, timestamp: chunk.timestamp });
-              tabState.accumulatedToolCalls.push({ toolName: 'web_search', args: { query: wsQuery }, result: chunk.sources } as any);
+              tabState.accumulatedToolCalls.push({ toolName: 'web_search', args: { query: wsQuery }, result: JSON.stringify(chunk.sources) } as any);
             }
             if (chunk.tokenUsage) {
               // Fallback: if token_usage wasn't emitted, update on done

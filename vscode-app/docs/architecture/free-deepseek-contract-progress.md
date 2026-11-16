@@ -1,6 +1,6 @@
 # FreeDeepSeek Contract — Progress Tracker
 
-Status: **IN PROGRESS** (2026-10-28) — client edits C-a…C-i applied; **C-j** identified (live SSE parser must forward `sources`) and pending. Proxy steps (P1–P3) remain external. Live webview = `agent-tab.html`.
+Status: **IN PROGRESS** (2026-11-15) — client edits C-a…C-j applied (**C-j done**: the live SSE parser forwards `sources`; `AgentBridge` collects them per turn, attaches them to the `done` chunk, and `AgentTabManager` renders the synthetic `web_search` card). Proxy steps (P1–P3) remain external. Live webview = `agent-tab.html`.
 
 Plan: [`free-deepseek-contract-migration.md`](./free-deepseek-contract-migration.md)
 
@@ -21,8 +21,8 @@ Plan: [`free-deepseek-contract-migration.md`](./free-deepseek-contract-migration
 | **C-g** | L220–222 | Mirror alias fallback onto `search_enabled` (parity with L216) | ✅ done | unit |
 | **C-h** | `resources/webview.js` L493–516, L615 | Dedicated `.search-card` renderer (splits `web_search` out of generic tool cards) | ✅ done | manual |
 | **C-i** | `resources/webview-styles.js` L48–71 | `.search-card` / `.search-section` CSS | ✅ done | manual (inert for agent-tab view — see C-j) |
-| **C-j** | `src/cliIntegration.ts` L663–673 | Live SSE parser drops `sources`: forward terminal-frame `sources` into the yielded chunk so `AgentTabManager` case `done` (L451–456) can emit the synthetic `web_search` card | ⬜ pending (client) | tsc + runtime: `.search-card` appears |
-| **E2E** | runtime | search + thinking → reasoning deltas, content deltas, terminal `sources` | ⚠️ blocked | live UI `agent-tab.html` already renders `.search-card` (L1089/L1124); blocked on **C-j** (client parser forwards `sources`) + **P2** (proxy emits `sources`) |
+| **C-j** | `src/cliIntegration.ts` `parseSSEStream` | `sources`/`references`/`citations` (top-level or per-choice) normalized by `normalizeSearchSources()` and yielded on the chunk; `LLMChunk`/`LLMResponse` carry `sources`; `AgentBridge` collects them per turn and puts them on the `done` chunk; `AgentTabManager` renders the synthetic `web_search` card once per turn (`_syntheticSearchCardSent`) | ✅ done | tsc + `src/agent/__tests__/serverSideSearch.test.ts` |
+| **E2E** | runtime | search + thinking → reasoning deltas, content deltas, terminal `sources` | ⚠️ blocked on **P2** only | live UI `agent-tab.html` renders the search card from `tool_start`/`tool_complete`; real citations now only need the proxy to emit `sources` (P2) |
 
 Legend: ⬜ pending ·  in-progress · ✅ done · ⚠️ blocked
 
@@ -77,4 +77,5 @@ vscode-app/src/providers/3dllm/__tests__/FreeDeepSeekProvider.test.ts
 
 - **2026-10-27** — Plan + progress docs created. No code changed yet. All 6 client anchors verified against source.
 - **2026-10-27** — Cross-reference added to `session-management.md` (NullSessionManager section) clarifying that the proxy web-session cache is orthogonal to the AgentBridge `SessionManager`; the DeepSeek ❌ row remains accurate.
+- **2026-11-15** — **C-j implemented.** `parseSSEStream` normalizes and yields `sources`; the non-streaming path carries them too. `AgentBridge` keeps them in a per-turn `searchSources` and attaches them to every success `done` chunk; `AgentTabManager` emits the synthetic `web_search` card during streaming and skips the `done` fallback when it already did. Separately, `web_search` is no longer offered for providers whose profile lacks server-side search (`AgentBridge.isToolUsable()`), which removes the no-op tool loop observed on the official DeepSeek provider. E2E now depends only on **P2**.
 - **2026-10-28** — Re-analysis after runtime test. Verified: live webview = `agent-tab.html` (search-card renderer already present L1089/L1124); producer `AgentTabManager` case `done` (L451–456) and consumers `tool_start`/`tool_complete` (L726–733) match. Root cause of invisible card = `sources` never reaches `AgentTabManager`: the live SSE parser in `cliIntegration.ts` (L663–673) yields no `sources`. Added **C-j**; E2E remains gated on C-j + P2.

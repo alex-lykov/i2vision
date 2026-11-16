@@ -1108,7 +1108,7 @@ function toggleHistorySidebar() {
       applyToggleSupport('thinkingToggleGroup', thinkingToggle, toggles.thinking,
         'Extended reasoning for this provider');
       applyToggleSupport('searchToggleGroup', searchToggle, toggles.search,
-        'This provider has no server-side web search. Use the web_search tool instead.');
+        'This provider has no server-side web search, so web_search is not offered for it.');
 
       modelSelect.innerHTML = '';
       if (models && models.length > 0) {
@@ -1177,7 +1177,11 @@ function toggleHistorySidebar() {
           else if (chunkIn === prev) next = prev;
           else if (chunkIn.indexOf(prev) === 0) next = chunkIn;
           else if (prev.indexOf(chunkIn) === prev.length - chunkIn.length) next = prev;
-          else next = prev + (prev.endsWith('\n') || chunkIn.startsWith('\n') ? '' : '\n') + chunkIn;
+          // Streaming reasoning deltas are append-only fragments of ONE trace.
+          // Inserting a separator here split the card into one word per line
+          // ("The\n user\n asks\n about...") because the API streams
+          // word-sized deltas. Concatenate instead.
+          else next = prev + chunkIn;
           existingEl.dataset.rawText = next;
           existingEl.textContent = next;
           scrollToBottom();

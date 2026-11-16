@@ -168,6 +168,19 @@ type ToolFilter = 'all' | 'fix_only' | 'read_only' | 'action_only'
 | `run_build` | Run Gradle build task | `task: string` | Flow+ |
 | `check_build_status` | Check last build status | - | Flow+ |
 
+### Search Tools
+
+| Tool | Description | Parameters | Layer |
+|------|-------------|------------|-------|
+| `web_search` | Web search (performed server-side by the proxy) | `query: string` | All |
+
+`web_search` is conditional, not unconditional: `AgentBridge.isToolUsable()`
+drops it unless the search option is enabled **and**
+`getProviderProfile(provider).supportsSearch` is true, because the client
+handler is a no-op and only proxy providers (free-deepseek, 3dllm) run the
+search. Citations arrive as `sources` on the stream and are rendered as a search
+card — see [`docs/web-search-card.md`](../web-search-card.md).
+
 ## Custom Tools
 
 ### YAML Configuration

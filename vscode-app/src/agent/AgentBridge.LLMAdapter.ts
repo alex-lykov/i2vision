@@ -36,44 +36,177 @@ import {AgentState} from './AgentStateMachine';
  * 'tool_calls'" — a failure that kills the turn after one tool call.
  * (`@anchor:tool-call-round-trip`)
  *
- * Orphaned results are demoted to `user` notes, which keeps their information
- * in the conversation without breaking the protocol.
+ * The repair REORDERS instead of dropping information:
  *
- * @returns the number of messages that had to be rewritten
+ *  1. `assistant(tool_calls)` + the tool messages answering it are treated as a
+ *     single turn. Any note that was injected between the assistant turn and
+ *     its results (loop nudges, search-optimization hints, auto-explore notes)
+ *     is moved after the turn, so "must be followed by tool messages" holds.
+ *  2. A `tool` result that the nearest preceding assistant turn does not
+ *     declare is promoted back into that turn instead of being demoted,
+ *     because demoting it leaves the turn with "insufficient tool messages".
+ *
+ * A result is only demoted to a `user` note when no assistant turn before it
+ * could own it, or when that turn already has a result for the same id.
+ *
+ * @returns the number of messages that had to be moved or rewritten
  */
 export function repairToolMessageOrder(
   messages: LLMMessage[],
   log?: (note: string) => void,
 ): number {
+  const begin = messages[0]?.role === 'system' ? 1 : 0;
+  const out: LLMMessage[] = messages.slice(0, begin);
   let repaired = 0;
-  // Ids declared by the most recent assistant `tool_calls` turn are the only
-  // ones a following `tool` message may reference.
-  let openIds = new Set<string>();
-  for (let i = 0; i < messages.length; i++) {
+
+  /** Nearest assistant turn (scanning backwards) that already carries tool_calls. */
+  const nearestAssistantWithToolCalls = (arr: LLMMessage[], from: number): number => {
+    for (let k = arr.length - 1; k >= from; k--) {
+      if (arr[k].role !== 'assistant') continue;
+      if ((arr[k].tool_calls ?? []).length > 0) return k;
+      return -1; // a plain assistant turn ends the hunt
+    }
+    return -1;
+  };
+
+  // Index of the last assistant turn whose tool results may still be open.
+  let ownerIdx = -1;
+  // Results already attached to the current open turn (id → true).
+  const answered = new Set<string>();
+  /** Calls declared by the current open turn (used to detect unanswered ones). */
+  let droppedCalls: Array<{ id: string }> = [];
+  let pendingNotes: LLMMessage[] = [];
+
+  const closeTurn = () => {
+    // Notes that were injected between the assistant turn and its results are
+    // re-inserted after the results, not before them.
+    if (pendingNotes.length > 0) {
+      out.push(...pendingNotes);
+      pendingNotes = [];
+    }
+    if (ownerIdx >= 0) {
+      // A declared call with no result at all is just as fatal as an orphaned
+      // result ("insufficient tool messages following tool_calls message").
+      // The result could not be recovered, so drop the unanswered declaration.
+      const unanswered = droppedCalls.filter((tc) => !answered.has(tc.id));
+      if (unanswered.length > 0) {
+        out[ownerIdx].tool_calls = (out[ownerIdx].tool_calls ?? []).filter(
+          (tc) => !unanswered.some((d) => d.id === tc.id),
+        );
+        repaired++;
+        log?.(`repairToolMessageOrder: dropped ${unanswered.length} unanswered tool_calls declaration(s) at #${ownerIdx}`);
+      }
+    }
+    ownerIdx = -1;
+    answered.clear();
+    droppedCalls = [];
+  };
+
+  for (let i = begin; i < messages.length; i++) {
     const msg = messages[i];
+
+    if (msg.role === 'tool') {
+      const id = msg.tool_call_id;
+      // Attach to the open assistant turn; otherwise promote it if a prior
+      // assistant message can own it.
+      let target = ownerIdx;
+      if (target < 0 && id) {
+        for (let k = out.length - 1; k >= begin; k--) {
+          if (out[k].role === 'assistant' && (out[k].tool_calls ?? []).some(tc => tc.id === id)) {
+            target = k;
+            break;
+          }
+        }
+      }
+      if (target >= 0 && id && !(out[target].tool_calls ?? []).some(tc => tc.id === id)) {
+        // Nobody declares this call. Claim it in the nearest preceding
+        // `tool_calls` turn (re-opening it) instead of demoting it: a demoted
+        // result leaves that turn with "insufficient tool messages".
+        const nearest = nearestAssistantWithToolCalls(out, begin);
+        const turnAlreadyAnswered = nearest >= 0
+          && (out[nearest].tool_calls ?? []).every(tc => answered.has(tc.id));
+        if (nearest >= 0 && !turnAlreadyAnswered) {
+          target = nearest;
+          ownerIdx = nearest;
+          droppedCalls = [...(out[nearest].tool_calls ?? [])];
+        }
+      }
+      if (target >= 0) {
+        const owner = out[target];
+        const declared = owner.tool_calls ?? [];
+        if (id && declared.some(tc => tc.id === id)) {
+          if (answered.has(id)) {
+            // Duplicate result for the same call — demote.
+            out.push({
+              role: 'user',
+              content: `[tool result ${id}] ${typeof msg.content === 'string' ? msg.content : ''}`,
+              _isAuto: true,
+            } as LLMMessage);
+            repaired++;
+            log?.(`repairToolMessageOrder: demoted duplicate tool message at #${i} to a user note`);
+            continue;
+          }
+        } else {
+          // Promote: give the assistant turn the missing tool_calls entry.
+          const newId = id || `call_repaired_${i}`;
+          owner.tool_calls = [...declared, {
+            id: newId,
+            type: 'function',
+            function: { name: 'unknown_tool', arguments: '{}' },
+          }];
+          msg.tool_call_id = newId;
+          droppedCalls.push({ id: newId });
+          repaired++;
+          log?.(`repairToolMessageOrder: promoted orphaned tool message at #${i} into the preceding assistant turn`);
+        }
+        answered.add(msg.tool_call_id as string);
+        out.push(msg);
+        // Close the turn once every declared call has an answer.
+        const remaining = (owner.tool_calls ?? []).filter(tc => !answered.has(tc.id));
+        if (remaining.length === 0) {
+          closeTurn();
+        }
+        continue;
+      }
+      // No assistant turn can own it — keep the information as a note.
+      const prefix = id ? `[tool result ${id}] ` : '';
+      out.push({
+        role: 'user',
+        content: `${prefix}${typeof msg.content === 'string' ? msg.content : ''}`,
+        _isAuto: true,
+      } as LLMMessage);
+      repaired++;
+      log?.(`repairToolMessageOrder: demoted orphaned tool message at #${i} to a user note`);
+      continue;
+    }
+
     if (msg.role === 'assistant') {
-      openIds = new Set((msg.tool_calls ?? []).map((tc) => tc.id));
+      // A new assistant turn closes the previous one.
+      if (ownerIdx >= 0) closeTurn();
+      if ((msg.tool_calls ?? []).length > 0) {
+        ownerIdx = out.length;
+        answered.clear();
+        droppedCalls = [...(msg.tool_calls ?? [])];
+      }
+      out.push(msg);
       continue;
     }
-    if (msg.role !== 'tool') {
-      if (msg.role !== 'system') openIds = new Set();
+
+    if (ownerIdx >= 0) {
+      // A note injected between the assistant turn and its results: hold it
+      // until the turn closes, so the tool messages stay adjacent.
+      pendingNotes.push(msg);
+      repaired++;
       continue;
     }
-    const id = msg.tool_call_id;
-    if (id && openIds.has(id)) {
-      // A tool result may only answer the same assistant turn once.
-      openIds.delete(id);
-      continue;
-    }
-    const prefix = msg.tool_call_id ? `[tool result ${msg.tool_call_id}] ` : '';
-    messages[i] = {
-      role: 'user',
-      content: `${prefix}${typeof msg.content === 'string' ? msg.content : ''}`,
-      _isAuto: true,
-    } as LLMMessage;
-    repaired++;
-    log?.(`repairToolMessageOrder: demoted orphaned tool message at #${i} to a user note`);
+
+    out.push(msg);
   }
+
+  if (pendingNotes.length > 0 || ownerIdx >= 0) closeTurn();
+
+  messages.length = 0;
+  messages.push(...out);
   return repaired;
 }
 

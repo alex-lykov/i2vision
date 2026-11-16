@@ -95,11 +95,20 @@ export interface LLMToolCall {
   arguments: Record<string, any>;
 }
 
+/** Citation returned by server-side (proxy) web search. (`@anchor:server-side-search`) */
+export interface LLMSearchSource {
+  title?: string;
+  url?: string;
+  snippet?: string;
+}
+
 export interface LLMResponse {
   content: string;
   /** Chain-of-thought trace from reasoning-capable models (DeepSeek reasoning_content). */
   reasoning?: string;
   toolCalls: LLMToolCall[];
+  /** Server-side search citations, when the provider/proxy attached any. */
+  sources?: LLMSearchSource[];
   tokenUsage?: {
     prompt: number;
     completion: number;
@@ -112,6 +121,8 @@ export interface LLMChunk {
   done: boolean;
   reasoning?: string;
   toolCalls?: LLMToolCall[];
+  /** Server-side search citations, when the provider/proxy attached any. */
+  sources?: LLMSearchSource[];
   tokenUsage?: {
     prompt: number;
     completion: number;
@@ -690,11 +701,19 @@ export class CLI {
                   }));
               }
               
+              // Server-side (proxy) search citations. Accept the same shapes the
+              // provider normalizes (`references`/`citations`) and either a
+              // top-level or per-choice placement. (`@anchor:server-side-search`)
+              const rawSources = chunk.sources ?? chunk.references ?? chunk.citations
+                ?? choice?.sources ?? choice?.references ?? choice?.citations;
+              const sources = this.normalizeSearchSources(rawSources);
+
               yield {
                 text,
                 reasoning,
                 done: isDone,
                 toolCalls: finalToolCalls,
+                sources: sources.length > 0 ? sources : undefined,
                 tokenUsage: chunk.usage ? {
                   prompt: chunk.usage.prompt_tokens,
                   completion: chunk.usage.completion_tokens,
@@ -867,10 +886,14 @@ export class CLI {
       );
     } else {
       // If providerResponse already has LLMResponse shape (content, toolCalls), return it directly
+      const sources = this.normalizeSearchSources(
+        providerResponse.sources ?? providerResponse.references ?? providerResponse.citations
+      );
       if (providerResponse.content !== undefined || providerResponse.toolCalls !== undefined) {
         return {
           content: textContent,
           toolCalls: this.normalizeToolCalls(toolCalls),
+          ...(sources.length > 0 ? { sources } : {}),
           tokenUsage: providerResponse.tokenUsage ?? providerResponse.usage ? {
             prompt: providerResponse.tokenUsage?.prompt ?? providerResponse.usage?.promptTokens ?? 0,
             completion: providerResponse.tokenUsage?.completion ?? providerResponse.usage?.completionTokens ?? 0,
@@ -882,6 +905,7 @@ export class CLI {
       return {
         content: textContent,
         toolCalls: this.normalizeToolCalls(toolCalls),
+        ...(sources.length > 0 ? { sources } : {}),
         tokenUsage: providerResponse.usage ? {
           prompt: providerResponse.usage.promptTokens || 0,
           completion: providerResponse.usage.completionTokens || 0,
@@ -910,6 +934,26 @@ export class CLI {
         arguments: arguments_
       };
     });
+  }
+
+  /**
+   * Normalize server-side search citations into `{ title, url, snippet }`.
+   * Accepts the field aliases used by the providers (`references`/`citations`,
+   * `link`/`href`, `text`/`content`). Returns [] for anything else, so an
+   * unknown payload never breaks the stream. (`@anchor:server-side-search`)
+   */
+  normalizeSearchSources(raw: any): Array<{ title?: string; url?: string; snippet?: string }> {
+    const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.sources) ? raw.sources : []);
+    const out: Array<{ title?: string; url?: string; snippet?: string }> = [];
+    for (const r of list) {
+      if (!r || typeof r !== 'object') continue;
+      const title = r.title || r.name || undefined;
+      const url = r.url || r.link || r.href || undefined;
+      const snippet = r.snippet || r.text || r.content || undefined;
+      if (!url && !title && !snippet) continue;
+      out.push({ title, url, snippet });
+    }
+    return out;
   }
 
   /**

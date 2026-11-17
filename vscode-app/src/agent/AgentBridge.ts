@@ -473,7 +473,7 @@ export class AgentBridge {
    * (`deepseek_web_search` / `deepseek_read_url`). Sources live on
    * `server_tool_calls[].sources` and, for citations, on `annotations[]`.
    * Returns a de-duplicated `{title,url,snippet}` list for the search-card
-   * path. (`@task:T12`)
+   * path. (`@anchor:server-tool-sources`)
    */
   private extractServerToolSources(payload: any): Array<{ title?: string; url?: string; snippet?: string }> {
     const out: Array<{ title?: string; url?: string; snippet?: string }> = [];
@@ -483,13 +483,21 @@ export class AgentBridge {
       seen.add(url);
       out.push({ url, title, snippet });
     };
-    for (const call of (payload?.server_tool_calls ?? []) as any[]) {
-      for (const s of (call?.sources ?? []) as any[]) {
-        push(s?.url, s?.title, s?.snippet);
+    for (const record of (payload?.server_tool_calls ?? []) as any[]) {
+      // One record per STEP: `{index, reasoning_content, calls[]}` — a search
+      // call carries `sources[]`, a read/open call a single `page`. A flat call
+      // record (no `calls[]`) is accepted too. (`@verify:2026-11-16`)
+      const calls: any[] = Array.isArray(record?.calls) ? record.calls : [record];
+      for (const call of calls) {
+        for (const s of (call?.sources ?? []) as any[]) {
+          push(s?.url, s?.title, s?.snippet);
+        }
+        push(call?.page?.url, call?.page?.title, call?.page?.snippet);
       }
     }
     for (const ann of (payload?.annotations ?? []) as any[]) {
-      push(ann?.url, ann?.title);
+      const citation = ann?.url_citation ?? ann;
+      push(citation?.url, citation?.title, citation?.snippet);
     }
     return out;
   }
@@ -804,7 +812,7 @@ export class AgentBridge {
       // No supported backend performs search client-side; hide it everywhere.
       // (A future client-side backend would compare
       // `getSearchBackend(getProviderProfile(...))` against its kind here.)
-      // (`@task:T13`)
+      // (`@anchor:client-search-deferred`)
       return false;
     }
     return true;
@@ -1188,6 +1196,16 @@ export class AgentBridge {
     // chunk so the tab can render a real search card.
     // (`@anchor:server-side-search`)
     let searchSources: Array<{ title?: string; url?: string; snippet?: string }> = [];
+    // The card must be built from the terminal chunk while the stream loop
+    // still holds it: the `break` below skips the generator's cleanup, so
+    // nothing emitted after it is guaranteed to arrive. Reset per iteration.
+    // (`@verify:2026-11-16`)
+    let terminalSearchChunk: any = null;
+    // `server-tools` search is API-decided: the model may answer from its own
+    // knowledge without searching. This records that the turn already showed
+    // citations, so a later `done`-level card cannot claim otherwise.
+    // (`@verify:2026-11-16`)
+    let searchCardsEmitted = false;
 
     let iteration = 0;
     
@@ -1214,6 +1232,11 @@ export class AgentBridge {
     while (true) {
       iteration++;
       this._autoNudge = null;
+      // These describe the CURRENT assistant turn; they must not leak between
+      // iterations or a card from turn N would be re-emitted on turn N+1.
+      // (`@verify:2026-11-16`)
+      terminalSearchChunk = null;
+      searchCardsEmitted = false;
       // Don't reset token usage - it should persist across iterations
       // Only reset at the start of fresh conversations
       
@@ -1600,6 +1623,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // assistant history message (DeepSeek requires the round-trip when tools
       // are sent). (`@anchor:reasoning-round-trip`)
       let iterationReasoning = '';
+      // Server-tool blocks produced by THIS iteration. They belong to the same
+      // assistant turn as `iterationReasoning` and are echoed back verbatim on
+      // the next request. (`@verify:2026-11-16`)
+      let iterationServerToolBlocks: { server_tool_calls?: any[]; annotations?: any[] } = {};
 
       // UNIFIED MESSAGE PREPARATION: Apply compactToolTurnMessages to reduce
       // conversation history to the minimal tool-response turn before ANY LLM call.
@@ -1661,10 +1688,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
           // Server-tool search (`deepseek_web_search`) surfaces sources on
           // `server_tool_calls[]` / `annotations[]`, not `sources`. Fold them
-          // into the search-card path. (`@task:T12`)
+          // into the search-card path. (`@verify:2026-11-16`)
           {
             const stSources = this.extractServerToolSources(plainResponse as any);
             if (stSources.length > 0) searchSources = stSources;
+            iterationServerToolBlocks = {
+              ...(Array.isArray((plainResponse as any).server_tool_calls)
+                ? { server_tool_calls: (plainResponse as any).server_tool_calls }
+                : {}),
+              ...(Array.isArray((plainResponse as any).annotations)
+                ? { annotations: (plainResponse as any).annotations }
+                : {}),
+            };
           }
           // Carry forward token usage from the response
           if (plainResponse.tokenUsage) {
@@ -1765,6 +1800,13 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               }
             }
             if (chunk.toolCalls && chunk.toolCalls.length > 0) { gotAnything = true; streamingToolCalls = chunk.toolCalls; }
+            // A provider may put the flattened citations on the terminal chunk
+            // (`sources`) instead of `server_tool_calls[]`. Take them whenever
+            // search is on, so the card and history work without the `done`
+            // branch. (`@verify:2026-11-16`)
+            if (this.config.model.searchEnabled && Array.isArray((chunk as any).sources) && (chunk as any).sources.length > 0) {
+              searchSources = (chunk as any).sources;
+            }
             if (chunk.tokenUsage) {
               this._lastTokenUsage = chunk.tokenUsage;
               this.llmAdapter.lastKnownPromptTokens = chunk.tokenUsage.prompt;
@@ -1781,26 +1823,45 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               }
             }
             if (chunk.done) {
-              // Synthetic web_search card: the proxy performs search server-side,
-              // so there is no client tool call to render. When search is enabled
-              // AND the provider profile declares server-side search support,
-              // surface a web_search card — with real sources if the proxy
-              // attached any, otherwise a truthful fallback (the observed
-              // default). Providers without it (e.g. the official DeepSeek API)
-              // get no synthetic card: emitting one would claim a search that
-              // never happened. (`@anchor:server-side-search`)
+              terminalSearchChunk = chunk;
+              // The terminal chunk is the last one: after it there
+              // is no client tool call to render. When search is enabled AND the
+              // provider profile declares a search backend, surface a
+              // web_search card — with real sources when the provider attached
+              // any, otherwise a truthful fallback (the observed proxy
+              // default). Providers without a backend get no synthetic card:
+              // emitting one would claim a search that never happened.
+              // (`@anchor:server-side-search`)
+              //
+              // The emitted chunks must be JSON-safe: a `break` after
+              // `tool_call_completed` skips this generator's `finally`, which
+              // is what calls a generator's `.return()`, so the last chunk is
+              // delivered unwrapped and can only carry plain data. Sources are
+              // therefore flattened to `{title,url,snippet}` and the card text
+              // is built by the renderer from `sources` — not here.
               if (this.config.model.searchEnabled) {
                 let sources = Array.isArray((chunk as any).sources) ? (chunk as any).sources : [];
                 // Server-tool search puts sources on `server_tool_calls[]` /
-                // `annotations[]` instead of `sources`. (`@task:T12`)
+                // `annotations[]` instead of `sources`. (`@verify:2026-11-16`)
                 if (sources.length === 0) {
                   sources = this.extractServerToolSources(chunk as any);
                 }
                 if (sources.length > 0) searchSources = sources;
+                // The blocks themselves are echoed back on the next request.
+                if (Array.isArray((chunk as any).server_tool_calls) || Array.isArray((chunk as any).annotations)) {
+                  iterationServerToolBlocks = {
+                    ...(Array.isArray((chunk as any).server_tool_calls)
+                      ? { server_tool_calls: (chunk as any).server_tool_calls }
+                      : {}),
+                    ...(Array.isArray((chunk as any).annotations)
+                      ? { annotations: (chunk as any).annotations }
+                      : {}),
+                  };
+                }
                 const profile = getProviderProfile(this.config.model.provider);
                 const backend = getSearchBackend(profile);
                 // Search card is shown for both `proxy-sources` and
-                // `server-tools`; `none` gets no card. (`@task:T12`)
+                // `server-tools`; `none` gets no card.
                 if (backend === 'none') break;
                 // `server-tools` search is API-decided: the model may not have
                 // searched at all this turn. Without real sources there is
@@ -1831,8 +1892,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                   result: resultText,
                   timestamp: Date.now(),
                   synthetic: true,
-                  sources,
+                  // Plain data only — see the JSON-safe note above.
+                  sources: sources.map((s: any) => ({ title: s.title, url: s.url, snippet: s.snippet })),
                 } as AgentChunk;
+                searchCardsEmitted = true;
               }
               break;
             }
@@ -1935,6 +1998,43 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           if (textBuffer.length === 0 || textBuffer[0] === '') {
             responseText = this.extractFinalResponse(responseText);
             textBuffer = [responseText];
+          }
+
+          // `server-tools` search is decided by the API, so a search can complete
+          // on a turn that produced no client tool call: the `done`-level card
+          // in AgentTabManager is the only place left to show it. Emit the pair
+          // here, without `break`, so the generator's `finally` runs normally
+          // and the chunks are delivered. Only real citations produce a card.
+          // (`@verify:2026-11-16`)
+          if (terminalSearchChunk && !searchCardsEmitted && this.config.model.searchEnabled) {
+            const backend = getSearchBackend(getProviderProfile(this.config.model.provider));
+            const sources: Array<{ title?: string; url?: string; snippet?: string }> =
+              Array.isArray((terminalSearchChunk as any).sources) ? (terminalSearchChunk as any).sources : [];
+            if (backend === 'server-tools' && sources.length > 0) {
+              const query = (() => {
+                for (let mi = messages.length - 1; mi >= 0; mi--) {
+                  const m: any = messages[mi];
+                  if (m?.role === 'user' && typeof m.content === 'string') return m.content.slice(0, 200);
+                }
+                return undefined;
+              })();
+              yield {
+                type: 'tool_call_started',
+                toolName: 'web_search',
+                args: query ? { query } : {},
+                timestamp: Date.now(),
+                synthetic: true,
+              } as AgentChunk;
+              yield {
+                type: 'tool_call_completed',
+                toolName: 'web_search',
+                result: sources.map((s: any) => `- ${s.title ? s.title + ': ' : ''}${s.url || ''}${s.snippet ? ' — ' + s.snippet : ''}`).join('\n'),
+                timestamp: Date.now(),
+                synthetic: true,
+                sources: sources.map((s: any) => ({ title: s.title, url: s.url, snippet: s.snippet })),
+              } as AgentChunk;
+              searchCardsEmitted = true;
+            }
           }
         }
       } else {
@@ -3027,7 +3127,21 @@ Example:
       // `reasoning_content` is carried along because DeepSeek rejects the next
       // request (400) when `tools` is sent and prior assistant turns lost their
       // reasoning. Other providers ignore the extra field. (`@anchor:reasoning-round-trip`)
+      //
+      // Server-tool blocks (`server_tool_calls[]` / `annotations[]`) are stored
+      // VERBATIM as well: the API pairs each call with its result and restores a
+      // read page from its `signature`. Dropping them still succeeds, but the
+      // pages read earlier leave the context. They are not `tool_calls` and are
+      // never executed by this loop. (`@verify:2026-11-16`)
       const assistantReasoning = (iterationReasoning || '').trim();
+      const serverToolBlocks: Record<string, any> = {
+        ...(Array.isArray(iterationServerToolBlocks.server_tool_calls) && iterationServerToolBlocks.server_tool_calls.length > 0
+          ? { server_tool_calls: iterationServerToolBlocks.server_tool_calls }
+          : {}),
+        ...(Array.isArray(iterationServerToolBlocks.annotations) && iterationServerToolBlocks.annotations.length > 0
+          ? { annotations: iterationServerToolBlocks.annotations }
+          : {}),
+      };
       if (currentIterationToolCalls.length > 0) {
         // The assistant turn MUST carry `tool_calls` matching the `tool_call_id`
         // of every result below it. Tool calls extracted from plain text have no
@@ -3051,13 +3165,15 @@ Example:
           content: assistantContent || '',
           tool_calls: toolCallsForHistory,
           ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
-        });
+          ...serverToolBlocks,
+        } as LLMMessage);
       } else {
         messages.push({
           role: 'assistant',
           content: assistantContent || '',
           ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
-        });
+          ...serverToolBlocks,
+        } as LLMMessage);
       }
 
       // Record tool calls in history for pattern detection

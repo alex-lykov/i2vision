@@ -1429,23 +1429,45 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
         if (target) {
           target.classList.remove('running');
           target.classList.add('done');
+          // The result channel has two shapes: a JSON array/`{sources}` list
+          // (synthetic cards) and the tool's plain-text result. A text result
+          // is NEVER citations — `NO_RESULTS: …` means "no backend", not
+          // "searched and found nothing", so the two must not render alike.
+          // Mirrors `src/agent/SearchCardResult.ts` (`@anchor:search-card-result`).
           let sources = [];
-          try {
-            sources = typeof result === 'string' ? JSON.parse(result)
-                    : (Array.isArray(result) ? result : (result && result.sources) || []);
-          } catch (e) { sources = []; }
+          let raw = null;
+          if (typeof result === 'string') {
+            const t = result.trim();
+            raw = t;
+            if (t.charAt(0) === '[' || t.charAt(0) === '{') {
+              try {
+                const parsed = JSON.parse(t);
+                sources = Array.isArray(parsed) ? parsed : (parsed && parsed.sources) || [];
+              } catch (e) { sources = []; }
+            }
+          } else if (Array.isArray(result)) {
+            sources = result;
+          } else if (result && Array.isArray(result.sources)) {
+            sources = result.sources;
+          }
           if (!Array.isArray(sources)) sources = [];
+          // "Searched, found nothing" vs "search not available" vs "results".
+          const outcome = sources.length > 0
+            ? 'sources'
+            : (raw && raw.slice(0, 10).toUpperCase() === 'NO_RESULTS' ? 'unavailable' : 'empty');
           const ul = target.querySelector('.search-card-results');
           if (ul) {
-            ul.innerHTML = sources.length
+            ul.innerHTML = outcome === 'sources'
               ? sources.map(function(s) {
                   return '<li style="margin:4px 0;"><a href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
                     + (s.snippet ? '<div style="font-size:12px;opacity:.8;margin-top:2px;">' + escapeHtml(s.snippet) + '</div>' : '') + '</li>';
                 }).join('')
-              : '<li style="opacity:.6;font-style:italic;">No sources returned</li>';
+              : (outcome === 'unavailable'
+                  ? '<li style="opacity:.7;font-style:italic;">Web search is not available for this provider.</li>'
+                  : '<li style="opacity:.6;font-style:italic;">No sources returned</li>');
           }
           const st = target.querySelector('.search-card-status');
-          if (st) st.textContent = '\u2713';
+          if (st) st.textContent = outcome === 'unavailable' ? '\u2014' : '\u2713';
         }
         return;
       }

@@ -4,7 +4,7 @@ title: "Free-deepseek web_search returns fake success (no data) and loops"
 type: bug
 status: pending
 priority: P1
-progress: 0
+progress: 45
 docs:
   - README.md#tool-calling
   - web-search-card.md
@@ -172,14 +172,19 @@ the answer text. This decision is needed before Phase D of T13 can be closed.
 
 ## Fix directions
 
-- [ ] A. **Never let the stub run as a real tool.** When the resolved backend is
+- [x] A. **Never let the stub run as a real tool.** When the resolved backend is
       `proxy-sources` or `server-tools`, exclude `web_search` from the tool list
       passed to the LLM (extend `AgentBridge.isToolUsable()` / the tool filter
       that already gates on `searchEnabled && profile.supportsSearch`).
-- [ ] B. **If the stub must stay callable** (e.g. future client-side backend),
+      Done for every backend: `isToolUsable()` hides `web_search` regardless of
+      the toggle, because no supported backend searches client-side.
+- [x] B. **If the stub must stay callable** (e.g. future client-side backend),
       change its return to an explicit marker, e.g.
       `{ result: 'NO_RESULTS: server-side search unavailable; do not present this as data' }`,
       so the model stops and does not fabricate an answer around it.
+      Done in `WebSearchTool.ts`; the search card now renders that marker as an
+      explicit "Web search is not available for this provider" state instead of
+      "No sources returned" (`SearchCardResult.ts`, T12 item 5.5).
 - [ ] C. **Confirm and fix the request flag.** Assert that the outgoing body to
       `free-deepseek` contains `search_enabled: true` (or the proxy's actual
       flag name) whenever the user enabled Search. Add a one-line debug log
@@ -187,13 +192,19 @@ the answer text. This decision is needed before Phase D of T13 can be closed.
 - [ ] D. **Parse `sources` end-to-end.** Capture the raw proxy SSE in a fixture,
       map its reference field into `LLMSearchSource` in `normalizeSearchSources()`,
       and assert `done.sources` reaches the webview so the search card renders.
+      Blocked on the proxy emitting `sources` at all (AC4). The consumer half is
+      now covered: `done.sources` → card is pinned by
+      `parseSearchCardResult` tests and the synthetic-chunk pin in
+      `serverSideSearch.test.ts`.
 - [ ] E. **Don't punish honest failure.** Narrow the misbehavior detector so a
       model response that merely explains "the tool returned no data" does not
       trigger a session reset. Only actual plan/tool-call text in a *text*
       channel (while tools were still offered) should count.
-- [ ] F. **Cross-link T12.** When implementing T12 Phase 1, the backend
+- [x] F. **Cross-link T12.** When implementing T12 Phase 1, the backend
       descriptor must include `{ backend: 'proxy-sources' }` for `free-deepseek`
       and `3dllm`, and the tool filter must honor it (A above).
+      Done: `searchRequestComposition.test.ts` pins the backend per profile and
+      the request composition.
 
 ## Acceptance criteria
 

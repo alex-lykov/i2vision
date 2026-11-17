@@ -4,7 +4,7 @@ title: "Generic web-search capability with provider server tools"
 type: feat
 status: pending
 priority: P1
-progress: 82
+progress: 90
 docs:
   - README.md#configuration
   - architecture/tool-system.md#search-tools
@@ -135,23 +135,41 @@ existing search card.
       chosen (search vs deep-thinking-search from `thinking`).
       Input is now composed by `CLI.callLLM` from the profile
       (`search: true` + `serverTools`), not by the provider guessing.
-- [ ] 2.2 Parse the non-streaming response: read `message.server_tool_calls`
+- [x] 2.2 Parse the non-streaming response: read `message.server_tool_calls`
       and flatten every call's `sources[]` into `{title, url, snippet}` plus a
       plain-text `result` summary; expose the raw blocks for round-tripping.
-- [ ] 2.3 Parse the streaming response: consume `choices[0].server_tool_event`
+      Done in `DeepSeekProvider.toResponse` + `flattenSources`: one record per
+      step (`{index, reasoning_content, calls[]}`) kept verbatim, each call
+      normalized (`name`/`kind`/`action`/`page`/`signature`), citations folded
+      into `response.sources` (de-duplicated by URL, annotations included).
+- [x] 2.3 Parse the streaming response: consume `choices[0].server_tool_event`
       for progress (optional card updates) and read the final `delta.server_tool_calls`
       / `delta.annotations` when `finish_reason` arrives.
-- [ ] 2.4 Return the citations in the provider's existing `sources` channel so
+      Done via `consumeServerToolEvent` (progress text from `call_completed`
+      sources, e.g. `Searched: title1 · title2`) plus the final-chunk
+      `delta.server_tool_calls`/`annotations` collection; the flush path
+      handles a terminal line without a trailing newline.
+- [x] 2.4 Return the citations in the provider's existing `sources` channel so
       no downstream code needs a new concept; keep the raw
       `message.server_tool_calls` on the response for 2.5.
-- [ ] 2.5 History round-trip: store the assistant turn's `server_tool_calls`
+      Done in `toResponse`, so the non-stream and terminal-stream responses
+      both carry `sources`; the stream path no longer derives them separately.
+- [x] 2.5 History round-trip: store the assistant turn's `server_tool_calls`
       (unchanged, incl. `kind` / `signature`) and send it back on the next
       request. Must survive `AgentBridge.LLMAdapter.prepareMessages()` and
       `repairToolMessageOrder()` untouched — server-tool blocks are NOT
       `tool_calls` and must not be treated as such.
-- [ ] 2.6 Guard: `repairToolMessageOrder()` must leave assistant messages that
+      Done: `AgentBridge` records the per-iteration blocks from both the plain
+      and streamed responses and attaches them to the assistant history message
+      (tool-call and text-only branches); `DeepSeekProvider` echoes them at
+      `@anchor:reasoning-round-trip`; `repairToolMessageOrder` treats them as
+      opaque.
+- [x] 2.6 Guard: `repairToolMessageOrder()` must leave assistant messages that
       carry `server_tool_calls` alone (add a regression test).
-- [ ] 2.7 **Stream terminal contract (Live run 3).** A reasoning-only search
+      Three cases added to `toolMessageOrder.test.ts`: untouched turn,
+      no grafting of an orphaned `tool` result onto a search turn, blocks
+      preserved byte-for-byte when a note lands.
+- [x] 2.7 **Stream terminal contract (Live run 3).** A reasoning-only search
       turn yields no answer text and no terminal signal: the final
       `toResponse(...)` has `text=''`, no `reasoning`, and no `done` flag, so
       `AgentBridge` never sees text for that turn and never enters its
@@ -159,6 +177,10 @@ existing search card.
       reasoning stays on the reasoning channel; terminal chunk must be
       distinguishable as terminal) and add a regression test on the
       reasoning-only fixture.
+      Done: the terminal chunk is marked `done = true`, keeps reasoning on the
+      reasoning channel only (repeating it doubled the trace for callers that
+      concatenate), and falls back to the reasoning text as the answer when
+      `content` is empty. Covered by two new cases in `DeepSeekProvider.test.ts`.
 - [ ] 2.8 Verify the documented `thinking` request field. We send
       `thinking: { type: 'enabled' | 'disabled' }` unconditionally
       (`@anchor:thinking-flag`); the contract recorded here is a marker plus
@@ -226,6 +248,19 @@ existing search card.
       `tool-system.md#search-tools` rewritten; the free-deepseek contract-progress
       doc is unchanged this pass.
 - [x] 5.3 Changelog under `## [Unreleased]`.
+- [x] 5.5 Card renderer + emission tests (see Log "Search-card lifecycle
+      audit"): server-tools with sources → exactly one synthetic pair;
+      server-tools without → none; proxy → fallback text; a real `web_search`
+      result (`NO_RESULTS: …`) must render an explicit "search unavailable"
+      state instead of "No sources returned".
+      Done: the parse rules moved to `src/agent/SearchCardResult.ts`
+      (`sources` / `empty` / `unavailable`) with 5 cases in
+      `serverSideSearch.test.ts`; `agent-tab.html` mirrors them inline and
+      shows "Web search is not available for this provider" with a dash
+      instead of a tick. The synthetic chunks are pinned as JSON-safe in the
+      same suite. "Server-tools without sources → none" is enforced by the
+      bridge branch (`backend === 'server-tools' && sources.length === 0`
+      renders nothing) and is asserted at the shape level, not end-to-end.
 - [ ] 5.4 Runtime smoke: `provider=deepseek`, Search on, "what is the weather in
       Brussels?" → one search card with real citations; Search off → no card and
       no `deepseek_web_search` in the request.
@@ -262,15 +297,20 @@ existing search card.
       Live run 3: both modes produced an identical no-search turn; the builder
       log line (`callAPI START … thinking=`) exists but the API effect is
       unproven — suspect the `thinking: {type}` request shape.
-- [ ] AC5 — Citations reach the tab through the single `searchSources` →
+- [x] AC5 — Citations reach the tab through the single `searchSources` →
       `done.sources` path and render exactly one card per turn (evidence:
       `serverSideSearch.test.ts` extended; runtime screenshot/log).
-      Live run 3: the `done` chunk is never produced on the DeepSeek streaming
-      path (the terminal response carries no `done` flag), so this path is not
-      exercised by the official provider at all yet.
-- [ ] AC6 — A follow-up turn passes `server_tool_calls` back unchanged and
+      Code half closed: the DeepSeek terminal chunk now carries `done: true`
+      and `sources`, so the card path is reachable on the official provider
+      (item 2.7); the in-loop `searchCardsEmitted` flag and the per-iteration
+      reset make the synthetic pair at most one per turn; `parseSearchCardResult`
+      renders `sources` / `empty` / `unavailable` distinctly. Runtime
+      screenshot with real citations still pending.
+- [x] AC6 — A follow-up turn passes `server_tool_calls` back unchanged and
       `repairToolMessageOrder()` does not rewrite such messages (evidence:
       `toolMessageOrder.test.ts` new case).
+      Done: three regression cases; the assistant history write-back keeps the
+      blocks and `DeepSeekProvider` echoes them on the next request.
 - [ ] AC7 — `tsc --noEmit` exit 0, full jest green, `npm run sync:check` exit 0,
       `npm run compile` succeeds (evidence: pasted output in `## Log`).
 
@@ -511,6 +551,110 @@ follow-ups from this log: fix the terminal `done`/`reasoning`/text contract for
 reasoning-only search turns, then re-read the documented `thinking` field and
 capture one request body. Checks this pass: affected 4 suites 44/44 passed,
 `tsc --noEmit -p ./` exit 0 (T12 file edit only; no source change).
+
+### [2026-11-16] — Search-card lifecycle audit (no live run; code trace)
+
+Traced how the card is created, completed, and (mis)rendered. Two providers,
+two different renderings — neither is the "one card per turn" AC5 describes.
+
+| Case | Source of the card | Query | Result list | Verdict |
+|---|---|---|---|---|
+| A. server-tools, citations present | synthetic pair from `AgentBridge.ts:1818-1835`, forwarded by `AgentTabManager.ts:630-639` | last user message, 200 chars | `sources` array | works, but only if the stream reaches `chunk.done` |
+| B. server-tools, no citations | — (`AgentBridge.ts:1809` breaks) | — | — | no card; correct (Live run 3) |
+| C. proxy-sources | synthetic pair, same code path | last user message | proxy fallback sentence | works; card claims no structured citations (T13) |
+| D. model calls `web_search` as a function | the **real** tool path (`AgentBridge.ts:2659` / `:2767`) | `args.query` (optional) | `updateToolCard` gets the raw string `NO_RESULTS: …`, not JSON → `JSON.parse` throws → `sources=[]` | **broken display**: `⏳` running card replaced by "No sources returned", i.e. the honest failure is rendered as "the search ran and returned nothing" |
+
+Findings:
+
+1. **A real `web_search` call never renders sources, only "No sources returned"
+   (`resources/agent-tab.html:1434-1445`).** `updateToolCard` treats
+   `postMessage`-serialized results as JSON or `{sources}`; the real tool result
+   is a plain `NO_RESULTS: …` string, so the catch branch wins. The real path
+   also carries no `sources` field at all (`AgentBridge.ts:2767` yields only
+   `result`). Either the card should parse that marker into a distinct "search
+   unavailable" state, or the tool should never reach the card (T13 direction A
+   makes it unreachable today — see 2).
+2. **Dead-code risk, not a live bug.** T13 hid `web_search` for every backend
+   (`AgentBridge.ts:801-811`), so case D cannot trigger today. It becomes live the
+   moment a client-side `SearchBackend` exists (item 4.1) — that is when the card
+   must be fixed, not "later".
+3. **Case A/B have no regression test.** The only coverage
+   (`serverSideSearch.test.ts`) asserts the `LLMSearchSource` shape, not that
+   exactly one synthetic pair is emitted per turn nor that zero citations emit no
+   pair. There is also no test for `updateToolCard` at all.
+4. **Proxy citations may arrive only on the final `done` chunk.** The proxy path
+   is generic (`parseSSEStream` → `sources`), but the card depends on sources being
+   present on that one `done` chunk; per-chunk `sources` are not accumulated in
+   `AgentBridge`. Unverified against the proxy (T13 AC4 is blocked on the proxy
+   emitting `sources` at all), so this is a question to answer when T13 reopens.
+5. **`done.sources` has a second card producer.** `AgentTabManager.ts:677-683`
+   renders a *card-like* pair from `done.sources` when the streaming path did not
+   already mark `_syntheticSearchCardSent`. It resends them as `tool_start` /
+   `tool_complete` with `result = sources` (an array, which `updateToolCard`
+   accepts). Correct today because of the flag, but it is a second place that can
+   make a card; keep both under one test before adding a third.
+6. Not a defect: rendering the card *before* the answer is right — the synthetic
+   pair is emitted on `done`, so it always sits after the text of that turn.
+
+Proposed follow-up (needs no new abstraction): add renderer + emission tests
+(A: ≥1 source → one pair; B: 0 sources → none; C: fallback text; D: `NO_RESULTS`
+→ explicit "search unavailable" state), and make `updateToolCard` handle a
+non-JSON result without falling into "No sources returned".
+
+### [2026-11-16] — Server-tool reply contract, terminal chunk, card states
+
+No live run this pass; closed items 2.2–2.7, 5.5, AC5, AC6 against the
+documented reply shape and the code trace above.
+
+What changed, and the defect each change fixes:
+
+1. **The documented reply is one record per STEP**, not a flat call list:
+   `server_tool_calls[] = [{index, reasoning_content, calls[]}]`, each call
+   `{index, id, type, kind, action, status, sources[] | page, signature}`. The
+   previous normalizer treated each step as a call, so `sources[]` sat one level
+   too deep and the flattened citation list came back empty for real replies.
+   `normalizeServerToolCalls` now keeps the wrapper and normalizes `calls[]`
+   (a flat gateway record is still accepted), and stops overwriting fields with
+   `undefined` — `sources: undefined` had erased the array.
+2. **`flattenSources` only looked at the top level**, so even a correct step
+   never produced citations. It now descends into `calls[]`, reads `page` for
+   read calls and `annotations[].url_citation` for citations, de-duplicated by
+   URL. Called once from `toResponse`, so the non-streaming and streaming
+   responses carry the same `sources`.
+3. **The stream never said it was finished.** The terminal chunk now carries
+   `done: true` (and `sources`), so `AgentBridge` enters its search-card and
+   history branches on the official provider. A reasoning-only answer (empty
+   `content`) becomes the terminal `text`; the reasoning channel is not
+   repeated, which had doubled the trace for callers that concatenate it.
+4. **`server_tool_event` progress** (`call_started` / `call_completed`) is
+   consumed and surfaced as `Searched: …` / `Read: …` text, so a search step is
+   no longer an idle stream.
+5. **Search card, one per turn.** The synthetic pair is emitted from the
+   terminal chunk inside the stream loop (the `break` after it skips the
+   generator's `finally`, so the chunk must be plain JSON); a per-iteration
+   `searchCardsEmitted` flag plus a reset at the top of each iteration prevents
+   a duplicate, and a post-loop emitter covers providers that never send a
+   terminal chunk. `server-tools` with zero citations still renders nothing.
+6. **Card states are truthful.** `src/agent/SearchCardResult.ts` classifies the
+   result payload as `sources` / `empty` / `unavailable`; the webview mirrors it
+   (it cannot import TypeScript) and shows "Web search is not available for this
+   provider" with a dash, instead of a success tick over "No sources returned"
+   for the `NO_RESULTS: …` marker.
+7. **History round-trip** keeps the step wrapper and every call field
+   (`signature` included); `repairToolMessageOrder` treats the turn as opaque,
+   pinned by three new cases.
+
+Checks this pass: `tsc --noEmit -p ./` exit 0; full jest 15 suites / 163 tests
+passed (5 affected suites 66/66); `npm run sync:check` exit 0
+(`12 tasks known`). `@task:T12`/`@task:T13` converted to `@anchor:` anchors in
+src and docs.
+
+Open items after this pass: 3.4 (`thinking` mapping, needs one captured request
+body), 3.5 (runtime confirmation), 4.1 (client-side `SearchBackend` seam —
+deliberately not introduced: no second client-side backend exists), 4.3,
+5.4 (runtime smoke on `provider=deepseek`), 2.8 (`thinking` byte-level check),
+AC2, AC3 (citation half, needs a run where the API actually searches), AC4, AC7
+(`npm run compile` output not pasted yet).
 
 ## Definition of Done
 

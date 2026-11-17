@@ -421,10 +421,11 @@ describe('DeepSeekProvider server-tool search turn (aligned web-search capabilit
 
     const body = sentBody(fetchSpy);
     // The tool NAME is the type (api-docs/guides/web_tools); there is no
-    // `server_tool` wrapper — the API answers 422 "unknown variant".
+    // `server_tool` wrapper — the API answers 422 "unknown variant". The
+    // documented declaration also carries `name` (Messages example).
     expect(body.tools).toEqual([
-      { type: 'deepseek_web_search' },
-      { type: 'deepseek_read_url' },
+      { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+      { type: 'deepseek_read_url', name: 'deepseek_read_url' },
     ]);
     // Mixing server tools with function tools is a 400/422.
     expect(JSON.stringify(body.tools)).not.toContain('read_file');
@@ -464,5 +465,216 @@ describe('DeepSeekProvider server-tool search turn (aligned web-search capabilit
     } as any);
 
     expect(sentBody(fetchSpy).tools).toEqual(fnTools);
+  });
+});
+
+/*
+ * Server-tool RESPONSE contract (api-docs/guides/web_tools).
+ *
+ * Non-streaming: `message.server_tool_calls[]` is one entry per STEP
+ * `{index, reasoning_content, calls[]}`; each call carries `sources[]`
+ * (search) or a single `page` (read), plus `signature`. Citations also arrive
+ * as `message.annotations[]`. The provider must keep the step wrapper (the API
+ * pairs steps on the next turn), flatten the citations into `sources`, and
+ * mark the terminal stream chunk `done` so the agent loop can render a card
+ * and echo the blocks back. (`@anchor:server-tool-sources`)
+ */
+describe('DeepSeekProvider server-tool response contract', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const stepResponse = {
+    choices: [
+      {
+        message: {
+          content: 'Brussels is dry today.',
+          server_tool_calls: [
+            {
+              index: 0,
+              reasoning_content: 'need the forecast',
+              calls: [
+                {
+                  index: 0,
+                  id: 'stc_1',
+                  type: 'deepseek_web_search',
+                  kind: 'search',
+                  action: { query: 'Brussels weather' },
+                  status: 'completed',
+                  sources: [
+                    { title: 'Meteo', url: 'https://meteo.example/brussels', snippet: 'dry' },
+                    { title: 'News', url: 'https://news.example/bxl' },
+                  ],
+                  signature: 'sig-search-1',
+                },
+              ],
+            },
+            {
+              index: 1,
+              calls: [
+                {
+                  index: 0,
+                  id: 'stc_2',
+                  type: 'deepseek_read_url',
+                  kind: 'read_link',
+                  action: { url: 'https://meteo.example/brussels' },
+                  status: 'completed',
+                  page: { title: 'Brussels - Meteo', url: 'https://meteo.example/brussels', snippet: 'page body' },
+                  signature: 'sig-read-1',
+                },
+              ],
+            },
+          ],
+          annotations: [
+            { url_citation: { url: 'https://news.example/bxl', title: 'News', start: 0, end: 9 } },
+          ],
+        },
+        finish_reason: 'stop',
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  };
+
+  it('keeps the documented step wrapper and each call verbatim', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(mockJsonResponse(stepResponse) as any);
+
+    const res: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      search: true,
+    } as any);
+
+    expect(res.server_tool_calls).toHaveLength(2);
+    // The step wrapper survives: dropping it breaks the next-turn pairing.
+    expect(res.server_tool_calls[0].reasoning_content).toBe('need the forecast');
+    expect(res.server_tool_calls[0].calls).toHaveLength(1);
+    const search = res.server_tool_calls[0].calls[0];
+    expect(search.name).toBe('deepseek_web_search');
+    expect(search.kind).toBe('search');
+    expect(search.action).toEqual({ query: 'Brussels weather' });
+    expect(search.signature).toBe('sig-search-1');
+    expect(search.sources).toHaveLength(2);
+    // Read calls keep their single `page`.
+    const read = res.server_tool_calls[1].calls[0];
+    expect(read.name).toBe('deepseek_read_url');
+    expect(read.page.url).toBe('https://meteo.example/brussels');
+    expect(res.annotations).toHaveLength(1);
+    expect(res.annotations[0].url_citation.url).toBe('https://news.example/bxl');
+  });
+
+  it('flattens step sources, pages and annotations into `sources` once', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(mockJsonResponse(stepResponse) as any);
+
+    const res: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      search: true,
+    } as any);
+
+    // The read page URL is the same as the first search source: one entry.
+    expect(res.sources).toEqual([
+      { url: 'https://meteo.example/brussels', title: 'Meteo', snippet: 'dry' },
+      { url: 'https://news.example/bxl', title: 'News', snippet: undefined },
+    ]);
+  });
+
+  it('accepts a flat (unwrapped) call record from a gateway', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
+      mockJsonResponse({
+        choices: [
+          {
+            message: {
+              content: 'ok',
+              server_tool_calls: [
+                {
+                  id: 'stc_9',
+                  type: 'deepseek_web_search',
+                  kind: 'search',
+                  sources: [{ title: 'Only', url: 'https://only.example' }],
+                },
+              ],
+            },
+          },
+        ],
+      }) as any,
+    );
+
+    const res: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      search: true,
+    } as any);
+
+    expect(res.server_tool_calls[0].calls[0].name).toBe('deepseek_web_search');
+    expect(res.sources).toEqual([{ url: 'https://only.example', title: 'Only', snippet: undefined }]);
+  });
+
+  it('streams the server-tool events, marks the terminal chunk done and emits sources', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
+      mockStreamResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"looking it up"}}]}',
+        'data: {"choices":[{"delta":{},"server_tool_event":{"type":"call_started","call":{"id":"stc_1","type":"deepseek_web_search"}}}]}',
+        'data: {"choices":[{"delta":{},"server_tool_event":{"type":"call_completed","call":{"id":"stc_1","type":"deepseek_web_search","kind":"search","sources":[{"title":"Meteo","url":"https://meteo.example/x"}]}}}]}',
+        'data: {"choices":[{"delta":{"content":"Dry today.","server_tool_calls":[{"index":0,"calls":[{"id":"stc_1","type":"deepseek_web_search","kind":"search","sources":[{"title":"Meteo","url":"https://meteo.example/x"}]}]}],"annotations":[{"url_citation":{"url":"https://meteo.example/x","title":"Meteo"}}]},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ]) as any,
+    );
+
+    const gen: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: true,
+      search: true,
+    } as any);
+
+    let streamedText = '';
+    let terminal: any;
+    for await (const chunk of gen) {
+      if (chunk.text) streamedText += chunk.text;
+      if (chunk.done === true) terminal = chunk;
+    }
+
+    // `call_completed` is surfaced as progress text so the stream is not idle.
+    expect(streamedText).toContain('Searched: Meteo');
+    expect(terminal).toBeDefined();
+    expect(terminal.text).toBe('Dry today.');
+    expect(terminal.server_tool_calls[0].calls[0].name).toBe('deepseek_web_search');
+    expect(terminal.annotations).toHaveLength(1);
+    expect(terminal.sources).toEqual([{ url: 'https://meteo.example/x', title: 'Meteo', snippet: undefined }]);
+  });
+
+  it('answers a reasoning-only search stream instead of returning an empty turn', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
+      mockStreamResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"I could not search; here is what I know."}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ]) as any,
+    );
+
+    const gen: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: true,
+      search: true,
+    } as any);
+
+    let terminal: any;
+    for await (const chunk of gen) {
+      if (chunk.done === true) terminal = chunk;
+    }
+
+    // Live run 3: a reasoning-only stream produced `text: ''` and no `done`.
+    expect(terminal).toBeDefined();
+    expect(terminal.text).toBe('I could not search; here is what I know.');
+    expect(terminal).not.toHaveProperty('sources');
   });
 });

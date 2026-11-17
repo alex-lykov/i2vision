@@ -36,14 +36,14 @@ export interface ProviderSessionPolicy {
   resetOnProviderChange: boolean;
 }
 
-/** Which search implementation a provider profile exposes. (`@task:T12`) */
+/** Which search implementation a provider profile exposes. (`@anchor:search-capability`) */
 export type SearchBackendKind = 'proxy-sources' | 'server-tools' | 'none';
 
-/** Server-tool names a provider may declare in `tools`. (`@task:T12`) */
+/** Server-tool names a provider may declare in `tools`. (`@anchor:search-capability`) */
 export type ProviderServerToolName = 'deepseek_web_search' | 'deepseek_read_url';
 
 /**
- * Declarative search capability. (`@task:T12`)
+ * Declarative search capability. (`@anchor:search-capability`)
  *
  * - `proxy-sources` — the proxy runs the search and returns `sources` on the
  *   response (client just renders them).
@@ -59,7 +59,7 @@ export interface ProviderSearchConfig {
    * One-line capability statement injected into the prompt **only on search
    * turns**. Without it the model reasons from the workspace tool catalog
    * (file / git / terminal / build) and concludes it has no web access, even
-   * though the request carries search. (`@task:T12`)
+   * though the request carries search. (`@anchor:search-capability`)
    */
   systemRule?: string;
 }
@@ -74,7 +74,7 @@ export interface ProviderSearchConfig {
  * currently available", and that sentence is what made a search turn answer
  * "none of the tools in this workspace can fetch it". The rule therefore
  * positively instructs the model to answer web-fact questions itself instead of
- * deferring to the user. (`@task:T12`)
+ * deferring to the user. (`@anchor:search-capability`)
  */
 export const SEARCH_TURN_RULES: Record<Exclude<SearchBackendKind, 'none'>, string> = {
   'server-tools':
@@ -97,7 +97,7 @@ export const SEARCH_TURN_RULES: Record<Exclude<SearchBackendKind, 'none'>, strin
 
 /**
  * Resolve a profile's search backend. `undefined` / legacy `supportsSearch`
- * fall back to the pre-T12 semantics so old configs keep working. (`@task:T12`)
+ * fall back to the pre-T12 semantics so old configs keep working. (`@anchor:search-capability`)
  */
 export function getSearchBackend(profile: ProviderProfile): SearchBackendKind {
   if (profile.search) return profile.search.backend;
@@ -132,7 +132,7 @@ export interface ProviderProfile {
    */
   supportsThinking?: boolean;
   /**
-   * @deprecated Superseded by `search.backend` (`@task:T12`). Kept only for
+   * @deprecated Superseded by `search.backend` (`@anchor:search-capability`). Kept only for
    * backward compatibility with older configs and readers; the search
    * descriptor below is the single source of truth.
    */
@@ -141,7 +141,7 @@ export interface ProviderProfile {
    * Declarative search capability — which backend satisfies the generic
    * `web_search` capability for this provider. `undefined` behaves like
    * `{ backend: 'none' }`. No provider-name branch is needed downstream.
-   * (`@task:T12`)
+   * (`@anchor:search-capability`)
    */
   search?: ProviderSearchConfig;
   /**
@@ -215,7 +215,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: [...DEEPSEEK_MODELS],
     // Reasoning depth is a request option (thinking {type}). Web search is a
     // *server tool*: declared in `tools`, executed by the API; the model — not
-    // the client — decides when to use it. (`@task:T12`)
+    // the client — decides when to use it. (`@anchor:search-capability`)
     supportsThinking: true,
     supportsSearch: false,
     search: { backend: 'server-tools', serverTools: ['deepseek_web_search', 'deepseek_read_url'] },
@@ -264,7 +264,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: ['deepseek-v4.1-flash'],
     supportsThinking: true,
     supportsSearch: true,
-    // The proxy executes the search and emits `sources`. (`@task:T12`)
+    // The proxy executes the search and emits `sources`. (`@anchor:search-capability`)
     search: { backend: 'proxy-sources' },
     maxContextLength: 64000,
     transport: {
@@ -307,7 +307,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     defaultModel: 'deepseek-chat',
     maxContextLength: 64000,
     // The proxy takes thinking/search as request options too, and executes
-    // the search itself, emitting `sources`. (`@task:T12`)
+    // the search itself, emitting `sources`. (`@anchor:search-capability`)
     supportsThinking: true,
     supportsSearch: true,
     search: { backend: 'proxy-sources' },
@@ -381,7 +381,7 @@ export function getToolRules(profile: ProviderProfile, toolsEnabled: boolean): s
 /**
  * The rule to add on a search turn, if any. `searchEnabled === false` or a
  * `none` backend yields `undefined`, so a provider without search never claims
- * web access. (`@task:T12`)
+ * web access. (`@anchor:search-capability`)
  */
 export function getSearchTurnRule(profile: ProviderProfile, searchEnabled: boolean): string | undefined {
   if (!searchEnabled) return undefined;
@@ -402,7 +402,7 @@ export function wrapSearchTurnRule(rule: string): string {
 /**
  * Remove a previously injected search-turn block, if any. Returns the input
  * unchanged when the block is absent. Idempotent, so callers can strip before
- * deciding whether the current turn still needs it. (`@task:T12`)
+ * deciding whether the current turn still needs it. (`@anchor:search-capability`)
  */
 export function stripSearchTurnRule(text: string): string {
   const begin = text.indexOf(SEARCH_TURN_RULE_BEGIN);

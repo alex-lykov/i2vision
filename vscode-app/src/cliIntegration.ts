@@ -43,6 +43,21 @@ export interface LLMMessage {
       arguments: string;
     };
   }[];
+  /**
+   * Assistant thinking trace. DeepSeek requires it back on every assistant turn
+   * when `tools` are sent (400 otherwise). (`@anchor:reasoning-round-trip`)
+   */
+  reasoning_content?: string;
+  /**
+   * Server-tool invocations executed by the provider's API (e.g. DeepSeek's
+   * `deepseek_web_search`). Kept VERBATIM for the round-trip: the API pairs each
+   * call with its result and restores a read page from its `signature`. These
+   * are not `tool_calls` and are never executed by the agent loop.
+   * (`@verify:2026-11-16`)
+   */
+  server_tool_calls?: any[];
+  /** Citation annotations of the assistant turn, echoed back unchanged. */
+  annotations?: any[];
   _isNudge?: boolean;
   _isAuto?: boolean;
 }
@@ -71,7 +86,7 @@ export interface LLMOptions {
   /**
    * Server-tool names to declare on a search turn (`backend === 'server-tools'`).
    * Composed from the provider profile by `CLI.callLLM`, never by a
-   * provider-name branch. (`@task:T12`)
+   * provider-name branch. (`@anchor:search-capability`)
    */
   serverTools?: string[];
   /** Per-request timeout in seconds (forwarded to the provider). */
@@ -116,6 +131,9 @@ export interface LLMResponse {
   toolCalls: LLMToolCall[];
   /** Server-side search citations, when the provider/proxy attached any. */
   sources?: LLMSearchSource[];
+  /** Raw server-tool blocks, echoed back verbatim on the next turn. See `LLMMessage`. */
+  server_tool_calls?: any[];
+  annotations?: any[];
   tokenUsage?: {
     prompt: number;
     completion: number;
@@ -130,6 +148,14 @@ export interface LLMChunk {
   toolCalls?: LLMToolCall[];
   /** Server-side search citations, when the provider/proxy attached any. */
   sources?: LLMSearchSource[];
+  /**
+   * Raw server-tool blocks from the provider's API. Kept off the JSON payload:
+   * every chunk is serialized before it reaches the webview, and these records
+   * are large (encrypted pages, per-step reasoning). The agent loop reads them
+   * directly and keeps only the flattened citations in the card payload.
+   * (`@verify:2026-11-16`)
+   */
+  serverToolBlocks?: { server_tool_calls?: any[]; annotations?: any[] };
   tokenUsage?: {
     prompt: number;
     completion: number;
@@ -808,7 +834,7 @@ export class CLI {
       //   - `proxy-sources`: the proxy searches server-side; a plain boolean
       //     flag is the whole request shape.
       //   - `none`: search is not attached at all, whatever the toggle says.
-      // (`@anchor:server-side-search`) (`@task:T12`)
+      // (`@anchor:server-side-search`) (`@anchor:search-capability`)
       const searchProfile = provider ? getProviderProfile(provider) : undefined;
       const searchBackend = searchProfile ? getSearchBackend(searchProfile) : 'none';
       const searchWanted = options?.search_enabled === true && searchBackend !== 'none';
@@ -916,11 +942,25 @@ export class CLI {
       const sources = this.normalizeSearchSources(
         providerResponse.sources ?? providerResponse.references ?? providerResponse.citations
       );
+      // Server-tool search (`deepseek_web_search`) surfaces its citations on
+      // `server_tool_calls[]` / `annotations[]`, not on `sources`. Those blocks
+      // must reach the agent loop: it renders the card from them and echoes
+      // them back verbatim on the next turn (a read page is restored from
+      // `signature`). (`@verify:2026-11-16`)
+      const serverToolBlocks = {
+        ...(Array.isArray(providerResponse.server_tool_calls) && providerResponse.server_tool_calls.length > 0
+          ? { server_tool_calls: providerResponse.server_tool_calls }
+          : {}),
+        ...(Array.isArray(providerResponse.annotations) && providerResponse.annotations.length > 0
+          ? { annotations: providerResponse.annotations }
+          : {}),
+      };
       if (providerResponse.content !== undefined || providerResponse.toolCalls !== undefined) {
         return {
           content: textContent,
           toolCalls: this.normalizeToolCalls(toolCalls),
           ...(sources.length > 0 ? { sources } : {}),
+          ...serverToolBlocks,
           tokenUsage: providerResponse.tokenUsage ?? providerResponse.usage ? {
             prompt: providerResponse.tokenUsage?.prompt ?? providerResponse.usage?.promptTokens ?? 0,
             completion: providerResponse.tokenUsage?.completion ?? providerResponse.usage?.completionTokens ?? 0,
@@ -933,6 +973,7 @@ export class CLI {
         content: textContent,
         toolCalls: this.normalizeToolCalls(toolCalls),
         ...(sources.length > 0 ? { sources } : {}),
+        ...serverToolBlocks,
         tokenUsage: providerResponse.usage ? {
           prompt: providerResponse.usage.promptTokens || 0,
           completion: providerResponse.usage.completionTokens || 0,

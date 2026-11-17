@@ -17,8 +17,8 @@
  *   - `none` — the toggle is ignored entirely.
  *
  * And the client `web_search` function tool is never offered, because no
- * supported backend performs search client-side (`@task:T13`).
- * (`@anchor:server-side-search`) (`@task:T12`)
+ * supported backend performs search client-side (`@anchor:client-search-deferred`).
+ * (`@anchor:server-side-search`) (`@anchor:search-capability`)
  */
 
 const logSpy = jest.fn();
@@ -148,7 +148,7 @@ describe('CLI.callLLM composes the search request from the profile', () => {
  * A declared server tool is invisible in the function-tool catalog, so on a
  * search turn the prompt must say "web access is ON" — otherwise the model
  * answers "none of my tools can fetch it" and never triggers the search.
- * (`@task:T12`)
+ * (`@anchor:search-capability`)
  */
 describe('prepareMessages injects the search-turn capability block', () => {
   const diag = { log: () => undefined } as any;
@@ -195,7 +195,7 @@ describe('prepareMessages injects the search-turn capability block', () => {
     expect(system.toLowerCase()).toContain('web search is on');
     // The rule must not read as "the tool exists somewhere but you cannot call
     // it" — that is what made a thinking-on turn answer "no mechanism to emit
-    // search calls". (`@task:T12`)
+    // search calls". (`@anchor:search-capability`)
     expect(system).not.toContain('must not be emitted as function calls');
   });
 

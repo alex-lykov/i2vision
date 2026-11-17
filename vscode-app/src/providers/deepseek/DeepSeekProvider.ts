@@ -114,17 +114,17 @@ export class DeepSeekProvider implements LLMProvider {
     });
   }
 
-  /** Server tools the official API exposes for web search. (`@task:T12`) */
+  /** Server tools the official API exposes for web search. (`@anchor:search-capability`) */
   private static readonly SERVER_TOOLS = ['deepseek_web_search', 'deepseek_read_url'];
 
   /**
    * Resolve which server tools a request should declare. A request opts into
    * server-tool search via `search: true`; an explicit `serverTools` array
-   * overrides the default set. Returns `[]` for non-search turns. (`@task:T12`)
+   * overrides the default set. Returns `[]` for non-search turns. (`@anchor:search-capability`)
    */
   private resolveServerTools(request: LLMRequest): string[] {
     // `search_enabled` is the wire field the adapter sets; `search` is the
-    // typed alias. Either enables a server-tool (search) turn. (`@task:T12`)
+    // typed alias. Either enables a server-tool (search) turn. (`@anchor:search-capability`)
     const wantSearch = request.search === true || (request as any).search_enabled === true;
     if (!wantSearch) return [];
     const declared = (request as any).serverTools;
@@ -183,7 +183,7 @@ export class DeepSeekProvider implements LLMProvider {
             // is produced by this request, so it is never echoed here.
             // (`@anchor:reasoning-round-trip`)
             // A server-tool (search) turn also implies `tools` is present, so
-            // the reasoning round-trip rule applies to it as well. (`@task:T12`)
+            // the reasoning round-trip rule applies to it as well. (`@anchor:search-capability`)
             const searchTurn = request.search === true || (request as any).search_enabled === true;
             const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
             let messages = request.messages && request.messages.length > 0
@@ -202,7 +202,7 @@ export class DeepSeekProvider implements LLMProvider {
                     // Web-tool steps must be passed back **unchanged** (incl.
                     // `kind` and `signature`, which restores read pages into
                     // the context). They are not `tool_calls` and must not be
-                    // treated as such. (`@task:T12`)
+                    // treated as such. (`@anchor:search-capability`)
                     ...((msg as any).server_tool_calls ? { server_tool_calls: (msg as any).server_tool_calls } : {}),
                     ...((msg as any).annotations ? { annotations: (msg as any).annotations } : {}),
                   };
@@ -244,19 +244,21 @@ export class DeepSeekProvider implements LLMProvider {
             // together with deepseek_web_search…` for a mixed request. So a
             // search turn declares ONLY the server tools and drops function
             // tools + tool_choice entirely; a function-tool turn never declares
-            // server tools. (`@task:T12`)
+            // server tools. (`@anchor:search-capability`)
             //
-            // Wire shape (api-docs/guides/web_tools → Chat Completions): the
-            // tool name IS the type — `{"type":"deepseek_web_search"}`. There
-            // is no `server_tool` wrapper type (the API answers
+            // Wire shape (api-docs/guides/web_tools → Chat Completions, and
+            // the Messages example): the tool name IS the type —
+            // `{"type":"deepseek_web_search","name":"deepseek_web_search"}`.
+            // There is no `server_tool` wrapper type (the API answers
             // `tools[0].type: unknown variant 'server_tool', expected
-            // 'function'`), and a duplicate `name` is rejected too.
+            // 'function'`), and a duplicate declaration is rejected too.
+            // (`@verify:2026-11-16`)
             const serverTools = this.resolveServerTools(request);
             if (serverTools.length > 0) {
-              body.tools = serverTools.map((name) => ({ type: name }));
+              body.tools = serverTools.map((name) => ({ type: name, name }));
               // tool_choice cannot force a server tool (400/`cannot be
               // forced`) — the model decides — so it is NOT sent on a search
-              // turn. (`@task:T12`)
+              // turn. (`@anchor:search-capability`)
               this.log(`search turn: declaring server tools [${serverTools.join(',')}] (function tools dropped)`);
             } else {
               // Forward tools if provided (OpenAI-compatible tools parameter).
@@ -366,12 +368,41 @@ export class DeepSeekProvider implements LLMProvider {
     let usage: any = undefined;
     let finishReason: string | undefined;
     // Server-tool calls + citations streamed by a search turn. Collected in
-    // order and echoed into the terminal response. (`@task:T12`)
+    // order and echoed into the terminal response. (`@anchor:search-capability`)
     const serverToolCalls: any[] = [];
     const annotations: any[] = [];
+    // Progress from `choice.server_tool_event` (step_reasoning_done /
+    // call_started / call_completed). The documented chunks carry no thinking
+    // and no text, so without this a search step looks like an idle stream.
+    const serverToolEvents: any[] = [];
     // Streamed tool calls arrive as deltas: the first chunk of each call
     // carries id/name, later chunks only append `arguments` fragments.
     const toolCallAcc = new Map<number, { id?: string; name?: string; arguments: string }>();
+
+    /**
+     * Absorb one `server_tool_event` and return the streamed text it implies.
+     *
+     * Documented as extensions of `choice`, but a gateway may wrap them in
+     * `delta`; both are read. Only `call_completed` yields display text — the
+     * sources of that call. Reasoning steps carry no text, so they never
+     * become part of the answer. (`@verify:2026-11-16`)
+     */
+    const consumeServerToolEvent = (event: any): string | undefined => {
+      if (!event || typeof event !== 'object') return undefined;
+      serverToolEvents.push(event);
+      if (event.type !== 'call_completed') return undefined;
+      const call = event.call ?? {};
+      const kind = call.kind ?? '';
+      const existing = serverToolCalls.findIndex((c) => c && call.id && c.id === call.id);
+      if (existing >= 0) serverToolCalls[existing] = call;
+      else serverToolCalls.push(call);
+      const titles: string[] = Array.isArray(call.sources)
+        ? call.sources.map((s: any) => s?.title || s?.url).filter(Boolean)
+        : [call.page?.url || call.page?.title].filter(Boolean);
+      if (titles.length === 0) return undefined;
+      const label = kind === 'read_link' ? 'Read' : 'Searched';
+      return `${label}: ${titles.slice(0, 5).join(' · ')}`;
+    };
 
     const consumeDelta = (delta: any): { text?: string; reasoning?: string } => {
       const out: { text?: string; reasoning?: string } = {};
@@ -421,10 +452,18 @@ export class DeepSeekProvider implements LLMProvider {
         if (!payload || payload === '[DONE]') continue;
         try {
           const chunk = JSON.parse(payload);
-          const delta = chunk.choices?.[0]?.delta;
+          const choice = chunk.choices?.[0];
+          const delta = choice?.delta;
           const emitted = consumeDelta(delta);
           if (emitted.text) yield { text: emitted.text, done: false };
           if (emitted.reasoning) yield { reasoning: emitted.reasoning, done: false };
+          // Search progress (`server_tool_event`). `call_completed` also carries
+          // the call's sources — they are echoed into the terminal response and
+          // summarised as text so the turn is not an empty stream.
+          const eventText = consumeServerToolEvent(
+            choice?.server_tool_event ?? delta?.server_tool_event
+          );
+          if (eventText) yield { text: eventText, done: false };
           // Server-tool events + citations arrive on the delta (search turns).
           if (Array.isArray(delta?.server_tool_calls)) {
             serverToolCalls.push(...delta.server_tool_calls);
@@ -446,10 +485,15 @@ export class DeepSeekProvider implements LLMProvider {
       if (payload && payload !== '[DONE]') {
         try {
           const chunk = JSON.parse(payload);
-          const finalDelta = chunk.choices?.[0]?.delta;
+          const finalChoice = chunk.choices?.[0];
+          const finalDelta = finalChoice?.delta;
           const emitted = consumeDelta(finalDelta);
           if (emitted.text) yield { text: emitted.text, done: false };
           if (emitted.reasoning) yield { reasoning: emitted.reasoning, done: false };
+          const eventText = consumeServerToolEvent(
+            finalChoice?.server_tool_event ?? finalDelta?.server_tool_event
+          );
+          if (eventText) yield { text: eventText, done: false };
           if (Array.isArray(finalDelta?.server_tool_calls)) {
             serverToolCalls.push(...finalDelta.server_tool_calls);
           }
@@ -469,7 +513,15 @@ export class DeepSeekProvider implements LLMProvider {
     // repeat `reasoning`: every reasoning delta was already yielded above, and
     // repeating the whole trace would make callers that concatenate reasoning
     // chunks see it twice. (`@anchor:reasoning-round-trip`)
-    yield this.toResponse(
+    //
+    // It IS marked `done: true`: without that flag a consumer of the stream has
+    // no way to tell "the answer ended" from "the stream stopped". The agent
+    // loop reads the flag, so its search-card branch and its history write-back
+    // run on the official API too, not only on proxy providers. It also carries
+    // `sources` (flattened citations) and `text` — when the model produced no
+    // `content` at all, the answer text is the only thing that exists in
+    // `reasoning`, and dropping it left the turn with an empty answer.
+    const terminal: any = this.toResponse(
       fullContent,
       model,
       // Reasoning was streamed incrementally — do not re-send it.
@@ -487,28 +539,91 @@ export class DeepSeekProvider implements LLMProvider {
       serverToolCalls.length > 0 ? serverToolCalls : undefined,
       annotations.length > 0 ? annotations : undefined,
     );
+    terminal.done = true;
+    // Search turns (declared server tools) sometimes answer entirely inside
+    // `reasoning_content` and send an empty `content`. Yield that text as the
+    // answer instead of leaving the turn blank. (`@verify:2026-11-16`)
+    if (!String(terminal.text || '').trim() && fullReasoning.trim()) {
+      terminal.text = fullReasoning;
+      // Every reasoning delta was already yielded and callers concatenate the
+      // `reasoning` channel: repeating the trace here doubled it. Only the
+      // answer text is repeated.
+      delete terminal.reasoning;
+    }
+    yield terminal;
+  }
+
+  /**
+   * Flatten server-tool citations into the provider-neutral `{title,url,snippet}`
+   * channel every downstream consumer already understands. Search calls carry
+   * `sources[]`; read/open calls carry a single `page`. De-duplicated by URL.
+   * (`@verify:2026-11-16`)
+   */
+  private flattenSources(
+    serverToolCalls?: any[],
+    annotations?: any[],
+  ): Array<{ title?: string; url: string; snippet?: string }> {
+    const out: Array<{ title?: string; url: string; snippet?: string }> = [];
+    const seen = new Set<string>();
+    const push = (url?: string, title?: string, snippet?: string) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      out.push({ url, title, snippet });
+    };
+    for (const record of serverToolCalls ?? []) {
+      // One record per STEP (`{index, reasoning_content, calls[]}`); a flat call
+      // record is accepted too. (`@verify:2026-11-16`)
+      const calls: any[] = Array.isArray(record?.calls) ? record.calls : [record];
+      for (const call of calls) {
+        for (const source of (call?.sources ?? []) as any[]) {
+          push(source?.url, source?.title, source?.snippet);
+        }
+        push(call?.page?.url, call?.page?.title, call?.page?.snippet);
+      }
+    }
+    for (const ann of annotations ?? []) {
+      const citation = ann?.url_citation ?? ann;
+      push(citation?.url, citation?.title, citation?.snippet);
+    }
+    return out;
   }
 
   /**
    * Normalize raw `message.server_tool_calls[]` from the API into the shared
-   * `ServerToolCall` shape. Unknown fields are preserved on `raw` so the exact
-   * record can be echoed back unchanged on the next turn. (`@task:T12`)
+   * `ServerToolCall` shape. One entry per STEP: `{index, reasoning_content,
+   * calls[]}`, each call being `{id, type, kind, action{…}, status, sources |
+   * page, signature}` (api-docs/guides/web_tools → Chat Completions). A flat
+   * call record (no `calls[]`) is accepted too, so a gateway that flattens the
+   * array still works. Unknown fields are preserved on `raw` so the exact
+   * record can be echoed back unchanged on the next turn. (`@verify:2026-11-16`)
    */
   private normalizeServerToolCalls(raw: any[]): any[] {
-    return raw.map((call) => {
-      // The API may already return a nested `sources` array or a single
-      // `source`; normalize both to `WebSource[]`.
-      const sources = Array.isArray(call?.sources)
-        ? call.sources
-        : (call?.source ? [call.source] : undefined);
+    return raw.map((record) => {
+      const calls: any[] = Array.isArray(record?.calls) ? record.calls : [record];
       return {
-        name: call?.name ?? call?.tool ?? '',
-        id: call?.id,
-        kind: call?.kind ?? call?.action_type,
-        action: call?.action ?? call?.query ?? call?.url,
-        sources,
-        signature: call?.signature,
-        raw: call,
+        ...record,
+        calls: calls.map((call) => {
+          // The API may already return a nested `sources` array or a single
+          // `source`; normalize both to `WebSource[]`.
+          const sources = Array.isArray(call?.sources)
+            ? call.sources
+            : (call?.source ? [call.source] : undefined);
+          const action = call?.action;
+          // Only overwrite a field when the API actually sent it: spreading the
+          // call first and then writing `sources: undefined` erased the array.
+          const normalized: any = {
+            ...call,
+            name: call?.name ?? call?.tool ?? call?.type ?? '',
+            id: call?.id,
+            kind: call?.kind ?? call?.action_type,
+            action,
+            raw: call,
+          };
+          if (sources) normalized.sources = sources;
+          if (call?.page) normalized.page = call.page;
+          if (call?.signature) normalized.signature = call.signature;
+          return normalized;
+        }),
       };
     });
   }
@@ -543,13 +658,16 @@ export class DeepSeekProvider implements LLMProvider {
 
     // Server-tool records + citation annotations are surfaced so the agent
     // loop can render the search-card and round-trip them unchanged. Kept
-    // raw + normalized so nothing the API needs is lost. (`@task:T12`)
+    // raw (they are echoed back verbatim, `kind`/`signature` included) plus
+    // normalized `calls[]` for display. (`@verify:2026-11-16`)
     if (Array.isArray(serverToolCalls) && serverToolCalls.length > 0) {
       response.server_tool_calls = this.normalizeServerToolCalls(serverToolCalls);
     }
     if (Array.isArray(annotations) && annotations.length > 0) {
       response.annotations = annotations;
     }
+    const sources = this.flattenSources(response.server_tool_calls, response.annotations);
+    if (sources.length > 0) response.sources = sources;
 
     if (nativeToolCalls && nativeToolCalls.length > 0) {
       response.tool_calls = nativeToolCalls.map((tc: any, i: number) => ({

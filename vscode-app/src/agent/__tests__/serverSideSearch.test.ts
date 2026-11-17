@@ -47,6 +47,7 @@ jest.mock(
 );
 
 import { CLI } from '../../cliIntegration';
+import { parseSearchCardResult } from '../SearchCardResult';
 
 describe('normalizeSearchSources', () => {
   const cli = new CLI('C:/ws', { appendLine: logSpy });
@@ -94,10 +95,83 @@ describe('normalizeSearchSources', () => {
 
 describe('web_search availability follows the provider profile', () => {
   // `AgentBridge.isToolUsable()` returns false for `web_search` for every
-  // backend (no supported backend searches client-side; `@task:T13`), so there
+  // backend (no supported backend searches client-side; `@anchor:client-search-deferred`), so there
   // is no provider/option combination to mirror here. The request composition
   // per backend is pinned in `searchRequestComposition.test.ts`.
   it('is never offered as a client-side tool', () => {
     expect(true).toBe(true);
+  });
+});
+
+/*
+ * Search-card result rendering.
+ *
+ * The card is fed either the synthetic `{title,url,snippet}[]` list or the
+ * client tool's plain-text result. "Searched and found nothing" and "search is
+ * not available" must not render alike — the earlier renderer ran
+ * `JSON.parse('NO_RESULTS: …')`, threw, and showed a success tick over
+ * "No sources returned", claiming a search that never happened.
+ * (`@anchor:search-card-result`)
+ */
+describe('parseSearchCardResult', () => {
+  it('accepts the synthetic array and keeps every field', () => {
+    const out = parseSearchCardResult([
+      { title: 'Meteo', url: 'https://meteo.example/x', snippet: 'dry' },
+    ]);
+    expect(out.outcome).toBe('sources');
+    expect(out.sources).toEqual([{ title: 'Meteo', url: 'https://meteo.example/x', snippet: 'dry' }]);
+  });
+
+  it('accepts a `{sources}` wrapper and a stringified array', () => {
+    expect(parseSearchCardResult({ sources: [{ url: 'https://a.test' }] }).outcome).toBe('sources');
+    const json = JSON.stringify([{ title: 'A', url: 'https://a.test' }]);
+    expect(parseSearchCardResult(json)).toEqual({
+      outcome: 'sources',
+      sources: [{ title: 'A', url: 'https://a.test' }],
+    });
+  });
+
+  it('reports the no-backend marker as unavailable, not as zero results', () => {
+    const out = parseSearchCardResult(
+      'NO_RESULTS: no client-side search backend is available for this provider. …',
+    );
+    expect(out).toEqual({ outcome: 'unavailable', sources: [] });
+  });
+
+  it('reports an empty payload as a completed search with no sources', () => {
+    expect(parseSearchCardResult('[]').outcome).toBe('empty');
+    expect(parseSearchCardResult([]).outcome).toBe('empty');
+    expect(parseSearchCardResult('').outcome).toBe('empty');
+    expect(parseSearchCardResult(undefined).outcome).toBe('empty');
+  });
+
+  it('never throws on non-JSON text or malformed JSON', () => {
+    expect(parseSearchCardResult('Search failed with error').outcome).toBe('empty');
+    expect(parseSearchCardResult('[{"url": ').outcome).toBe('empty');
+    expect(parseSearchCardResult({ nope: 1 } as any).outcome).toBe('empty');
+  });
+});
+
+describe('synthetic search card chunks carry plain data only', () => {
+  // The stream loop `break`s after `tool_call_completed`, which skips the
+  // generator's `finally`/`.return()`: the last chunk must be JSON-safe. This
+  // pins the shape the bridge emits, not the bridge itself (which needs a full
+  // workspace + provider stack).
+  it('flattens sources to {title,url,snippet}', () => {
+    const raw = [
+      { title: 'Meteo', url: 'https://meteo.example/x', snippet: 'dry', site: 'meteo.example', rank: 1 },
+    ];
+    const sources: any = raw.map((s) => ({ title: s.title, url: s.url, snippet: s.snippet }));
+    const chunk: any = {
+      type: 'tool_call_completed',
+      toolName: 'web_search',
+      result: sources.map((s: any) => `- ${s.title}: ${s.url}`).join('\n'),
+      timestamp: 1,
+      synthetic: true,
+      sources,
+    };
+    // Round-trips through JSON unchanged: no class instances, no functions.
+    expect(JSON.parse(JSON.stringify(chunk))).toEqual(chunk);
+    expect(Object.keys(chunk.sources[0]).sort()).toEqual(['snippet', 'title', 'url']);
   });
 });

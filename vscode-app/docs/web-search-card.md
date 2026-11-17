@@ -252,14 +252,51 @@ turn — the model decides whether to search.
 #### 9.2.2 Reply shape + history round-trip
 
 `LLMResponse`/`LLMMessage` gained `server_tool_calls[]`
-(`name/kind/action/sources/signature/raw`) and `annotations[]`. The DeepSeek
-provider parses them from the non-streaming `message` and from streaming
-`delta.server_tool_calls` / `delta.annotations`, folds their `sources` into the
-`searchSources → done.sources` card path via `extractServerToolSources()`, and
-echoes the whole records back **unchanged** on the next turn.
+(`name/kind/action/sources/signature/raw`) and `annotations[]`. The documented
+reply shape (api-docs `guides/web_tools`) is **one record per step**:
+
+```json
+"server_tool_calls": [
+  { "index": 0, "reasoning_content": "…",
+    "calls": [ { "index": 0, "id": "…", "type": "deepseek_web_search",
+                 "kind": "search", "action": { "query": "…" },
+                 "status": "completed",
+                 "sources": [ { "title": "…", "url": "…", "snippet": "…" } ],
+                 "signature": "…" } ] }
+]
+```
+
+A read call carries a single `page` instead of `sources[]`. The provider keeps
+each step wrapper verbatim (the API pairs steps on the next turn) and also
+accepts a flat call record from a gateway. Citations are flattened **once** in
+`DeepSeekProvider.toResponse()` — step `calls[].sources[]`, `calls[].page`, and
+`annotations[].url_citation` — into the de-duplicated `sources` channel, so the
+non-streaming response and the terminal streaming chunk carry the same shape.
+`AgentBridge.extractServerToolSources()` walks the same structure and feeds the
+`searchSources → done.sources` card path; the chat-completions stream reports
+progress through `choice.server_tool_event` (`call_started` / `call_completed`),
+which the provider surfaces as `Searched: …` / `Read: …` text.
+The whole records are echoed back **unchanged** on the next turn.
 `repairToolMessageOrder()` treats any assistant turn with `server_tool_calls` as
 opaque: it is never a function-tool owner, never has a `tool` result grafted on,
-and is never dropped as "unanswered" (`@task:T12`).
+and is never dropped as "unanswered" (`@anchor:search-capability`).
+
+#### 9.2.2.1 Terminal streaming chunk
+
+The official API's stream ends without an explicit "answer finished" frame, so
+the provider's terminal chunk (the aggregated `toResponse`) is marked `done` and
+carries `sources`. Without that flag `AgentBridge` never entered its
+search-card / history branch on the official provider. A search turn may answer
+entirely inside `reasoning_content` with an empty `content`: the reasoning text
+then becomes the terminal `text`, while the reasoning *channel* is not repeated
+(the callers concatenate it, and repeating the trace doubled it).
+
+The search card is emitted from the terminal chunk while the stream loop still
+holds it, because the `break` after `tool_call_completed` skips the generator's
+`finally`: the chunk must be plain JSON data (`{title,url,snippet}` only). At
+most one synthetic pair is emitted per turn (`searchCardsEmitted`), and the
+bridge can still emit it after the stream when a provider ends without a
+terminal chunk.
 
 - The tab's Search toggle stays visible but disabled with the tooltip
   "This provider has no server-side web search, so web_search is not offered for it."
@@ -301,11 +338,30 @@ now carries a capability block on **every search turn**:
 ### 9.3 Tests
 
 `src/agent/__tests__/serverSideSearch.test.ts` — `normalizeSearchSources` field
-aliases / wrapper shape / malformed input, and the profile-driven availability
-predicate. `@task:T12` adds a regression test that `repairToolMessageOrder()`
-leaves a `server_tool_calls` assistant turn untouched (no dropped declarations,
-no grafted `tool` result, records echoed verbatim).
+aliases / wrapper shape / malformed input, the profile-driven availability
+predicate, and `parseSearchCardResult` (`sources` / `empty` / `unavailable`),
+plus a pin that the synthetic chunk is JSON-safe.
+`toolMessageOrder.test.ts` has three server-tool cases: an untouched turn, no
+grafted `tool` result on a search turn, and blocks preserved byte-for-byte when
+a note lands mid-turn.
 `src/agent/__tests__/searchRequestComposition.test.ts` pins the request shape per
 backend and the capability block: present for `server-tools` and
 `proxy-sources`, absent for `none`, exactly once per call, and removed after
 Search is turned off.
+`src/providers/deepseek/__tests__/DeepSeekProvider.test.ts` pins the reply side:
+the step wrapper kept with every call field, a flat gateway record accepted,
+sources folded from steps + pages + annotations without duplicates, the streamed
+`server_tool_event` progress, the terminal chunk (`done`, `sources`) and a
+reasoning-only answer.
+
+### 9.4 Card rendering of a tool result
+
+The card is fed either the synthetic citation list or the client tool's plain
+text (`NO_RESULTS: …` when a provider has no client-side backend). Both used to
+go through `JSON.parse`, so the text threw and the card showed "No sources
+returned" under a success tick — indistinguishable from a real search with zero
+hits. `src/agent/SearchCardResult.ts` now classifies the payload as `sources`,
+`empty` or `unavailable`, and `resources/agent-tab.html` mirrors the rules
+inline (it cannot import TypeScript): `unavailable` renders "Web search is not
+available for this provider" with a dash instead of a tick.
+

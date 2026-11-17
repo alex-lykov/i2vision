@@ -69,7 +69,7 @@ export function repairToolMessageOrder(
    * An assistant turn carrying server-tool calls (e.g. `deepseek_web_search`)
    * is NOT a function-tool owner: the client never fulfils it, and it must be
    * echoed back unchanged, so the repair pass must never rewrite it, attach a
-   * `tool` result to it, or drop it as an "unanswered" turn. (`@task:T12`)
+   * `tool` result to it, or drop it as an "unanswered" turn. (`@anchor:search-capability`)
    */
   const isServerToolTurn = (m: LLMMessage): boolean =>
     m.role === 'assistant' && Array.isArray((m as any).server_tool_calls)
@@ -204,7 +204,7 @@ export function repairToolMessageOrder(
       if (ownerIdx >= 0) closeTurn();
       // Server-tool turns carry API-executed calls + citations that must be
       // passed back unchanged. They are never a function-tool owner and never
-      // subject to "unanswered call" dropping. (`@task:T12`)
+      // subject to "unanswered call" dropping. (`@anchor:search-capability`)
       if (isServerToolTurn(msg)) {
         out.push(msg);
         continue;
@@ -410,7 +410,7 @@ export class LLMAdapter {
   // method, and the shipped `out/agent/AgentBridge.*` build had lost the method
   // entirely (no prompt assembly in a live session at all). Whatever step
   // stripped it, a public member cannot be treated as an unused-private-member
-  // candidate. (`@anchor:search-turn-prompt`) (`@task:T12`)
+  // candidate. (`@anchor:search-turn-prompt`) (`@anchor:search-capability`)
   async prepareMessages(config: LLMAdapterConfig, messages: LLMMessage[], tools: LLMTool[]): Promise<LLMMessage[]> {
     const promptCfg = config.prompt;
     const modelProfile = config.modelProfiles?.[config.modelId];
@@ -426,7 +426,7 @@ export class LLMAdapter {
     // build) and answers "I have no web access" although the request carries
     // search. It is injected on EVERY call (not into the one-shot `tool-rules`
     // part), because a cached system message is frozen for the whole session and
-    // the Search toggle can change between turns. (`@task:T12`)
+    // the Search toggle can change between turns. (`@anchor:search-capability`)
     const searchTurnRule = config.providerProfile
       ? getSearchTurnRule(config.providerProfile, config.searchEnabled)
       : undefined;
@@ -438,7 +438,7 @@ export class LLMAdapter {
       // search turn the search is decided by the model without a function call
       // (server-tools) or by the service (proxy-sources), so that sentence is
       // what made the model refuse to answer at all. Scope it to the listed
-      // function tools. (`@task:T12`)
+      // function tools. (`@anchor:search-capability`)
       toolProtocol = `${toolProtocol}\n\nThe rule above applies to the function tools listed here. Web search is separate and needs no function call.`;
     }
     const providerPromptOverrides = config.providerPromptRules?.[config.provider];
@@ -528,7 +528,7 @@ export class LLMAdapter {
     // Inject the search-turn capability block (dynamic) — every call, so the
     // Search toggle works mid-session. Any previous copy is stripped first, so
     // the block never accumulates and never survives a Search-off turn.
-    // (`@task:T12`)
+    // (`@anchor:search-capability`)
     if (searchTurnRule) {
       const searchBlock = wrapSearchTurnRule(searchTurnRule);
       const systemIdx = trimmedMessages.findIndex(m => m.role === 'system');
@@ -734,7 +734,7 @@ export class LLMAdapter {
     text += '## TOOL CALL FORMAT (STRICT)\n';
     // "Output ONLY" / "No prose" is what stopped a web-fact answer on a search
     // turn from being written at all (the model decided it had no legal way to
-    // continue). Keep the JSON shape, drop the absolute wording. (`@task:T12`)
+    // continue). Keep the JSON shape, drop the absolute wording. (`@anchor:search-capability`)
     text += 'When you call one of these tools, emit exactly ONE JSON object per tool call. No prose, no code fences, no XML/DSML tags.\n';
     text += 'CORRECT: {"name":"read_file","arguments":{"path":"src/main.ts"}}\n';
     text += 'INCORRECT: never use DSML/XML tags around tool calls\n';

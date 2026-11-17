@@ -158,4 +158,64 @@ describe('repairToolMessageOrder', () => {
     expect(repairToolMessageOrder(msgs)).toBe(0);
     expectProtocolValid(msgs);
   });
+
+  /*
+   * Server-tool turns (`deepseek_web_search` / `deepseek_read_url`) are
+   * API-executed: the client never runs them and must echo the record back
+   * verbatim (the API pairs each call with its result and restores a read page
+   * from `signature`). The repair pass must therefore treat them as opaque —
+   * never rewrite, absorb, or drop them — even when the history around them is
+   * malformed. (`@anchor:server-tool-sources`)
+   */
+  const serverToolTurn = (): LLMMessage => ({
+    role: 'assistant',
+    content: 'Brussels is dry.',
+    reasoning_content: 'looked it up',
+    server_tool_calls: [{
+      index: 0,
+      calls: [{
+        id: 'stc_1',
+        type: 'deepseek_web_search',
+        kind: 'search',
+        sources: [{ title: 'Meteo', url: 'https://meteo.example/bxl' }],
+        signature: 'sig-1',
+      }],
+    }],
+    annotations: [{ url_citation: { url: 'https://meteo.example/bxl', title: 'Meteo' } }],
+  }) as LLMMessage;
+
+  it('leaves a server-tool turn without function-tool results untouched', () => {
+    const turn = serverToolTurn();
+    const msgs = [user('weather?'), turn, { role: 'assistant', content: 'Dry today.' } as LLMMessage];
+    const before = JSON.stringify(msgs);
+    expect(repairToolMessageOrder(msgs)).toBe(0);
+    expect(JSON.stringify(msgs)).toBe(before);
+  });
+
+  it('never grafts an orphaned tool result onto a server-tool turn', () => {
+    const turn = serverToolTurn();
+    const msgs = [user('weather?'), turn, toolResult('ghost', 'stray result')];
+    repairToolMessageOrder(msgs);
+    // The search turn is unchanged: no `tool_calls` invented on it.
+    expect((msgs[1] as any).server_tool_calls[0].calls[0].id).toBe('stc_1');
+    expect((msgs[1] as any).tool_calls).toBeUndefined();
+    // The stray result survives as a note rather than being attached.
+    expect(roles(msgs)).toEqual(['user', 'assistant', 'user']);
+    expect(`${msgs[2].content}`).toContain('stray result');
+  });
+
+  it('keeps server-tool blocks when a note lands, and keeps function turns valid', () => {
+    const turn = serverToolTurn();
+    const msgs = [
+      user('weather?'),
+      turn,
+      user('[SEARCH OPTIMIZATION] also check tomorrow'),
+      assistantCall(['c1']),
+      toolResult('c1'),
+    ];
+    repairToolMessageOrder(msgs);
+    // The search turn keeps its blocks byte-for-byte.
+    expect(JSON.stringify(msgs[1])).toBe(JSON.stringify(turn));
+    expectProtocolValid(msgs.filter((m) => m.role !== 'user' || m.content.startsWith('[SEARCH')));
+  });
 });

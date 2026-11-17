@@ -1,7 +1,7 @@
 import type { LLMProviderCapabilities } from '../types/provider-types';
 import { DEEPSEEK_MODELS } from './deepseek/DeepSeekModels';
 
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai';
 
 /**
  * The transport-level part of `LLMProviderCapabilities` — everything the agent
@@ -339,6 +339,29 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
     toolPolicy: { mode: 'prompt', promptRules: '' },
     prompt: { toolRules: '' },
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+  },
+  // OpenAI – official API with native tool calls, streaming, and vision support
+  'openai': {
+    id: 'openai',
+    defaultModel: 'gpt-4o-mini',
+    maxContextLength: 128000,
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'],
+    transport: {
+      streaming: true,
+      nativeToolCalls: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    },
+    // Pricing per 1M tokens (gpt-4o-mini): $0.15 in / $0.60 out.
+    pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 },
+    modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
+    toolPolicy: { mode: 'native' },
+    prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
 };

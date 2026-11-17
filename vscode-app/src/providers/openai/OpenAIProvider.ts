@@ -1,0 +1,322 @@
+/*
+ * Copyright (c) 2026. Oleksii Lykov.
+ *
+ * Licensed under the MIT License.
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * OpenAI Provider implementation – follows the official OpenAI Chat Completions API.
+ *
+ * Supports streaming via SSE, native tool calls, structured messages, and vision
+ * (multi-modal input). Requires an API key (OPENAI_API_KEY or model options).
+ */
+
+import { LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse } from '../../types/provider-types';
+import { ErrorHandler } from '../../core/ErrorHandler';
+import { ErrorContext } from '../../core/types';
+import { extractToolCallFromText } from '../common/toolCalls';
+
+export class OpenAIProvider implements LLMProvider {
+  private baseUrl: string;
+  private apiKey: string;
+  private defaultModel: string;
+  private errorHandler: ErrorHandler;
+  private outputChannel?: any;
+  private readonly REQUEST_TIMEOUT_MS: number = 120000; // 2 min
+  private readonly MAX_RETRY_ATTEMPTS: number = 3;
+  private readonly BASE_RETRY_DELAY_MS: number = 1000;
+  private readonly MAX_RETRY_DELAY_MS: number = 10000;
+
+  constructor(
+    baseUrl: string,
+    apiKey: string,
+    defaultModel: string,
+    errorHandler: ErrorHandler,
+    outputChannel?: any,
+  ) {
+    this.baseUrl = baseUrl.replace(/\/$/, '');
+    this.apiKey = apiKey;
+    this.defaultModel = defaultModel;
+    this.errorHandler = errorHandler;
+    this.outputChannel = outputChannel;
+  }
+
+  getProviderName(): string {
+    return 'OpenAI';
+  }
+
+  getCapabilities(): LLMProviderCapabilities {
+    return {
+      streaming: true,
+      nativeToolCalls: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      maxContextLength: 128000,
+      chatEndpoint: '/v1/chat/completions',
+      healthEndpoint: '/v1/models',
+    };
+  }
+
+  validateConfiguration(): void {
+    if (!this.baseUrl) {
+      throw new Error('OpenAI base URL is required');
+    }
+    if (!this.apiKey) {
+      throw new Error('OpenAI API key is required');
+    }
+  }
+
+  private log(message: string): void {
+    if (this.outputChannel) {
+      this.outputChannel.appendLine(`[OpenAI] ${message}`);
+    }
+  }
+
+  private buildHeaders(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${this.apiKey}`,
+    };
+  }
+
+  async callAPI(request: LLMRequest): Promise<LLMResponse | AsyncGenerator<any>> {
+    const model = request.model || this.defaultModel;
+    const callId = `call_${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
+    this.log(`callAPI START id=${callId} model=${model}`);
+
+    const context: ErrorContext = {
+      request: {
+        model,
+        prompt: request.prompt,
+        options: {
+          temperature: request.temperature,
+          top_p: request.topP,
+          max_tokens: request.maxTokens,
+        },
+      },
+    } as ErrorContext;
+
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= this.MAX_RETRY_ATTEMPTS; attempt++) {
+      try {
+        return await this.errorHandler.handleError(
+          async () => {
+            // Build messages – fallback to a single user message if none supplied.
+            let messages = request.messages && request.messages.length > 0
+              ? request.messages.map((msg) => ({
+                  role: msg.role,
+                  content: msg.content,
+                  ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
+                  ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+                }))
+              : [{ role: 'user', content: request.prompt }];
+
+            const useStream = (request as any).stream !== undefined ? (request as any).stream : true;
+
+            const body: any = {
+              model,
+              messages,
+              stream: useStream,
+              temperature: request.temperature ?? 0.7,
+              top_p: request.topP ?? 1,
+              max_tokens: request.maxTokens ?? 4096,
+            };
+
+            // Include tools if provided (native tool calling support).
+            if (request.tools && request.tools.length > 0) {
+              body.tools = request.tools;
+            }
+
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
+
+            let response: Response;
+            try {
+              response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+                method: 'POST',
+                headers: this.buildHeaders(),
+                body: JSON.stringify(body),
+                signal: controller.signal,
+              });
+            } finally {
+              clearTimeout(timeout);
+            }
+
+            if (!response.ok) {
+              const errorText = await response.text().catch(() => '');
+              const err: any = new Error(`OpenAI API error: ${response.status} ${response.statusText}${errorText ? ' - ' + errorText : ''}`);
+              err.status = response.status;
+              throw err;
+            }
+
+            if (!useStream) {
+              const json: any = await response.json();
+              const text = json.choices?.[0]?.message?.content || '';
+              const reasoning = json.choices?.[0]?.message?.reasoning_content || '';
+              const toolCalls = json.choices?.[0]?.message?.tool_calls;
+              return this.toResponse(text, model, reasoning, json.usage, request, toolCalls);
+            }
+
+            // Streaming – return async generator.
+            return this.streamResponse(response, model, request);
+          },
+          'OpenAI',
+          context
+        );
+      } catch (error: any) {
+        lastError = error;
+        const status = error?.status;
+        const isTransient = status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || !status;
+        if (!isTransient || attempt === this.MAX_RETRY_ATTEMPTS) {
+          throw error;
+        }
+        const delay = Math.min(
+          this.BASE_RETRY_DELAY_MS * Math.pow(2, attempt) + Math.floor(Math.random() * 250),
+          this.MAX_RETRY_DELAY_MS
+        );
+        this.log(`Transient error (attempt ${attempt + 1}/${this.MAX_RETRY_ATTEMPTS + 1}), retrying in ${delay}ms: ${error?.message || error}`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    throw lastError || new Error('OpenAI API call failed after retries');
+  }
+
+  /** Parse streaming SSE response into incremental chunks. */
+  private async *streamResponse(response: Response, model: string, request: LLMRequest): AsyncGenerator<any> {
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('OpenAI API error: response body is not readable');
+    }
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullContent = '';
+    let fullReasoning = '';
+    let usage: any = undefined;
+    let toolCalls: any[] = [];
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const chunk = JSON.parse(payload);
+          const delta = chunk.choices?.[0]?.delta;
+          const content = delta?.content || '';
+          const reasoning = delta?.reasoning_content || '';
+          if (content) {
+            fullContent += content;
+            yield { text: content, done: false };
+          }
+          if (reasoning) {
+            fullReasoning += reasoning;
+            yield { reasoning, done: false };
+          }
+          // Collect tool call deltas during streaming.
+          if (delta?.tool_calls) {
+            for (const tc of delta.tool_calls) {
+              if (tc.index !== undefined) {
+                if (!toolCalls[tc.index]) {
+                  toolCalls[tc.index] = { id: '', type: 'function', function: { name: '', arguments: '' } };
+                }
+                if (tc.id) toolCalls[tc.index].id = tc.id;
+                if (tc.function?.name) toolCalls[tc.index].function.name = tc.function.name;
+                if (tc.function?.arguments) toolCalls[tc.index].function.arguments += tc.function.arguments;
+              }
+            }
+          }
+          if (chunk.usage) {
+            usage = {
+              promptTokens: chunk.usage.prompt_tokens || 0,
+              completionTokens: chunk.usage.completion_tokens || 0,
+              totalTokens: chunk.usage.total_tokens || 0,
+            };
+          }
+        } catch (e) {
+          // ignore malformed line
+        }
+      }
+    }
+
+    // Flush any remaining buffer line.
+    const finalLine = buffer.trim();
+    if (finalLine.startsWith('data:')) {
+      const payload = finalLine.slice(5).trim();
+      if (payload && payload !== '[DONE]') {
+        try {
+          const chunk = JSON.parse(payload);
+          const delta = chunk.choices?.[0]?.delta;
+          if (delta?.content) {
+            fullContent += delta.content;
+            yield { text: delta.content, done: false };
+          }
+          if (delta?.reasoning_content) {
+            fullReasoning += delta.reasoning_content;
+            yield { reasoning: delta.reasoning_content, done: false };
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+
+    // Emit final aggregated response.
+    yield this.toResponse(fullContent, model, fullReasoning, usage, request, toolCalls.length > 0 ? toolCalls : undefined);
+  }
+
+  /** Build final LLMResponse, extracting tool calls from native format or text. */
+  private toResponse(
+    text: string,
+    model: string,
+    reasoning: string,
+    usage: any,
+    request: LLMRequest,
+    nativeToolCalls?: any[],
+  ): LLMResponse {
+    const response: LLMResponse = {
+      text,
+      model,
+      provider: 'OpenAI',
+    };
+    if (reasoning) response.reasoning = reasoning;
+    if (usage) response.usage = usage;
+
+    // Use native tool calls if available, otherwise extract from text.
+    if (nativeToolCalls && nativeToolCalls.length > 0) {
+      response.tool_calls = nativeToolCalls.map((tc) => ({
+        id: tc.id || 'unknown',
+        type: tc.type || 'function',
+        function: {
+          name: tc.function?.name || '',
+          arguments: tc.function?.arguments || '{}',
+        },
+      }));
+    } else {
+      try {
+        const extracted = extractToolCallFromText(text);
+        if (extracted && extracted.length > 0) {
+          response.tool_calls = extracted.map((tc, i) => ({
+            id: tc.id || `call_${i}`,
+            type: 'function',
+            function: {
+              name: tc.name,
+              arguments: JSON.stringify(tc.arguments ?? {}),
+            },
+          }));
+        }
+      } catch (e) {
+        // best-effort – ignore extraction errors
+      }
+    }
+    return response;
+  }
+}

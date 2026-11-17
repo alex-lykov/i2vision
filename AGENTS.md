@@ -9,6 +9,7 @@ during each task you can analyze the prompts(messages), state machine, flow and 
 - DeepSeek (official API)
 - Free‑DeepSeek / 3D‑LLM (proxy)
 - **Inception** (OpenAI‑compatible, streaming, no auth)
+- **OpenAI** (official API, native tool calls, streaming, vision)
 
 
 Run TypeScript checks with the LOCAL compiler (registry `tsc` / `npx tsc` are hijacked stubs):

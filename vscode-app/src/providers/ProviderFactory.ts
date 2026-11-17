@@ -18,6 +18,7 @@ import { DEEPSEEK_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL } from './deepseek/De
 import { ThreeDLlmProvider } from './3dllm/ThreeDLlmProvider';
 import { FreeDeepSeekProvider, FREE_DEEPSEEK_REAL_MODEL } from './3dllm/FreeDeepSeekProvider';
 import { InceptionProvider } from './inception/InceptionProvider';
+import { OpenAIProvider } from './openai/OpenAIProvider';
 
 export class ProviderFactory {
   private outputChannel?: vscode.OutputChannel;
@@ -185,6 +186,26 @@ export class ProviderFactory {
         const defaultModel = model.id || getProviderProfile('inception').defaultModel;
         const provider = new InceptionProvider(
           baseUrl,
+          this.errorHandler,
+          this.outputChannel,
+        );
+        provider.validateConfiguration();
+        return provider;
+      }
+
+      case 'openai': {
+        const baseUrl = this.resolveBaseUrl(model, 'openai') || 'https://api.openai.com';
+        const apiKey =
+          (model.options?.apiKey as string) ||
+          this.resolveApiKey('openai');
+        const defaultModel =
+          (model.options?.defaultModel as string) ||
+          model.id ||
+          getProviderProfile('openai').defaultModel;
+        const provider = new OpenAIProvider(
+          baseUrl,
+          apiKey,
+          defaultModel,
           this.errorHandler,
           this.outputChannel,
         );

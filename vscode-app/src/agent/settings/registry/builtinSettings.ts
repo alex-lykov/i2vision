@@ -94,11 +94,11 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
 
     // Base URL (editable for all providers)
     factory.push({
-      key: `${provider}.baseUrl`,
+      key: `provider.${provider}.baseUrl`,
       section: 'Providers',
       label: 'Base URL',
       provider,
-      category: 'Authentication',
+      category: 'URL',
       description: `Base URL for ${provider} API`,
       type: 'string',
       defaultValue: provider === 'ollama' ? 'http://127.0.0.1:11434' :
@@ -432,74 +432,6 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     type: 'boolean',
     defaultValue: true,
     ui: { order: 3 }
-  },
-
-  // ===== PROVIDER URLS / AUTHENTICATION =====
-  {
-    key: 'provider.ollama.baseUrl',
-    section: 'Providers',
-    label: 'Ollama Base URL',
-    provider: 'ollama',
-    category: 'URL',
-    description: 'URL of the local Ollama server',
-    type: 'string',
-    defaultValue: 'http://localhost:11434',
-    ui: { order: 1, placeholder: 'http://localhost:11434' }
-  },
-  {
-    key: 'provider.deepseek.baseUrl',
-    section: 'Providers',
-    label: 'DeepSeek Base URL',
-    provider: 'deepseek',
-    category: 'URL',
-    description: 'Endpoint for DeepSeek API',
-    type: 'string',
-    defaultValue: 'https://api.deepseek.com',
-    ui: { order: 2, placeholder: 'https://api.deepseek.com' }
-  },
-  {
-    key: 'provider.mistral.baseUrl',
-    section: 'Providers',
-    label: 'Mistral Base URL',
-    provider: 'mistral',
-    category: 'URL',
-    description: 'Endpoint for Mistral API',
-    type: 'string',
-    defaultValue: 'https://api.mistral.ai',
-    ui: { order: 3, placeholder: 'https://api.mistral.ai' }
-  },
-  {
-    key: 'provider.3dllm.baseUrl',
-    section: 'Providers',
-    label: '3D LLM Proxy URL',
-    provider: '3dllm',
-    category: 'URL',
-    description: 'URL of the 3D LLM proxy server',
-    type: 'string',
-    defaultValue: 'http://localhost:9655',
-    ui: { order: 4, placeholder: 'http://localhost:9655' }
-  },
-  {
-    key: 'deepseek.apiKey',
-    section: 'Providers',
-    label: 'DeepSeek API Key',
-    provider: 'deepseek',
-    category: 'Authentication',
-    description: 'API key for the official DeepSeek API (also readable from DEEPSEEK_API_KEY)',
-    type: 'string',
-    defaultValue: '',
-    ui: { order: 5, placeholder: 'sk-…' }
-  },
-  {
-    key: 'mistral.apiKey',
-    section: 'Providers',
-    label: 'Mistral API Key',
-    provider: 'mistral',
-    category: 'Authentication',
-    description: 'API key for Mistral AI',
-    type: 'string',
-    defaultValue: '',
-    ui: { order: 6, placeholder: 'Your Mistral API key' }
   },
 
   // ===== PROVIDER-SCOPED MODEL + RATE LIMITING =====

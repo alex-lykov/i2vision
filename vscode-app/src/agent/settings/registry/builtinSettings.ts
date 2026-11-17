@@ -75,7 +75,40 @@ const RATE_LIMIT_DESCRIPTORS: RateLimitDescriptorOptions[] = [
 const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PROVIDER_PROFILES)
   .flatMap((provider) => {
     const profile = PROVIDER_PROFILES[provider as ProviderId];
-    const factory: SettingDescriptor[] = [
+    const factory: SettingDescriptor[] = [];
+
+    // API Key (only for providers that require auth)
+    if (profile.transport.authRequired) {
+      factory.push({
+        key: `${provider}.apiKey`,
+        section: 'Providers',
+        label: 'API Key',
+        provider,
+        category: 'Authentication',
+        description: `API key for ${provider} (or set ${provider.toUpperCase()}_API_KEY environment variable)`,
+        type: 'string',
+        defaultValue: '',
+        ui: { order: 0, placeholder: 'Enter your API key' },
+      });
+    }
+
+    // Base URL (editable for all providers)
+    factory.push({
+      key: `${provider}.baseUrl`,
+      section: 'Providers',
+      label: 'Base URL',
+      provider,
+      category: 'Authentication',
+      description: `Base URL for ${provider} API`,
+      type: 'string',
+      defaultValue: provider === 'ollama' ? 'http://127.0.0.1:11434' :
+                    provider === 'deepseek' ? 'https://api.deepseek.com' :
+                    provider === 'openai' ? 'https://api.openai.com' :
+                    provider === 'mistral' ? 'https://api.mistral.ai' : '',
+      ui: { order: 1, placeholder: 'https://...' },
+    });
+
+    factory.push(
       {
         key: `${provider}.model`,
         section: 'Providers',
@@ -88,7 +121,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         enumValues: provider === 'ollama' || !profile.models?.length
           ? undefined
           : profile.models.map((model) => ({ value: model, label: model })),
-        ui: { order: 1, placeholder: profile.defaultModel },
+        ui: { order: 2, placeholder: profile.defaultModel },
       },
       {
         key: `${provider}.temperature`,
@@ -102,7 +135,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         min: 0,
         max: 2,
         step: 0.1,
-        ui: { order: 2 },
+        ui: { order: 3 },
       },
       {
         key: `${provider}.contextLength`,
@@ -115,7 +148,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         defaultValue: profile.maxContextLength,
         min: 1024,
         max: 131072,
-        ui: { order: 3 },
+        ui: { order: 4 },
       },
       {
         key: `${provider}.thinkingEnabled`,
@@ -128,9 +161,9 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
           : 'This provider ignores a thinking request option',
         type: 'boolean',
         defaultValue: false,
-        ui: { order: 4 },
+        ui: { order: 5 },
       },
-    ];
+    );
 
     const rateLimit = RATE_LIMIT_DESCRIPTORS.map((descriptor, index) => {
       const field = Object.keys(RATE_LIMIT_DEFAULTS)[index] as keyof typeof RATE_LIMIT_DEFAULTS;

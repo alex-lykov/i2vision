@@ -119,6 +119,12 @@ export interface AgentSettings {
     baseUrl: string;
   };
 
+  // ===== OPENAI API =====
+  openai: {
+    apiKey: string;
+    baseUrl: string;
+  };
+
   // ===== 3D LLM PROXY =====
   proxy: {
     baseUrl: string;
@@ -249,6 +255,11 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   deepseek: {
     apiKey: '',
     baseUrl: 'https://api.deepseek.com'
+  },
+
+  openai: {
+    apiKey: '',
+    baseUrl: 'https://api.openai.com'
   },
 
   proxy: {

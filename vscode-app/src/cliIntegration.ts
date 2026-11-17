@@ -456,9 +456,9 @@ export class CLI {
     let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
     
     if (modelId.startsWith('free-deepseek:') || modelId === 'deepseek-v4.1-flash' || modelId === 'deepseek-v4-flash') {
-      // FreeDeepSeek: same proxy as 3dllm, a single logical model. The wire
-      // alias (deepseek-chat / deepseek-reasoner / *-search) is picked from the
-      // thinking/search request options by FreeDeepSeekProvider.resolveProxyAlias.
+      // FreeDeepSeek: same proxy as 3dllm but NOT the alias scheme — the id
+      // `deepseek-v4.1-flash` is sent verbatim and thinking/search travel as
+      // request options (`@anchor:free-deepseek-real-model`).
       providerType = 'free-deepseek';
       baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
       actualModelId = 'deepseek-v4.1-flash';

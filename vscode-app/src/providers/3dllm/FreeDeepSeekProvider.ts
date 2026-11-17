@@ -9,20 +9,19 @@
  * FreeDeepSeek provider — standalone, option-driven DeepSeek provider.
  *
  * The UI exposes a SINGLE logical model (deepseek-v4.1-flash) plus option
- * toggles (thinking / search / vision). At the wire boundary those options
- * are mapped onto one of the proxy's accepted aliases:
+ * toggles (thinking / search / vision). Those options travel as request
+ * fields; the model id never changes:
  *
- *   thinking  search   -> model id sent to the proxy
- *   ------------------    -------------------------------
- *   false     false   ->  deepseek-chat
- *   true      false   ->  deepseek-reasoner
- *   false     true    ->  deepseek-chat-search
- *   true      true    ->  deepseek-reasoner-search
+ *   body = { model: 'deepseek-v4.1-flash', thinking: ..., search: ..., ... }
  *
- * This provider does NOT extend ThreeDLlmProvider (that class keeps its own
- * 11-alias flow untouched). It re-implements the transport machinery
- * (sanitization, retries, SSE streaming, tool extraction) so it is fully
- * independent.
+ * This provider does NOT extend ThreeDLlmProvider (the 3dllm provider keeps
+ * its alias flow, where thinking/search select a wire alias). It
+ * re-implements the transport machinery (sanitization, retries, SSE
+ * streaming, tool extraction) so it is fully independent.
+ *
+ * (`@anchor:free-deepseek-real-model`) — regression: the option flags were being dropped and the
+ * alias (`deepseek-chat` / `*-search`) sent as the model, which undid the
+ * real-id contract.
  */
 
 import {LLMProvider, LLMProviderCapabilities, LLMRequest, LLMResponse} from '../../types/provider-types';
@@ -36,7 +35,8 @@ export const FREE_DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash';
 /** Default model-type hint sent alongside the model id. */
 export const FREE_DEEPSEEK_MODEL_TYPE = 'default';
 
-/** Aliases the proxy accepts (per its /v1/model-capabilities list). */
+/** Legacy aliases the proxy still answers for. Accepted on input only — they
+ *  are NEVER sent as `model`; they only seed the option presets below. */
 export const FREE_DEEPSEEK_PROXY_ALIASES: string[] = [
   'deepseek-chat',
   'deepseek-v3',
@@ -58,8 +58,8 @@ export interface FreeDeepSeekSelection {
 }
 
 /**
- * Preset capability flags for each accepted proxy alias. Used when a caller
- * still passes a concrete alias instead of the logical model id.
+ * Preset capability flags for each legacy alias. Used only when a caller
+ * passes a concrete alias id; the wire model stays `FREE_DEEPSEEK_REAL_MODEL`.
  */
 const ALIAS_PRESETS: Record<string, FreeDeepSeekSelection> = {
   'deepseek-chat': { thinking: false, search: false, vision: false },
@@ -75,21 +75,16 @@ const ALIAS_PRESETS: Record<string, FreeDeepSeekSelection> = {
   'deepseek-r1-search': { thinking: true, search: true, vision: false },
 };
 
-/** Map the UI options onto the proxy alias that represents them. */
+/**
+ * The model id sent on the wire. Always the real logical model: thinking and
+ * search are request options, not model aliases, so an alias (or the logical
+ * id itself) resolves to the same model id. (`@anchor:free-deepseek-real-model`)
+ */
 export function resolveProxyAlias(
   model: string,
-  opts: { thinking?: boolean; search?: boolean; vision?: boolean } = {},
 ): string {
-  const key = (model || '').trim().toLowerCase();
-  const preset = ALIAS_PRESETS[key];
-
-  const thinking = opts.thinking ?? preset?.thinking ?? false;
-  const search = opts.search ?? preset?.search ?? false;
-
-  if (thinking && search) return 'deepseek-reasoner-search';
-  if (thinking) return 'deepseek-reasoner';
-  if (search) return 'deepseek-chat-search';
-  return 'deepseek-chat';
+  void model;
+  return FREE_DEEPSEEK_REAL_MODEL;
 }
 
 export class FreeDeepSeekProvider implements LLMProvider {
@@ -159,19 +154,23 @@ export class FreeDeepSeekProvider implements LLMProvider {
     const reqOpts = request as any;
     const rawModel = request.model || this.defaultModel;
 
-    // Map the single logical model + selected options onto a proxy alias.
-    const alias = resolveProxyAlias(rawModel, {
-      thinking: reqOpts.thinking ?? reqOpts.thinking_enabled,
-      search: reqOpts.search ?? reqOpts.search_enabled,
-      vision: reqOpts.vision,
-    });
+    // Real model id on the wire; thinking/search/vision are request options.
+    // An alias id only seeds the option presets when the caller sent none.
+    // (`@anchor:free-deepseek-real-model`)
+    const preset = ALIAS_PRESETS[(rawModel || '').trim().toLowerCase()];
+    const selection: FreeDeepSeekSelection = {
+      thinking: reqOpts.thinking ?? reqOpts.thinking_enabled ?? preset?.thinking ?? false,
+      search: reqOpts.search ?? reqOpts.search_enabled ?? preset?.search ?? false,
+      vision: reqOpts.vision ?? preset?.vision ?? false,
+    };
+    const model = FREE_DEEPSEEK_REAL_MODEL;
 
     const callId = `call_${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
-    this.log(`callAPI START id=${callId} logical=${rawModel} alias=${alias}`);
+    this.log(`callAPI START id=${callId} requested=${rawModel} model=${model} thinking=${selection.thinking} search=${selection.search}`);
 
     const context: ErrorContext = {
       request: {
-        model: alias,
+        model,
         prompt: request.prompt,
         options: {
           temperature: request.temperature,
@@ -199,39 +198,32 @@ export class FreeDeepSeekProvider implements LLMProvider {
 
             const useStream = reqOpts.stream !== undefined ? reqOpts.stream : true;
 
-            // Send the proxy-accepted ALIAS, never the logical id.
+            // Send the REAL model id; thinking/search/vision are options.
+            // (`@anchor:free-deepseek-real-model`)
             const body: any = {
-              model: alias,
+              model,
               messages,
               stream: useStream,
               temperature: request.temperature || 0.2,
               top_p: request.topP || 0.95,
               max_tokens: request.maxTokens || 4096,
+              // The proxy resolves `{model, thinking, search, vision}` and gates
+              // `reasoning_content` on the explicit flag; the `*_enabled`
+              // spellings are mirrored for older proxy builds.
+              thinking: selection.thinking,
+              search: selection.search,
+              thinking_enabled: selection.thinking,
+              search_enabled: selection.search,
             };
-            // Forward the option flags explicitly. The alias encodes them, but the
-            // proxy also gates `reasoning_content` on an explicit `thinking_enabled`
-            // field; without it no reasoning deltas are ever emitted. Fall back to
-            // the resolved alias so a reasoner alias always sends the flag even when
-            // the caller does not stamp `thinking` onto the request.
-            const thinkingEnabled = reqOpts.thinking ?? reqOpts.thinking_enabled ?? /reasoner|think/i.test(alias);
-            if (thinkingEnabled !== undefined) {
-              body.thinking_enabled = thinkingEnabled;
-            }
-            // Mirror the alias fallback onto `search_enabled` (parity with the
-            // `thinking_enabled` line above). Without this a `*-search` alias could
-            // be sent with no `search_enabled` field at all.
-            const searchEnabled = reqOpts.search ?? reqOpts.search_enabled ?? /search/i.test(alias);
-            if (searchEnabled !== undefined) {
-              body.search_enabled = searchEnabled;
+            if (selection.vision) {
+              body.vision = true;
             }
 
-            // New contract: explicit capability flags alongside the legacy alias.
-            // The proxy normalizes `options.*` first, falling back to the legacy
-            // `*_enabled` fields and finally the alias, so this is purely additive.
+            // Additive capability block (newer proxy contract).
             body.options = {
-              search: searchEnabled,
-              thinking: thinkingEnabled,
-              vision: (reqOpts as any).vision ?? false,
+              search: selection.search,
+              thinking: selection.thinking,
+              vision: selection.vision,
             };
 
             // Reuse one proxy-side web session across continuations/retries.
@@ -244,7 +236,7 @@ export class FreeDeepSeekProvider implements LLMProvider {
               body.tools = request.tools;
             }
 
-            this.log(`Sending to ${this.baseUrl}/v1/chat/completions: model=${alias}, messages=${messages.length}`);
+            this.log(`Sending to ${this.baseUrl}/v1/chat/completions: model=${model}, messages=${messages.length}`);
 
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
@@ -298,10 +290,10 @@ export class FreeDeepSeekProvider implements LLMProvider {
               const text = json.choices?.[0]?.message?.content || '';
               const reasoning = json.choices?.[0]?.message?.reasoning_content || '';
               const jsonSources = this.extractSources(json);
-              return this.toResponse(text, alias, reasoning, json.usage, jsonSources);
+              return this.toResponse(text, model, reasoning, json.usage, jsonSources);
             }
 
-            const innerStream = this.streamResponse(response, alias);
+            const innerStream = this.streamResponse(response, model);
 
             // Synthetic web_search activity: the proxy performs search
             // server-side, so there is no client tool call to render. Emit a
@@ -321,6 +313,8 @@ export class FreeDeepSeekProvider implements LLMProvider {
             // one web_search card and never merge/split it with other events.
             const callId = `websearch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
             const toolName = 'web_search';
+            const searchCardFallback =
+              `Web search enabled (model=${model}, thinking=${selection.thinking}) — no structured citations returned by proxy.`;
             return (async function* () {
               // Do NOT wrap the stream: interleaving a long-lived start/end pair
               // with the assistant token stream causes the web_search card to
@@ -337,9 +331,7 @@ export class FreeDeepSeekProvider implements LLMProvider {
                 }
               } finally {
                 const hasSources = Array.isArray(sources) && sources.length > 0;
-                const fallback = hasSources
-                  ? undefined
-                  : `Web search enabled (alias=${alias}) — no structured citations returned by proxy.`;
+                const fallback = hasSources ? undefined : searchCardFallback;
                 // Emit as an atomic pair so the UI renders exactly one card.
                 onActivity({ phase: 'start', query, callId, toolName });
                 onActivity({ phase: 'end', query, sources: hasSources ? sources : undefined, fallback, callId, toolName });

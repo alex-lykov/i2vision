@@ -254,13 +254,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   'free-deepseek': {
     id: 'free-deepseek',
-    // Real model id expected by the FreeDeepseekAPI / WebDeepSeek proxy.
-    // Since the Sep-2026 web unification there is a single real model
-    // (deepseek-v4.1-flash); thinking / search are request options
-    // (thinking_enabled / search_enabled), NOT model aliases.
+    // Real model id exposed by the FreeDeepseekAPI / WebDeepSeek proxy since
+    // the Sep-2026 web unification. Thinking / search are request options
+    // (thinking_enabled / search_enabled), NOT model aliases. The id MUST be
+    // sent verbatim — the 3dllm alias scheme below does not apply here.
+    // (`@anchor:free-deepseek-real-model`)
     defaultModel: 'deepseek-v4.1-flash',
-    // Single logical model; thinking/search are request options
-    // (thinking_enabled / search_enabled).
+    // Single logical model; thinking/search are request options.
     models: ['deepseek-v4.1-flash'],
     supportsThinking: true,
     supportsSearch: true,
@@ -277,9 +277,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       chatEndpoint: '/v1/chat/completions',
       healthEndpoint: '/v1/models',
     },
-    // Migrate every legacy alias to the single real model id. The proxy
-    // still accepts these names but routes them all to the same model
-    // with preset flags; storing the real id keeps options explicit.
+    // Migrate every alias id to the single real model id: the provider turns
+    // the stored thinking/search flags into request options, so keeping an
+    // alias would only hide which capability set is active. (`@anchor:free-deepseek-real-model`)
     staleModelAliases: {
       'deepseek-chat': 'deepseek-v4.1-flash',
       'deepseek-default': 'deepseek-v4.1-flash',

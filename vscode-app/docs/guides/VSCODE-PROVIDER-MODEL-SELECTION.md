@@ -63,20 +63,20 @@ model:
 
 #### FreeDeepSeek (Proxy, options-driven)
 
-Proxy-hosted DeepSeek with a **single logical model** plus per-request option
-toggles. The model dropdown shows one entry (`deepseek-v4.1-flash`); the
-`thinking` and `search` toggles select the capability set, and the provider
-maps them onto a proxy-accepted alias at the wire boundary:
+Proxy-hosted DeepSeek with a **single real model** plus per-request option
+toggles. The model dropdown shows one entry (`deepseek-v4.1-flash`) and that
+id is exactly what is sent; the `thinking` and `search` toggles are request
+options on top of it:
 
-| thinking | search | Wire model sent to the proxy |
-|----------|--------|------------------------------|
-| off | off | `deepseek-chat` |
-| on | off | `deepseek-reasoner` |
-| off | on | `deepseek-chat-search` |
-| on | on | `deepseek-reasoner-search` |
+```json
+{ "model": "deepseek-v4.1-flash", "thinking": true, "search": true, "options": { "thinking": true, "search": true } }
+```
 
-`deepseek-v4.1-flash` is a configuration/UI id only — it is never sent to the
-proxy (the proxy rejects unknown model ids with HTTP 400 `invalid_model`).
+Unlike **3D LLM** (which selects a wire alias such as `deepseek-reasoner`),
+free-deepseek never rewrites the model id. The `*_enabled` spellings of the
+same flags are mirrored for older proxy builds, and a legacy alias stored in a
+config only seeds the option defaults — it is migrated to
+`deepseek-v4.1-flash` on load.
 
 **Configuration**:
 ```yaml

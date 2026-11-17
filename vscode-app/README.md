@@ -184,8 +184,9 @@ Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:
 ### Providers
 
 The model entry (`model.provider` / `vscodeAgent.models[].provider`) selects the
-backend. The official DeepSeek API is a provider in its own right; the
-`free-deepseek` / `3dllm` proxy keeps its own alias scheme.
+backend. The official DeepSeek API is a provider in its own right;
+`free-deepseek` sends one real model id with option toggles, while `3dllm`
+selects a wire alias from the same toggles.
 
 | Provider | Default model | Base URL | Auth |
 |---|---|---|---|
@@ -237,9 +238,17 @@ them under the tab's Model selector; fixed-list providers (`mistral`,
 - A trailing `/v1` in the base URL is dropped, so the path is never
   `/v1/v1/chat/completions`.
 
-**Proxy (`provider: free-deepseek` / `3dllm`)** — `deepseek-chat`,
-`deepseek-reasoner`, `*-search`, `deepseek-v3`, `deepseek-expert` and
-`deepseek-v4.1-flash` are proxy aliases and are not sent to `api.deepseek.com`.
+**Proxy (`provider: free-deepseek`)** — one real model id,
+`deepseek-v4.1-flash`, sent verbatim. Thinking / search / vision are request
+options (`thinking`, `search`, `vision`, mirrored as `*_enabled` and in an
+`options` block); the model id is never rewritten. A stored legacy id
+(`deepseek-chat`, `deepseek-reasoner`, `*-search`, …) is migrated to the real
+id on load and only seeds the option defaults.
+
+**Proxy (`provider: 3dllm`)** — sends a wire alias selected by the options:
+`deepseek-chat`, `deepseek-reasoner`, `deepseek-chat-search` /
+`deepseek-reasoner-search`, plus `deepseek-v3` and `deepseek-expert`. None of
+the proxy ids are sent to `api.deepseek.com`.
 
 ### Example Configuration
 

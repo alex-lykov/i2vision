@@ -36,6 +36,28 @@ export class ProviderFactory {
   }
 
   /**
+   * Resolve a provider API key from the agent settings, falling back to the
+   * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
+   * the base URL: nothing is hardcoded into the provider. (`@anchor:provider-config-resolution`)
+   */
+  private resolveApiKey(providerId: string): string {
+    const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
+    const fromEnv = process.env[envName];
+    if (fromEnv) return fromEnv;
+    try {
+      const ext = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
+      // Check new structure first: providers.<id>.authentication.apiKey
+      const fromNewStructure = (settings as any)?.providers?.[providerId]?.authentication?.apiKey as string | undefined;
+      if (fromNewStructure) return fromNewStructure;
+      // Fallback to old structure: <id>.apiKey
+      const fromOldStructure = (settings as any)?.[providerId]?.apiKey as string | undefined;
+      if (fromOldStructure) return fromOldStructure;
+    } catch { /* settings unavailable — caller surfaces a clear error */ }
+    return '';
+  }
+
+  /**
    * Resolve the proxy base URL from the model's own options first, then from
    * the provider profile — never from a hardcoded literal. Returns an empty
    * string when unconfigured; callers must surface a clear "set baseUrl" error.
@@ -48,8 +70,13 @@ export class ProviderFactory {
     try {
       const ext = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
-      const fromSettings = ((settings as any)?.[profileId]?.baseUrl as string) || '';
-      if (fromSettings) return fromSettings;
+      // Check new structure first: providers.<id>.url.baseUrl
+      const fromNewStructure = (settings as any)?.providers?.[profileId]?.url?.baseUrl as string | undefined;
+      if (fromNewStructure) return fromNewStructure;
+      // Fallback to old structure: <id>.baseUrl or provider.<id>.baseUrl
+      const fromOldStructure = ((settings as any)?.[profileId]?.baseUrl as string) || 
+                              ((settings as any)?.provider?.[profileId]?.baseUrl as string) || '';
+      if (fromOldStructure) return fromOldStructure;
     } catch { /* settings unavailable — fall through */ }
     const profile = getProviderProfile(profileId) as any;
     const fromProfile = (profile?.baseUrl as string) || '';
@@ -68,32 +95,15 @@ export class ProviderFactory {
   }
 
   /**
-   * Resolve a provider API key from the agent settings, falling back to the
-   * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
-   * the base URL: nothing is hardcoded into the provider. (`@anchor:provider-config-resolution`)
-   */
-  private resolveApiKey(providerId: string): string {
-    const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
-    const fromEnv = process.env[envName];
-    if (fromEnv) return fromEnv;
-    try {
-      const ext = vscode.extensions.getExtension('i2vision') as any;
-      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
-      const key = (settings as any)?.[providerId]?.apiKey as string | undefined;
-      return key || '';
-    } catch { /* settings unavailable — caller surfaces a clear error */ }
-    return '';
-  }
-
-  /**
    * Resolve a per-provider setting from AgentSettings, with fallback chain:
    * 1. Model options (VS Code settings: vscodeAgent.models[].options)
-   * 2. Agent settings (i2-vision-settings.json: <provider>.<key>)
+   * 2. Agent settings (i2-vision-settings.json: providers.<provider>.<category>.<key>)
    * 3. Provider profile defaults
    */
   private resolveProviderSetting<T>(
     model: ModelConfig,
     providerId: string,
+    category: string,
     key: string,
     defaultValue?: T
   ): T | undefined {
@@ -101,11 +111,11 @@ export class ProviderFactory {
     const fromModelOptions = model.options?.[key] as T | undefined;
     if (fromModelOptions !== undefined) return fromModelOptions;
 
-    // Then try agent settings
+    // Then try agent settings with full path: providers.<provider>.<category>.<key>
     try {
       const ext = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
-      const fromSettings = (settings as any)?.[providerId]?.[key] as T | undefined;
+      const fromSettings = (settings as any)?.providers?.[providerId]?.[category]?.[key] as T | undefined;
       if (fromSettings !== undefined) return fromSettings;
     } catch { /* settings unavailable */ }
 
@@ -222,12 +232,14 @@ export class ProviderFactory {
       }
 
       case 'openai': {
-        const baseUrl = this.resolveBaseUrl(model, 'openai') || 'https://api.openai.com';
+        const baseUrl = this.resolveProviderSetting<string>(model, 'openai', 'url', 'baseUrl') ||
+                       this.resolveBaseUrl(model, 'openai') || 'https://api.openai.com';
         const apiKey =
+          this.resolveProviderSetting<string>(model, 'openai', 'authentication', 'apiKey') ||
           (model.options?.apiKey as string) ||
           this.resolveApiKey('openai');
         const defaultModel =
-          (this.resolveProviderSetting<string>(model, 'openai', 'model')) ||
+          this.resolveProviderSetting<string>(model, 'openai', 'model', 'model') ||
           (model.options?.defaultModel as string) ||
           model.id ||
           getProviderProfile('openai').defaultModel;

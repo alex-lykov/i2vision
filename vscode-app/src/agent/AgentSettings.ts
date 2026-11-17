@@ -107,38 +107,33 @@ export interface AgentSettings {
     searchEnabled: boolean;
   };
 
-  // ===== PROVIDER URLS =====
+  // ===== PROVIDER CONFIGURATION (mirrors UI tree structure) =====
   /**
-   * Provider base URLs keyed by provider id. Legacy structure for backward
-   * compatibility. The Settings MVVM now uses `provider.<id>.baseUrl` but
-   * this remains for code that reads `settings[providerId].baseUrl`.
+   * Per-provider configuration organized by category to mirror the Settings UI
+   * tree structure. Each provider has url, authentication, model, and
+   * rateLimiting sections.
    */
-  provider?: {
+  providers?: {
     [providerId: string]: {
-      baseUrl: string;
+      url?: {
+        baseUrl: string;
+      };
+      authentication?: {
+        apiKey: string;
+      };
+      model?: {
+        model: string;
+        temperature: number;
+        contextLength: number;
+        maxTokens?: number;
+        topP?: number;
+        thinkingEnabled: boolean;
+        searchEnabled?: boolean;
+        visionEnabled?: boolean;
+      };
+      rateLimiting?: RateLimitProfile;
     };
   };
-
-  // ===== PER-PROVIDER CONFIGURATION =====
-  /**
-   * Flexible per-provider configuration. Each provider can have its own
-   * apiKey, baseUrl, model, temperature, rateLimit, etc. This supports the
-   * Settings MVVM dotted-key structure where `openai.model` becomes
-   * `{openai: {model: ...}}`.
-   */
-  [providerId: string]: {
-    apiKey?: string;
-    baseUrl?: string;
-    model?: string;
-    temperature?: number;
-    contextLength?: number;
-    maxTokens?: number;
-    topP?: number;
-    thinkingEnabled?: boolean;
-    searchEnabled?: boolean;
-    visionEnabled?: boolean;
-    rateLimit?: RateLimitProfile;
-  } | any; // Allow other nested structures
 
   // ===== MISTRAL API (legacy, kept for backward compat) =====
   mistral: {

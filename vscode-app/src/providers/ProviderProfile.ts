@@ -346,7 +346,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     id: 'openai',
     defaultModel: 'gpt-4o-mini',
     maxContextLength: 128000,
-    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'],
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-mini'],
     transport: {
       streaming: true,
       nativeToolCalls: true,

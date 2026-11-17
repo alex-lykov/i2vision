@@ -80,7 +80,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
     // API Key (only for providers that require auth)
     if (profile.transport.authRequired) {
       factory.push({
-        key: `${provider}.apiKey`,
+        key: `providers.${provider}.authentication.apiKey`,
         section: 'Providers',
         label: 'API Key',
         provider,
@@ -94,7 +94,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
 
     // Base URL (editable for all providers)
     factory.push({
-      key: `${provider}.baseUrl`,
+      key: `providers.${provider}.url.baseUrl`,
       section: 'Providers',
       label: 'Base URL',
       provider,
@@ -110,7 +110,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
 
     factory.push(
       {
-        key: `${provider}.model`,
+        key: `providers.${provider}.model.model`,
         section: 'Providers',
         label: 'Model',
         provider,
@@ -124,7 +124,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         ui: { order: 2, placeholder: profile.defaultModel },
       },
       {
-        key: `${provider}.temperature`,
+        key: `providers.${provider}.model.temperature`,
         section: 'Providers',
         label: 'Temperature',
         provider,
@@ -138,7 +138,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         ui: { order: 3 },
       },
       {
-        key: `${provider}.contextLength`,
+        key: `providers.${provider}.model.contextLength`,
         section: 'Providers',
         label: 'Context Length',
         provider,
@@ -151,7 +151,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         ui: { order: 4 },
       },
       {
-        key: `${provider}.thinkingEnabled`,
+        key: `providers.${provider}.model.thinkingEnabled`,
         section: 'Providers',
         label: 'Enable Thinking',
         provider,
@@ -168,7 +168,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
     const rateLimit = RATE_LIMIT_DESCRIPTORS.map((descriptor, index) => {
       const field = Object.keys(RATE_LIMIT_DEFAULTS)[index] as keyof typeof RATE_LIMIT_DEFAULTS;
       return {
-        key: `${provider}.rateLimit.${field}`,
+        key: `providers.${provider}.rateLimiting.${field}`,
         section: 'Providers',
         label: descriptor.label,
         provider,
@@ -187,20 +187,10 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
   });
 
 export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
-  // ===== TURN HANDOFF (user-yield) =====
-  {
-    key: 'userYield.handoffPhrasesText',
-    section: 'Agent/Turn Handoff',
-    label: 'Handoff Phrases',
-    description: 'Comma-separated phrases that end the turn and wait for you (added to the built-in list)',
-    type: 'string',
-    defaultValue: '',
-    ui: { order: 1 }
-  },
-  // ===== STREAMING SETTINGS =====
+  // ===== STREAMING =====
   {
     key: 'streaming.enabled',
-    section: 'Agent/Streaming',
+    section: 'Streaming',
     label: 'Enable Streaming',
     description: 'Stream responses from the AI model',
     type: 'boolean',
@@ -209,7 +199,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkSize',
-    section: 'Agent/Streaming',
+    section: 'Streaming',
     label: 'Chunk Size',
     description: 'Characters per chunk when streaming',
     type: 'number',
@@ -220,7 +210,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkDelayMs',
-    section: 'Agent/Streaming',
+    section: 'Streaming',
     label: 'Chunk Delay',
     description: 'Delay between chunks in milliseconds',
     type: 'number',
@@ -231,7 +221,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.showThinkingIndicator',
-    section: 'Agent/Streaming',
+    section: 'Streaming',
     label: 'Show Thinking Indicator',
     description: 'Display thinking/reasoning indicator',
     type: 'boolean',
@@ -239,10 +229,10 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 4 }
   },
 
-  // ===== TERMINAL SETTINGS =====
+  // ===== TERMINAL =====
   {
     key: 'terminal.mode',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Terminal Mode',
     description: 'Which terminals to use: agent-managed, VS Code, or both',
     type: 'enum',
@@ -256,7 +246,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.autoCloseDelayMs',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Auto-Close Delay',
     description: 'Delay before auto-closing short-lived terminals (ms)',
     type: 'number',
@@ -267,7 +257,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.showOutputInWebview',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Show Output in Webview',
     description: 'Display terminal output in agent webview timeline',
     type: 'boolean',
@@ -276,7 +266,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.preserveTerminals',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Preserve Terminals',
     description: 'Don\'t auto-close terminals after execution',
     type: 'boolean',
@@ -284,32 +274,43 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 4 }
   },
   {
+    key: 'terminal.maxTerminalHistory',
+    section: 'Terminal',
+    label: 'Max Terminal History',
+    description: 'Maximum number of terminal history entries to keep',
+    type: 'number',
+    defaultValue: 1000,
+    min: 100,
+    max: 10000,
+    ui: { order: 5 }
+  },
+  {
     key: 'terminal.serverStartupTimeoutMs',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Server Startup Timeout',
     description: 'Timeout for server startup output capture (ms)',
     type: 'number',
     defaultValue: 60000,
     min: 10000,
     max: 300000,
-    ui: { order: 5 }
+    ui: { order: 6 }
   },
   {
     key: 'terminal.buildOutputCaptureTimeoutMs',
-    section: 'Agent/Terminal',
+    section: 'Terminal',
     label: 'Build Output Timeout',
     description: 'Timeout for build output capture (ms)',
     type: 'number',
     defaultValue: 30000,
     min: 5000,
     max: 120000,
-    ui: { order: 6 }
+    ui: { order: 7 }
   },
 
-  // ===== BUILD SETTINGS =====
+  // ===== BUILD =====
   {
     key: 'build.timeoutSeconds',
-    section: 'Agent/Build',
+    section: 'Build',
     label: 'Build Timeout',
     description: 'Build command timeout in seconds',
     type: 'number',
@@ -320,7 +321,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.captureOutput',
-    section: 'Agent/Build',
+    section: 'Build',
     label: 'Capture Output',
     description: 'Capture build command output',
     type: 'boolean',
@@ -329,18 +330,27 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.showErrorsProminently',
-    section: 'Agent/Build',
+    section: 'Build',
     label: 'Show Errors Prominently',
     description: 'Display build errors prominently',
     type: 'boolean',
     defaultValue: true,
     ui: { order: 3 }
   },
+  {
+    key: 'build.extractFileReferences',
+    section: 'Build',
+    label: 'Extract File References',
+    description: 'Extract file references from build output',
+    type: 'boolean',
+    defaultValue: true,
+    ui: { order: 4 }
+  },
 
-  // ===== UI SETTINGS =====
+  // ===== UI =====
   {
     key: 'ui.showTokenUsage',
-    section: 'Interface/UI',
+    section: 'UI',
     label: 'Show Token Usage',
     description: 'Display token usage statistics',
     type: 'boolean',
@@ -349,7 +359,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showDuration',
-    section: 'Interface/UI',
+    section: 'UI',
     label: 'Show Duration',
     description: 'Display request duration',
     type: 'boolean',
@@ -358,7 +368,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showToolCards',
-    section: 'Interface/UI',
+    section: 'UI',
     label: 'Show Tool Cards',
     description: 'Display tool execution cards',
     type: 'boolean',
@@ -367,7 +377,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.collapseOldToolCards',
-    section: 'Interface/UI',
+    section: 'UI',
     label: 'Collapse Old Tool Cards',
     description: 'Automatically collapse old tool cards',
     type: 'boolean',
@@ -376,7 +386,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.maxVisibleToolCards',
-    section: 'Interface/UI',
+    section: 'UI',
     label: 'Max Visible Tool Cards',
     description: 'Maximum number of visible tool cards',
     type: 'number',
@@ -385,11 +395,36 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     max: 20,
     ui: { order: 5 }
   },
+  {
+    key: 'ui.theme',
+    section: 'UI',
+    label: 'Theme',
+    description: 'UI theme preference',
+    type: 'enum',
+    defaultValue: 'auto',
+    enumValues: [
+      { value: 'auto', label: 'Auto' },
+      { value: 'light', label: 'Light' },
+      { value: 'dark', label: 'Dark' }
+    ],
+    ui: { order: 6 }
+  },
 
-  // ===== AGENT BEHAVIOR =====
+  // ===== USER YIELD =====
+  {
+    key: 'userYield.handoffPhrasesText',
+    section: 'User Yield',
+    label: 'Handoff Phrases',
+    description: 'Comma-separated phrases that end the turn and wait for you (added to the built-in list)',
+    type: 'string',
+    defaultValue: '',
+    ui: { order: 1 }
+  },
+
+  // ===== AGENT =====
   {
     key: 'agent.maxIterations',
-    section: 'Agent/Agent Behavior',
+    section: 'Agent',
     label: 'Max Iterations',
     description: 'Maximum agent iterations per task',
     type: 'number',
@@ -400,7 +435,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.maxConsecutiveToolCalls',
-    section: 'Agent/Agent Behavior',
+    section: 'Agent',
     label: 'Max Consecutive Tool Calls',
     description: 'Maximum consecutive tool calls before synthesis',
     type: 'number',
@@ -410,37 +445,142 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 2 }
   },
   {
-    // Global (non-provider) default provider. Provider options themselves are
-    // provider-scoped; this is the single "which provider" choice.
-    //
-    key: 'model.defaultProvider',
-    section: 'Agent/Agent Behavior',
-    label: 'Default Provider',
-    description: 'Default LLM provider',
-    type: 'enum',
-    defaultValue: 'ollama',
-    enumValues: Object.keys(PROVIDER_PROFILES).map((provider) => ({ value: provider, label: provider })),
-    // The stored spelling has always been `3d-llm` for the proxy provider.
-    // (`@anchor:provider-list`)
-    ui: { order: 4 }
-  },
-  {
     key: 'agent.enableLoopDetection',
-    section: 'Agent/Agent Behavior',
+    section: 'Agent',
     label: 'Enable Loop Detection',
     description: 'Detect and prevent infinite loops',
     type: 'boolean',
     defaultValue: true,
     ui: { order: 3 }
   },
+  {
+    key: 'agent.autoSaveConversation',
+    section: 'Agent',
+    label: 'Auto-Save Conversation',
+    description: 'Automatically save conversation history',
+    type: 'boolean',
+    defaultValue: true,
+    ui: { order: 4 }
+  },
+  {
+    key: 'agent.conversationHistoryLimit',
+    section: 'Agent',
+    label: 'Conversation History Limit',
+    description: 'Maximum number of conversation messages to keep',
+    type: 'number',
+    defaultValue: 50,
+    min: 10,
+    max: 200,
+    ui: { order: 5 }
+  },
+
+  // ===== MODEL (Global) =====
+  {
+    key: 'model.defaultProvider',
+    section: 'Model',
+    label: 'Default Provider',
+    description: 'Default LLM provider',
+    type: 'enum',
+    defaultValue: 'ollama',
+    enumValues: Object.keys(PROVIDER_PROFILES).map((provider) => ({ value: provider, label: provider })),
+    ui: { order: 1 }
+  },
+  {
+    key: 'model.defaultModel',
+    section: 'Model',
+    label: 'Default Model',
+    description: 'Default model to use',
+    type: 'string',
+    defaultValue: 'llama3.2:3b',
+    ui: { order: 2 }
+  },
+  {
+    key: 'model.contextLength',
+    section: 'Model',
+    label: 'Context Length',
+    description: 'Global maximum context window size',
+    type: 'number',
+    defaultValue: 8192,
+    min: 1024,
+    max: 131072,
+    ui: { order: 3 }
+  },
+  {
+    key: 'model.maxOutputTokens',
+    section: 'Model',
+    label: 'Max Output Tokens',
+    description: 'Maximum number of tokens in model output',
+    type: 'number',
+    defaultValue: 4096,
+    min: 256,
+    max: 32768,
+    ui: { order: 4 }
+  },
+  {
+    key: 'model.temperature',
+    section: 'Model',
+    label: 'Temperature',
+    description: 'Global sampling temperature (0-2)',
+    type: 'number',
+    defaultValue: 0.7,
+    min: 0,
+    max: 2,
+    step: 0.1,
+    ui: { order: 5 }
+  },
+  {
+    key: 'model.topP',
+    section: 'Model',
+    label: 'Top P',
+    description: 'Nucleus sampling parameter',
+    type: 'number',
+    defaultValue: 0.9,
+    min: 0,
+    max: 1,
+    step: 0.05,
+    ui: { order: 6 }
+  },
+  {
+    key: 'model.thinkingEnabled',
+    section: 'Model',
+    label: 'Enable Thinking',
+    description: 'Enable model thinking/reasoning globally',
+    type: 'boolean',
+    defaultValue: false,
+    ui: { order: 7 }
+  },
+  {
+    key: 'model.searchEnabled',
+    section: 'Model',
+    label: 'Enable Search',
+    description: 'Enable web search capability',
+    type: 'boolean',
+    defaultValue: false,
+    ui: { order: 8 }
+  },
 
   // ===== PROVIDER-SCOPED MODEL + RATE LIMITING =====
   ...PROVIDER_SCOPED_SETTING_DESCRIPTORS,
 
+  // ===== PROXY =====
+  {
+    key: 'proxy.baseUrl',
+    section: 'Proxy',
+    label: 'Proxy Base URL',
+    description: 'Base URL for proxy server',
+    type: 'string',
+    defaultValue: 'http://localhost:9655',
+    ui: { order: 1 }
+  },
+
+  // ===== RATE LIMIT (Global by provider) =====
+  // Note: Provider-specific rate limits are configured under providers.<id>.rateLimiting
+  // This section provides global defaults that can be overridden per-provider
+
   // ===== ADVANCED =====
   {
     key: 'advanced.debugLogging',
-    section: 'Advanced/Logging',
+    section: 'Advanced',
     label: 'Debug Logging',
     description: 'Enable debug logging',
     type: 'boolean',
@@ -449,7 +589,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'advanced.logToolCalls',
-    section: 'Advanced/Logging',
+    section: 'Advanced',
     label: 'Log Tool Calls',
     description: 'Log all tool calls',
     type: 'boolean',
@@ -458,18 +598,27 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'advanced.logLLMRequests',
-    section: 'Advanced/Logging',
+    section: 'Advanced',
     label: 'Log LLM Requests',
     description: 'Log raw LLM requests and responses',
     type: 'boolean',
     defaultValue: false,
     ui: { order: 3 }
   },
+  {
+    key: 'advanced.enableExperimentalFeatures',
+    section: 'Advanced',
+    label: 'Enable Experimental Features',
+    description: 'Enable experimental features (use with caution)',
+    type: 'boolean',
+    defaultValue: false,
+    ui: { order: 4 }
+  },
 
-  // ===== PROMPT PARTS =====
+  // ===== PROMPT =====
   {
     key: 'prompt.coreRulesEnabled',
-    section: 'Agent/Prompt',
+    section: 'Prompt',
     label: 'Core Rules Enabled',
     description: 'Enable core system prompt rules',
     type: 'boolean',
@@ -478,7 +627,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.projectContextEnabled',
-    section: 'Agent/Prompt',
+    section: 'Prompt',
     label: 'Project Context Enabled',
     description: 'Enable project context in prompts',
     type: 'boolean',
@@ -487,11 +636,29 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.toolProtocolEnabled',
-    section: 'Agent/Prompt',
+    section: 'Prompt',
     label: 'Tool Protocol Enabled',
     description: 'Enable tool protocol in prompts',
     type: 'boolean',
     defaultValue: true,
     ui: { order: 3 }
+  },
+  {
+    key: 'prompt.coreRulesText',
+    section: 'Prompt',
+    label: 'Core Rules Text',
+    description: 'Custom core rules text for system prompt',
+    type: 'string',
+    defaultValue: 'You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.',
+    ui: { order: 4 }
+  },
+  {
+    key: 'prompt.projectContextText',
+    section: 'Prompt',
+    label: 'Project Context Text',
+    description: 'Custom project context text',
+    type: 'string',
+    defaultValue: '',
+    ui: { order: 5 }
   }
 ];

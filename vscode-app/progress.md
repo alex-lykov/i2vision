@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T15 | free-deepseek: send a proxy-served id with thinking/search as options | 2026-11-17 | tasks/done/T15-free-deepseek-sends-proxy-served-ids-with-thinking-search-as.md |
 | T14 | free-deepseek: send the real model id with thinking/search options | 2026-11-17 | tasks/done/T14-free-deepseek-real-model-ids-and-options.md |
 | T11 | Single source of truth for the provider list in Settings and the agent tab | 2026-11-15 | tasks/done/T11-single-source-of-truth-for-provider-list-in-settings-and-agent-tab.md |
 | T10 | Verify DeepSeek provider: model ids and request options | 2026-11-15 | tasks/done/T10-verify-deepseek-provider-models-and-options.md |

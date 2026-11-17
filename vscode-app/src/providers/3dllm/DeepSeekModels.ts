@@ -33,7 +33,8 @@ export function resolveDeepSeekSelection(model: string, opts: DeepSeekSelectionO
 export function buildDeepSeekModelId(selection: DeepSeekModelSelection): string {
   // 3dllm sends this alias as `model`. Search-only is 'deepseek-chat-search';
   // 'deepseek-search' is NOT a supported wire model id. (free-deepseek does
-  // not use this mapping — it sends its real id + option flags.) (`@anchor:3dllm-alias-wire-model`)
+  // not use this mapping — it sends a base id + option flags.)
+  // (`@anchor:3dllm-alias-wire-model`)
   if (selection.thinking && selection.search) return 'deepseek-reasoner-search';
   if (selection.thinking) return 'deepseek-reasoner';
   if (selection.search) return 'deepseek-chat-search';

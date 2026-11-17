@@ -31,13 +31,13 @@ Legend: ⬜ pending ·  in-progress · ✅ done · ⚠️ blocked
 ## Pre-flight facts (verified — do not re-derive)
 
 - **File size:** `FreeDeepSeekProvider.ts` = 505 lines. All relevant spans read.
-- **Logical model:** `FREE_DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash'` (L34). Alias derived by `resolveProxyAlias` (L79–93) and sent as `body.model` (L204).
+- **Logical model:** `FREE_DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash'` is a UI/caller name only. It is **never sent**: the proxy answers `400 invalid_model` for it. The wire model is `FREE_DEEPSEEK_WIRE_MODEL = 'deepseek-chat'` (Flash family) or `FREE_DEEPSEEK_EXPERT_WIRE_MODEL = 'deepseek-v4-pro'` (Expert tier), chosen by `resolveProxyAlias(model, mode)`; thinking / search never change it.
 - **Already implemented (do NOT redo):**
   - `sources` harvest in `streamResponse` — L391–401 (accepts `references`/`citations`, top-level or `choices[0]`, `url|link|href`, `snippet|text|content`).
   - `sources` on terminal chunk — L467–474.
   - 401 fail-fast — L307 `isTransient` excludes 401; L308–309 throws immediately.
   - `onActivity` search-card wrapper — L268–299 (consumes terminal chunk at L288–290; fallback at L294–296).
-- **Test constraints:** `__tests__/FreeDeepSeekProvider.test.ts` L90–125 asserts the *alias in the body* for `search:true` / `search_enabled:true` / `search:false`. Do not touch `resolveProxyAlias`; these must stay green.
+- **Test constraints:** `__tests__/FreeDeepSeekProvider.test.ts` pins the wire contract: the sent `model` is always one of the proxy's served ids (Flash base id or Expert id), thinking / search never change it, and each toggle reaches the body.
 - **L217 guard is a no-op but load-bearing** (`thinkingEnabled` always boolean). Do not "fix".
 
 ---
@@ -70,12 +70,14 @@ vscode-app/src/providers/3dllm/__tests__/FreeDeepSeekProvider.test.ts
 | 2026-10-28 | "Search card invisible = external P2 only" | **Wrong.** `resources/webview.js::renderResponseCard` had **no** dedicated search card — only generic `.tool-call-card`. Added **C-h** (renderer L493–516, injection L615) + **C-i** (styles L48–71). Card renders when `web_search` with `sources` reaches `response.toolCards`; real citations still need external **P2**. |
 | 2026-10-28 | "C-h/C-i in `webview.js` fixed the card" | **Wrong file for the runtime view.** Live agent-tab webview is `resources/agent-tab.html` (inline script); it already special-cases `web_search` in `appendToolCard` L1089–1097 / `updateToolCard` L1124–1148. `webview.js` edits are inert here. |
 | 2026-10-28 | "Card invisible = external P2 only" (again) | **Also wrong.** Live SSE path is `cliIntegration.ts` (log `[SSE-DIAG]` lives only there); its yield L663–673 omits `sources` → `chunk.sources` in `AgentTabManager` is always `undefined` → producer guard L451 never fires. Client fix **C-j** is required regardless of P2. |
+| 2026-11-17 | "`deepseek-v4.1-flash` is the id the proxy serves" (T14) | **Wrong.** Live `GET /v1/models` lists `deepseek-chat`, `deepseek-v3`, `deepseek-default`, `deepseek-reasoner`, `deepseek-r1`, `*-search`, `deepseek-expert`, `deepseek-v4-pro` only; a request naming the logical id answers `400 invalid_model`. Wire model is now a served id (T15). |
 
 ---
 
 ## Journal
 
-- **2026-11-17** — **Regression fixed (T14).** The provider had drifted back to the 3dllm alias scheme: `body.model` carried `deepseek-chat` / `deepseek-reasoner` / `*-search` and the option flags were no longer derived from the toggles. The real-id contract is restored — `body.model = 'deepseek-v4.1-flash'` always, with `thinking` / `search` / `vision` (+ mirrored `*_enabled` and the `options` block) as request options; a legacy alias only seeds the presets. `FreeDeepSeekProvider.test.ts` pins the id/option mapping. (Load-bearing correction: `deepseek-v4.1-flash` **is** the id the proxy serves — see the 2026-10-27 entry above.)
+- **2026-11-17** — **Wire contract corrected (T15).** T14's "real id" claim was wrong: the proxy's live `GET /v1/models` and `POST /v1/chat/completions` were probed directly and `deepseek-v4.1-flash` answers `400 invalid_model` on every turn. The wire model is now a served base id — `deepseek-chat` for the Flash family, `deepseek-v4-pro` for the Expert tier (`mode: flash | expert`) — while `thinking` / `search` / `vision` stay request options (+ mirrored `*_enabled` and the `options` block). The profile's picker lists only served ids and migrates the retired logical name on load; the retired names still route to this provider, never to the official API. A live `CLI.callLLM` probe now gets past model validation and stops at the proxy's own `500` DeepSeek Web-auth error (`PoW … Auth may be expired … npm run auth`) — an external condition, not a client bug.
+- **2026-11-17** — **Regression fixed (T14).** The provider had drifted back to the 3dllm alias scheme: `body.model` carried `deepseek-chat` / `deepseek-reasoner` / `*-search` and the option flags were no longer derived from the toggles. The option flags were restored with `thinking` / `search` / `vision` (+ mirrored `*_enabled` and the `options` block) as request options; a legacy alias only seeds the presets. *(Superseded by T15: the id pick is not the logical name.)*
 - **2026-10-27** — Plan + progress docs created. No code changed yet. All 6 client anchors verified against source.
 - **2026-10-27** — Cross-reference added to `session-management.md` (NullSessionManager section) clarifying that the proxy web-session cache is orthogonal to the AgentBridge `SessionManager`; the DeepSeek ❌ row remains accurate.
 - **2026-11-15** — **C-j implemented.** `parseSSEStream` normalizes and yields `sources`; the non-streaming path carries them too. `AgentBridge` keeps them in a per-turn `searchSources` and attaches them to every success `done` chunk; `AgentTabManager` emits the synthetic `web_search` card during streaming and skips the `done` fallback when it already did. Separately, `web_search` is no longer offered for providers whose profile lacks server-side search (`AgentBridge.isToolUsable()`), which removes the no-op tool loop observed on the official DeepSeek provider. E2E now depends only on **P2**.

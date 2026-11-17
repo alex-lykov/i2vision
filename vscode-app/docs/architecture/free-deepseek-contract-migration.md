@@ -26,28 +26,36 @@ Related: [`web-search-card.md`](../web-search-card.md) · [`session-management.m
 
 ```jsonc
 {
-  "model": "deepseek-v4.1-flash",   // logical model (FREE_DEEPSEEK_REAL_MODEL, L34)
-  "options": {                       // NEW — explicit capability flags
+  "model": "deepseek-chat",          // proxy-SERVED base id (free-deepseek wire model)
+  "mode": "flash",                    // 'flash' | 'expert' (Expert → model 'deepseek-v4-pro')
+  "options": {                        // explicit capability flags
     "search": true,
     "thinking": true,
-    "vision": false
+    "vision": false,
+    "mode": "flash"
   },
   "messages": [ { "role": "user", "content": "…" } ],
   "stream": true,
   "temperature": 0.2, "top_p": 0.95, "max_tokens": 4096,
   "tools": [ /* optional */ ],
 
-  // --- legacy compatibility (still sent today) ---
-  "model": "deepseek-chat-search",  // alias is what is sent TODAY (L204)
-  "thinking_enabled": true,          // L216–218, with alias fallback
-  "search_enabled": true,            // L220–222, NO alias fallback (see §4g)
+  // --- mirrored spellings (older proxy builds) ---
+  "thinking": true,
+  "search": true,
+  "thinking_enabled": true,
+  "search_enabled": true,
 
-  // --- new for session cache ---
+  // --- session cache ---
   "session_id": "conv-<hash>"        // optional; proxy derives if absent
 }
 ```
 
-> **Correction vs. the original design draft:** the draft showed `"model": "deepseek-chat"` as the *new* real base id. That is wrong for this client. `FREE_DEEPSEEK_REAL_MODEL = 'deepseek-v4.1-flash'` (L34). The client exposes **one logical model** and derives an **alias** from the option toggles (`resolveProxyAlias`, L79–93). The alias is what is transmitted today (L204). `options` is additive; the alias remains the fallback path.
+> **Correction (T15):** the draft idea that the client's logical model name is
+> the base id is wrong. The proxy serves its own id list and answers
+> `400 invalid_model` for `deepseek-v4.1-flash`, so that name is a UI/caller
+> label only. The wire model is `deepseek-chat` (Flash family) or
+> `deepseek-v4-pro` (Expert tier), and thinking / search never change it —
+> they are request options.
 
 **Normalization rule (proxy side):**
 ```

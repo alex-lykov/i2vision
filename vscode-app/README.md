@@ -185,7 +185,7 @@ Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:
 
 The model entry (`model.provider` / `vscodeAgent.models[].provider`) selects the
 backend. The official DeepSeek API is a provider in its own right;
-`free-deepseek` sends one real model id with option toggles, while `3dllm`
+`free-deepseek` sends a base model id with option toggles, while `3dllm`
 selects a wire alias from the same toggles.
 
 | Provider | Default model | Base URL | Auth |
@@ -193,7 +193,8 @@ selects a wire alias from the same toggles.
 | `ollama` (local) | `llama3.2:3b` | `http://localhost:11434` | none |
 | `mistral` (cloud) | `mistral-tiny` | `https://api.mistral.ai` | Settings `mistral.apiKey` |
 | `deepseek` (official API) | `deepseek-flash` | `https://api.deepseek.com` | Settings `deepseek.apiKey`, or `DEEPSEEK_API_KEY` |
-| `free-deepseek` / `3dllm` (proxy) | `deepseek-v4.1-flash` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
+| `free-deepseek` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
+| `3dllm` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
 
 Every picker — the Settings provider dropdown and the agent tab's Provider
@@ -238,12 +239,16 @@ them under the tab's Model selector; fixed-list providers (`mistral`,
 - A trailing `/v1` in the base URL is dropped, so the path is never
   `/v1/v1/chat/completions`.
 
-**Proxy (`provider: free-deepseek`)** — one real model id,
-`deepseek-v4.1-flash`, sent verbatim. Thinking / search / vision are request
-options (`thinking`, `search`, `vision`, mirrored as `*_enabled` and in an
-`options` block); the model id is never rewritten. A stored legacy id
-(`deepseek-chat`, `deepseek-reasoner`, `*-search`, …) is migrated to the real
-id on load and only seeds the option defaults.
+**Proxy (`provider: free-deepseek`)** — the proxy serves its own id list and
+answers `400 invalid_model` for anything else, so the logical model name
+`deepseek-v4.1-flash` is never sent. The wire model is `deepseek-chat` (the
+DeepSeek-V4-Flash family) or `deepseek-v4-pro` (the Web "Expert" tier, exposed
+as the `mode: expert` option); thinking / search / vision are request options
+(`thinking`, `search`, `vision`, `mode`, mirrored as `*_enabled` and in an
+`options` block) and never change the model id. The picker lists
+`deepseek-chat` and `deepseek-v4-pro`; a config still naming
+`deepseek-v4.1-flash` / `deepseek-v4-flash` is migrated to `deepseek-chat` on
+load and still routes to this provider.
 
 **Proxy (`provider: 3dllm`)** — sends a wire alias selected by the options:
 `deepseek-chat`, `deepseek-reasoner`, `deepseek-chat-search` /

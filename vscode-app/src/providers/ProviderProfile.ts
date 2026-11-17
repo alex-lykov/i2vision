@@ -254,14 +254,15 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   'free-deepseek': {
     id: 'free-deepseek',
-    // Real model id exposed by the FreeDeepseekAPI / WebDeepSeek proxy since
-    // the Sep-2026 web unification. Thinking / search are request options
-    // (thinking_enabled / search_enabled), NOT model aliases. The id MUST be
-    // sent verbatim — the 3dllm alias scheme below does not apply here.
-    // (`@anchor:free-deepseek-real-model`)
-    defaultModel: 'deepseek-v4.1-flash',
-    // Single logical model; thinking/search are request options.
-    models: ['deepseek-v4.1-flash'],
+    // The proxy serves ONE id family, not the logical model name: a request
+    // naming the logical model answers `400 invalid_model`. Both picker
+    // entries are the DeepSeek-V4.1-Flash tiers of that family; thinking /
+    // search are request options, NOT model ids. `deepseek-v4-pro` is the
+    // only id the proxy serves for the Web "Expert" tier — the older
+    // `deepseek-v4.1-flash` / `deepseek-v4-flash` names stay accepted on input
+    // and resolve to the Flash entry. (`@anchor:free-deepseek-real-model`)
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-v4-pro'],
     supportsThinking: true,
     supportsSearch: true,
     // The proxy executes the search and emits `sources`. (`@anchor:search-capability`)
@@ -277,24 +278,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       chatEndpoint: '/v1/chat/completions',
       healthEndpoint: '/v1/models',
     },
-    // Migrate every alias id to the single real model id: the provider turns
-    // the stored thinking/search flags into request options, so keeping an
-    // alias would only hide which capability set is active. (`@anchor:free-deepseek-real-model`)
+    // Only retired spellings are rewritten; every proxy id is a real entry in
+    // `models` and must survive a config load unchanged.
+    // (`@anchor:free-deepseek-real-model`)
     staleModelAliases: {
-      'deepseek-chat': 'deepseek-v4.1-flash',
-      'deepseek-default': 'deepseek-v4.1-flash',
-      'deepseek-v4-flash': 'deepseek-v4.1-flash',
-      'deepseek-v3': 'deepseek-v4.1-flash',
-      'deepseek-reasoner': 'deepseek-v4.1-flash',
-      'deepseek-r1': 'deepseek-v4.1-flash',
-      'deepseek-expert': 'deepseek-v4.1-flash',
-      'deepseek-v4-pro': 'deepseek-v4.1-flash',
-      'deepseek-chat-search': 'deepseek-v4.1-flash',
-      'deepseek-default-search': 'deepseek-v4.1-flash',
-      'deepseek-reasoner-search': 'deepseek-v4.1-flash',
-      'deepseek-r1-search': 'deepseek-v4.1-flash',
-      'deepseek-expert-search': 'deepseek-v4.1-flash',
-      'deepseek-coder': 'deepseek-v4.1-flash',
+      'deepseek-v4.1-flash': 'deepseek-chat',
+      'deepseek-v4-flash': 'deepseek-chat',
+      'deepseek-coder': 'deepseek-chat',
     },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },

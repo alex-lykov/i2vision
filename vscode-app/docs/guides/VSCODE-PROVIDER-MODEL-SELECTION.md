@@ -63,25 +63,34 @@ model:
 
 #### FreeDeepSeek (Proxy, options-driven)
 
-Proxy-hosted DeepSeek with a **single real model** plus per-request option
-toggles. The model dropdown shows one entry (`deepseek-v4.1-flash`) and that
-id is exactly what is sent; the `thinking` and `search` toggles are request
-options on top of it:
+Proxy-hosted DeepSeek with per-request option toggles. The proxy serves its own
+id list (`GET /v1/models`) and answers `400 invalid_model` for anything else —
+including the logical name `deepseek-v4.1-flash`, which is therefore never sent.
+The picker lists the two tiers of the DeepSeek-V4.1-Flash family:
+
+- `deepseek-chat` — default, Flash tier;
+- `deepseek-v4-pro` — the Web "Expert" tier (the only id the proxy serves for
+  it).
+
+`thinking` / `search` / `vision` are request options on top of the selected id
+and never change it; the tier travels as `mode: flash | expert`:
 
 ```json
-{ "model": "deepseek-v4.1-flash", "thinking": true, "search": true, "options": { "thinking": true, "search": true } }
+{ "model": "deepseek-chat", "mode": "flash", "thinking": true, "search": true, "options": { "thinking": true, "search": true, "mode": "flash" } }
 ```
 
 Unlike **3D LLM** (which selects a wire alias such as `deepseek-reasoner`),
-free-deepseek never rewrites the model id. The `*_enabled` spellings of the
-same flags are mirrored for older proxy builds, and a legacy alias stored in a
-config only seeds the option defaults — it is migrated to
-`deepseek-v4.1-flash` on load.
+free-deepseek never switches the model id for a toggle. The `*_enabled`
+spellings of the same flags are mirrored for older proxy builds, and a stored
+legacy id (`deepseek-v4.1-flash`, `deepseek-v4-flash`) is migrated to
+`deepseek-chat` on load. A thinking / search id from another config
+(`deepseek-reasoner-search`, `deepseek-chat-search`) only seeds the option
+defaults.
 
 **Configuration**:
 ```yaml
 model:
-  id: deepseek-v4.1-flash
+  id: deepseek-chat
   provider: free-deepseek
   thinkingEnabled: false
   searchEnabled: false

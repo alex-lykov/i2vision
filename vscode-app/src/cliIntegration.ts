@@ -27,6 +27,7 @@ import * as vscode from 'vscode';
 import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/DomainDetector';
 import {ProviderFactory} from './providers/ProviderFactory';
 import {getProviderProfile, getSearchBackend} from './providers/ProviderProfile';
+import {isFreeDeepSeekLogicalModel} from './providers/3dllm/FreeDeepSeekProvider';
 import {LLMProvider} from './types/provider-types';
 
 const execAsync = promisify(exec);
@@ -455,13 +456,17 @@ export class CLI {
     let baseUrl = config.threeDLlmUrl || 'http://localhost:9655';
     let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
     
-    if (modelId.startsWith('free-deepseek:') || modelId === 'deepseek-v4.1-flash' || modelId === 'deepseek-v4-flash') {
-      // FreeDeepSeek: same proxy as 3dllm but NOT the alias scheme — the id
-      // `deepseek-v4.1-flash` is sent verbatim and thinking/search travel as
-      // request options (`@anchor:free-deepseek-real-model`).
+    if (modelId.startsWith('free-deepseek:') || isFreeDeepSeekLogicalModel(modelId)) {
+      // FreeDeepSeek: same proxy as 3dllm but NOT the alias scheme — thinking
+      // and search travel as request options, and the provider substitutes the
+      // model id the proxy serves (the logical id itself is not served).
+      // (`@anchor:free-deepseek-real-model`)
       providerType = 'free-deepseek';
       baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
-      actualModelId = 'deepseek-v4.1-flash';
+      actualModelId = modelId.startsWith('free-deepseek:') ? modelId.replace('free-deepseek:', '') : modelId;
+      if (!actualModelId || actualModelId === 'default') {
+        actualModelId = getProviderProfile('free-deepseek').defaultModel;
+      }
     } else if (modelId.startsWith('deepseek')) {
       // Official DeepSeek API (non-proxy). Real model ids are `deepseek-flash`
       // and `deepseek-v4-pro`; legacy names are normalised by the provider.
@@ -573,9 +578,9 @@ export class CLI {
     const baseModel = modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', '').replace('free-deepseek:', '');
     let wireModel = baseModel;
     // `free-deepseek` is routed through FreeDeepSeekProvider (ProviderFactory),
-    // which maps the single logical model + option flags onto a proxy alias.
-    // Never stamp a proxy alias / request option on the body here for that
-    // provider — this path has no provider-specific handling.
+    // which sends a proxy-served model id and carries thinking/search as
+    // request options. Never stamp the logical id on the body here.
+    // (`@anchor:free-deepseek-real-model`)
 
     const body: any = {
       model: wireModel,

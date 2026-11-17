@@ -92,13 +92,33 @@ describe('ProviderFactory', () => {
     });
 
     it('should keep proxy ids on the free-deepseek provider', () => {
-      // deepseek-chat / deepseek-reasoner / *-search are proxy aliases of the
+      // deepseek-chat / deepseek-reasoner / *-search are proxy ids of the
       // free-deepseek scheme and must never resolve to the official API.
       // (`@anchor:proxy-scheme-boundary`)
       const provider = providerFactory.createProvider(
         model('free-deepseek', 'deepseek-chat', { baseUrl: 'http://localhost:9655' }) as any,
       );
       expect(provider).toBeInstanceOf(FreeDeepSeekProvider);
+    });
+
+    it('should offer only ids the free-deepseek proxy actually serves', () => {
+      // The proxy answers `400 invalid_model` for anything outside its own
+      // list, so the picker inventory must stay inside it.
+      // (`@anchor:free-deepseek-real-model`)
+      const profile = getProviderProfile('free-deepseek');
+      const served = new Set([
+        'deepseek-chat', 'deepseek-v3', 'deepseek-default', 'deepseek-reasoner',
+        'deepseek-r1', 'deepseek-chat-search', 'deepseek-default-search',
+        'deepseek-reasoner-search', 'deepseek-r1-search', 'deepseek-expert',
+        'deepseek-v4-pro',
+      ]);
+      expect(profile.models).toEqual(expect.arrayContaining(['deepseek-chat', 'deepseek-v4-pro']));
+      for (const id of profile.models || []) {
+        expect(served.has(id)).toBe(true);
+      }
+      expect(profile.defaultModel).toBe('deepseek-chat');
+      // Retired spellings are still accepted from a stored config.
+      expect(profile.staleModelAliases?.['deepseek-v4.1-flash']).toBe('deepseek-chat');
     });
 
     it('should create 3D LLM provider for the 3dllm provider id', () => {

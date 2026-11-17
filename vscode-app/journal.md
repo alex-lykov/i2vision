@@ -17,6 +17,24 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-17 — T15: free-deepseek sends a proxy-served id with thinking/search as options
+- Outcome: every `free-deepseek` turn ended with `400 invalid_model: Unknown
+  model: deepseek-v4.1-flash`. The wire model is now an id the proxy serves —
+  `deepseek-chat` for the Flash family, `deepseek-v4-pro` for the Expert tier
+  (`mode: flash | expert`) — while thinking / search / vision stay request
+  options. The profile picker lists only served ids and migrates the retired
+  logical name on load.
+- Key decision: git archaeology instead of guessing. `43e24ec` (2026-10-18)
+  introduced the provider on a **proxy-served alias** with a code comment
+  *"the proxy rejects 'deepseek-v4.1-flash'"*, and `1951ba0` verified that
+  contract live. `c3bcaf2` (T14, 2026-11-17) is the behaviour-changing commit:
+  it replaced `resolveProxyAlias` with a pass-through returning
+  `FREE_DEEPSEEK_REAL_MODEL`, believing the README's alias table. The proxy was
+  never adapted — it still keeps its alias contract and its `/v1/models` list
+  does not contain the logical name.
+- Commit: <sha>
+- Task: tasks/done/T15-free-deepseek-sends-proxy-served-ids-with-thinking-search-as.md
+
 ## 2026-11-17 — T14: free-deepseek sends its real model id again
 - Outcome: `free-deepseek` had drifted back to the 3dllm alias scheme — the request named `deepseek-chat` / `deepseek-reasoner` / `*-search` whenever a toggle was on and the option flags were no longer derived from the toggles. The wire model is now always `deepseek-v4.1-flash`, with `thinking` / `search` / `vision` sent as request options (plus the `*_enabled` mirror and the additive `options` block), and `resolveProxyAlias` is a pass-through so no caller can put an alias on the wire.
 - Key decision: the alias scheme is 3dllm-only and the docs/comments now say so (`@anchor:3dllm-alias-wire-model` vs `@anchor:free-deepseek-real-model`). A stored legacy alias is still migrated to the real id on load (`ProviderProfile` is unchanged) and only seeds the option presets.

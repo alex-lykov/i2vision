@@ -96,6 +96,10 @@ export class SettingsViewModel {
     
     this.schema = this.registry.getHierarchicalSchema();
     const initialValues = this.store.getAll();
+    
+    // Patch model enum values from JSON configuration if available
+    this.patchModelEnums(initialValues as unknown as Record<string, unknown>);
+    
     // `model.defaultProvider` is the persisted intent (it is the `3d-llm`
     // spelling, not the profile id, so try both before falling back). The view
     // must show the selected provider instead of hard-selecting the first
@@ -181,6 +185,42 @@ export class SettingsViewModel {
   /** Notify that provider has changed - triggers prompt rebuild */
   notifyProviderChanged(providerId: string): void {
     this.onProviderChangedEmitter.fire(providerId);
+  }
+
+  /**
+   * Patch model enum values from JSON configuration.
+   * If a provider has `providers.<id>.models` array in settings, use it instead
+   * of the hardcoded profile.models list.
+   */
+  private patchModelEnums(settings: Record<string, unknown>): void {
+    const providers = (settings as any)?.providers;
+    if (!providers || typeof providers !== 'object') {
+      return;
+    }
+
+    // Walk through all descriptors and update model enums
+    for (const section of this.schema.sections) {
+      const walk = (node: any) => {
+        for (const descriptor of node.settings ?? []) {
+          // Match pattern: providers.<provider>.model.model
+          const match = descriptor.key.match(/^providers\.([^.]+)\.model\.model$/);
+          if (match) {
+            const providerId = match[1];
+            const providerConfig = (providers as any)[providerId];
+            if (providerConfig?.models && Array.isArray(providerConfig.models)) {
+              descriptor.enumValues = providerConfig.models.map((m: string) => ({
+                value: m,
+                label: m
+              }));
+            }
+          }
+        }
+        for (const child of node.children ?? []) {
+          walk(child);
+        }
+      };
+      walk(section);
+    }
   }
 
 

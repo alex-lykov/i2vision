@@ -9,8 +9,47 @@
 
 import {SettingDescriptor} from '../model/SettingDescriptor';
 import {BUILTIN_SETTING_DESCRIPTORS} from './builtinSettings';
+import {PROVIDER_PROFILES} from '../../../providers/ProviderProfile';
 
 import {SettingsSchema, SettingsSection} from '../model/SettingsSchema';
+
+/** Category `Providers` — its sections are the providers themselves. */
+export const PROVIDERS_CATEGORY_ID = 'providers';
+
+/**
+ * Category-level metadata for the navigation tree, in display order. A section
+ * whose category is not listed here is appended under `More`.
+ */
+export const SETTINGS_CATEGORIES: ReadonlyArray<{ id: string; title: string }> = [
+  { id: PROVIDERS_CATEGORY_ID, title: 'Providers' },
+  { id: 'agent', title: 'Agent' },
+  { id: 'interface', title: 'Interface' },
+  { id: 'advanced', title: 'Advanced' },
+  { id: 'more', title: 'More' },
+];
+
+export function normalizeSectionId(path: string): string {
+  return path.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
+/** Section node id of a normal `Category/Section` pair. */
+export function settingsSectionId(category: string, section: string): string {
+  return `${normalizeSectionId(category)}/${normalizeSectionId(section)}`;
+}
+
+/** Section node id of one provider (or one of its categories). */
+export function providerSectionId(provider: string, category?: string): string {
+  const base = `${PROVIDERS_CATEGORY_ID}/${provider}`;
+  return category ? `${base}/${normalizeSectionId(category)}` : base;
+}
+
+/**
+ * Split a descriptor `section` into its category and section title. Accepts
+ * both `Category/Section` paths and plain names (category = section). */
+export function parseSectionPath(section: string): { category: string; title: string } {
+  const [category, title] = section.split('/').map((part) => part.trim());
+  return { category: category || 'General', title: title || category || 'General' };
+}
 
 export class SettingsRegistry {
   private descriptors: SettingDescriptor[] = [];
@@ -22,105 +61,123 @@ export class SettingsRegistry {
   }
 
   /**
-   * Build a hierarchical schema where sections can contain nested sub-sections.
-   * The hierarchy is derived from the section string using '/' as a delimiter.
+   * Build the two-level navigation schema.
+   *
+   * - Category nodes (`group: null`) follow `SETTINGS_CATEGORIES` order.
+   * - Every non-provider descriptor is grouped by its `group` override or the
+   *   category part of its `section` path.
+   * - Every provider is a section of the `Providers` category, with its
+   *   provider-scoped descriptors (`category` = URL / Authentication / Model /
+   *   Rate Limiting / …) as children. Provider nodes always exist, even when a
+   *   provider has no descriptor yet.
    */
   getHierarchicalSchema(): SettingsSchema {
-    // Root for provider sections
-    const providersRootId = 'providers';
-    const providersRoot: SettingsSection = {
-      id: providersRootId,
-      title: 'Providers',
-      order: 0,
-      settings: [],
-      children: []
-    };
+    const categories = new Map<string, SettingsSection>();
+    const categoryOrder = SETTINGS_CATEGORIES.map((c) => c.id);
+    const categoryMeta = new Map(SETTINGS_CATEGORIES.map((c) => [c.id, c.title]));
 
-    // Map for non‑provider sections (original flat sections)
-    const providerMap: Map<string, SettingsSection> = new Map();
-    const otherSectionsMap: Map<string, SettingsSection> = new Map();
-
-    // Helper to create/reuse a section in a map using a normalised key
-    const getOrCreate = (map: Map<string, SettingsSection>, pathParts: string[], fullPath: string): SettingsSection => {
-      const normalizedPath = fullPath.toLowerCase();
-      const id = normalizedPath.replace(/\s+/g, '-');
-      // Reuse Providers root if we are at that level
-      if (normalizedPath === providersRootId) {
-        return providersRoot;
-      }
-      let section = map.get(normalizedPath);
-      if (!section) {
-        section = {
-          id,
-          title: pathParts[pathParts.length - 1] || fullPath,
-          order: 0,
-          settings: [],
-          children: []
-        };
-        map.set(normalizedPath, section);
-        // Link to parent if parent exists (only for provider map)
-        if (pathParts.length > 1) {
-          const parentPath = pathParts.slice(0, -1).join('/');
-          const normalizedParentPath = parentPath.toLowerCase().replace(/\s+/g, '-');
-          const parent = map.get(normalizedParentPath);
-          if (parent && !parent.children!.some(c => c.id === (section!).id)) {
-            parent.children!.push(section);
-          }
-        } else {
-          // Top‑level sections (non‑provider) are linked directly under the Providers root
-          if ((section!).id !== providersRootId && !providersRoot.children!.some(c => c.id === (section!).id)) {
-            providersRoot.children!.push(section);
-          }
+    const getCategory = (id: string): SettingsSection => {
+      let category = categories.get(id);
+      if (!category) {
+        if (!categoryMeta.has(id)) {
+          categoryOrder.push(id);
+          categoryMeta.set(id, id.charAt(0).toUpperCase() + id.slice(1));
         }
+        category = {
+          id,
+          title: categoryMeta.get(id)!,
+          order: categoryOrder.indexOf(id),
+          settings: [],
+          children: [],
+          group: null,
+        };
+        categories.set(id, category);
       }
-      return section;
+      return category;
     };
+
+    const providerSections = new Map<string, SettingsSection>();
+    const getProvider = (provider: string): SettingsSection => {
+      let node = providerSections.get(provider);
+      if (!node) {
+        node = {
+          id: providerSectionId(provider),
+          title: provider,
+          order: providerSections.size,
+          settings: [],
+          children: [],
+          group: PROVIDERS_CATEGORY_ID,
+        };
+        providerSections.set(provider, node);
+        getCategory(PROVIDERS_CATEGORY_ID).children!.push(node);
+      }
+      return node;
+    };
+
+    // Providers first, in inventory order.
+    for (const provider of Object.keys(PROVIDER_PROFILES)) {
+      getProvider(provider);
+    }
+
+    const sectionNodes = new Map<string, SettingsSection>();
+
+    /** Descriptors naming a legacy provider id share the profile's node. */
+    const profileId = (provider: string): string =>
+      (provider in PROVIDER_PROFILES ? provider : Object.keys(PROVIDER_PROFILES).find((id) => id.replace(/-/g, '') === provider.replace(/-/g, '')))
+        ?? provider;
 
     for (const desc of this.descriptors) {
       if (desc.provider) {
-        // Provider based hierarchy – placed under the Providers root
-        const provider = desc.provider;
-        const baseSection = desc.category ? `${provider}/${desc.category}` : provider;
-        const parts = baseSection.split('/').map(p => p.trim()).filter(Boolean);
-        // Ensure the hierarchy is under the Providers root
-        const fullParts = ['Providers', ...parts];
-        let parent: SettingsSection | undefined;
-        for (let i = 0; i < fullParts.length; i++) {
-          const fullPath = fullParts.slice(0, i + 1).join('/');
-          const section = getOrCreate(providerMap, fullParts.slice(0, i + 1), fullPath);
-          if (parent) {
-            if (!parent.children!.some(c => c.id === section.id)) {
-              parent.children!.push(section);
-            }
+        const provider = profileId(desc.provider);
+        const node = getProvider(provider);
+        // A category-less descriptor lands on the provider node itself.
+        let target = node;
+        if (desc.category) {
+          const id = providerSectionId(provider, desc.category);
+          let child = node.children!.find((c) => c.id === id);
+          if (!child) {
+            child = {
+              id,
+              title: desc.category,
+              order: node.children!.length,
+              settings: [],
+              children: [],
+              group: PROVIDERS_CATEGORY_ID,
+            };
+            node.children!.push(child);
           }
-          parent = section;
+          target = child;
         }
-        if (parent) {
-          parent.settings.push(desc);
-        }
-      } else {
-        // Non‑provider sections – keep the original flat behaviour
-        const baseSection = desc.section || 'General';
-        const id = baseSection.toLowerCase().replace(/\s+/g, '-');
-        let section = otherSectionsMap.get(id);
-        if (!section) {
-          section = {
-            id,
-            title: baseSection,
-            order: 0,
-            settings: [],
-            children: []
-          };
-          otherSectionsMap.set(id, section);
-        }
-        section.settings.push(desc);
+        target.settings.push(desc);
+        continue;
       }
+
+      const parsed = parseSectionPath(desc.section);
+      const categoryId = normalizeSectionId(desc.group ?? parsed.category);
+      const id = settingsSectionId(categoryId, parsed.title);
+      let section = sectionNodes.get(id);
+      if (!section) {
+        section = {
+          id,
+          title: parsed.title,
+          order: sectionNodes.size,
+          settings: [],
+          children: [],
+          group: categoryId,
+        };
+        sectionNodes.set(id, section);
+        const category = getCategory(categoryId);
+        if (!category.children!.some((c) => c.id === id)) {
+          category.children!.push(section);
+        }
+      }
+      section.settings.push(desc);
     }
 
-    // Combine Providers root with any other top‑level sections
-    const otherSections = Array.from(otherSectionsMap.values());
-    const topLevel = [providersRoot, ...otherSections];
-    return { sections: topLevel };
+    const ordered = [...categories.values()]
+      .sort((a, b) => categoryOrder.indexOf(a.id) - categoryOrder.indexOf(b.id))
+      .filter((category) => (category.children ?? []).length > 0);
+    return { sections: ordered };
   }
 
   /** Register additional descriptors */
@@ -132,7 +189,4 @@ export class SettingsRegistry {
   getDescriptors(): SettingDescriptor[] {
     return this.descriptors;
   }
-
-  // Deprecated: flat schema generation removed – use hierarchical schema instead
-  // getSchema(): SettingsSchema { /* deprecated */ }
 }

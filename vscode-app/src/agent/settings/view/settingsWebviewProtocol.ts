@@ -10,6 +10,7 @@ import type {ProviderRule} from '../model/ProviderRule';
 
 export type SettingsWebviewMessage =
   | { type: 'providerChanged'; provider: string }
+  | { type: 'sectionSelected'; sectionId: string }
   | { type: 'settingChanged'; key: string; value: unknown }
   | { type: 'resetGroup'; group: string }
   | { type: 'resetAll' }

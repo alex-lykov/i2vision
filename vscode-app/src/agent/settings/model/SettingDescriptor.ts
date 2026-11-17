@@ -17,7 +17,11 @@ export interface SettingDescriptor {
   category?: string;
   /** Unique key used for storage and retrieval */
   key: string;
-  /** UI section name (e.g., "Ollama Provider") */
+  /**
+   * UI section name, optionally a `Category/Section` path (e.g.
+   * `Agent/Streaming`). The category part decides which navigation category the
+   * section belongs to.
+   */
   section: string;
   /** Human readable label */
   label: string;
@@ -45,6 +49,11 @@ export interface SettingDescriptor {
   max?: number;
   step?: number;
   validator?: SettingValidator;
+  /**
+   * Category override (e.g., 'Providers', 'Agent'). The section node is placed
+   * under this category in the navigation tree when set; otherwise the
+   * category is the `Category` part of `section`.
+   */
   group?: string;
   order?: number;
   visibility?: 'basic' | 'advanced';

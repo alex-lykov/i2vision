@@ -17,6 +17,30 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-17 — T16: Settings is a two-pane tree with provider-owned options
+- Outcome: the Settings webview went from one scrollable column plus a provider
+  dropdown (whose filter was a client-side `style.display` pass) to a two-pane
+  editor: `#settingsTree` (category → section) on the left, `#settingsPane` with
+  the selected node's options on the right. The schema is now exactly two levels
+  (`group: null` = category), provider nodes are `providers/<id>[/<category>]`,
+  and the old global `Model` / `Rate Limiting` sections were pushed down into
+  each provider as `<provider>.model`, `<provider>.temperature`,
+  `<provider>.contextLength`, `<provider>.thinkingEnabled` and
+  `<provider>.rateLimit.*`. `AgentSettings.rateLimit` is therefore one profile
+  per provider and `AgentBridge` paces calls and applies model overrides with
+  the profile of the provider it talks to.
+- Key decision: the view model owns the selection (`selectedSectionId`,
+  persisted as `settingsSelectedSection`), so the view stays a pure function of
+  state and a click is just a `sectionSelected` message. Three bugs found while
+  finishing: `toTree()` recursed without a depth bound, so every
+  `providers/<id>/<category>` leaked into the tree as its own row; a
+  `providers/3d-llm` node was created beside `providers/3dllm` because
+  descriptors may name a legacy provider spelling (now folded onto the profile
+  id); and an extra `ollama.baseUrl` descriptor duplicated
+  `provider.ollama.baseUrl`.
+- Commit: <pending>
+- Task: tasks/done/T16-settings-two-pane-category-navigation-with-provider-scoped-o.md
+
 ## 2026-11-17 — T15: free-deepseek sends a proxy-served id with thinking/search as options
 - Outcome: every `free-deepseek` turn ended with `400 invalid_model: Unknown
   model: deepseek-v4.1-flash`. The wire model is now an id the proxy serves —

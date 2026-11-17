@@ -197,10 +197,21 @@ selects a wire alias from the same toggles.
 | `3dllm` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
 
-Every picker — the Settings provider dropdown and the agent tab's Provider
+Every picker — the Settings provider list and the agent tab's Provider
 selector — is generated from one inventory (`PROVIDER_PROFILES`), so a provider
 that is configured in an agent YAML is always selectable, and agents are
 labelled `<Layer> Agent (<provider> <model>)`.
+
+### Settings panel
+
+`i2vision.settings` opens a two-pane editor: a category tree on the left
+(`Providers`, `Agent`, `Interface`, `Advanced`) and the options of the selected
+node on the right. Selecting a category shows its sections; selecting a section
+shows only that section's options. Provider options are not a global list:
+`Providers → <provider>` owns that provider's URL, authentication, model and
+rate-limit settings, stored as `<provider>.*` keys (e.g. `deepseek.model`,
+`deepseek.rateLimit.delayMs`) in `.vscode/i2-vision-settings.json`. The
+selection is remembered across sessions.
 
 The **Thinking** and **Search** switches follow the selected provider's profile
 (`supportsThinking` and `getSearchBackend(profile) !== 'none'`). Web search is

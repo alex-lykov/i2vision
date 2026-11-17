@@ -10,7 +10,7 @@ import {SettingsStore} from '../model/SettingsStore';
 import {ProviderRulesStore} from '../model/ProviderRulesStore';
 import {AgentSettings} from '../../AgentSettings';
 import type {SettingsSchema} from '../model/SettingsSchema';
-import {SettingsRegistry} from '../registry/SettingsRegistry';
+import {PROVIDERS_CATEGORY_ID, SettingsRegistry} from '../registry/SettingsRegistry';
 // (BUILTIN_SETTING_DESCRIPTORS import removed: builtins are loaded by SettingsRegistry)
 import {CustomSettingsLoader} from '../registry/customSettingsLoader';
 import {SettingSectionViewModel} from './SettingSectionViewModel';
@@ -31,6 +31,11 @@ export interface SettingsState {
   validationErrors: Record<string, string[]>;
   /** Expanded/collapsed state for each section (by id) */
   expandedSections: Record<string, boolean>;
+  /**
+   * Section node whose options the right pane shows (tree selection).
+   * `providers` when nothing else is selected.
+   */
+  selectedSectionId: string;
 }
 
 
@@ -53,6 +58,8 @@ export class SettingsViewModel {
    */
   private readonly availableProviders: string[];
   private selectedProvider: string = '';
+  /** Tree selection rendered in the right pane. */
+  private selectedSectionId: string = PROVIDERS_CATEGORY_ID;
   private disposables: vscode.Disposable[] = [];
 
   readonly onDidChange = this.onDidChangeEmitter.event;
@@ -61,7 +68,11 @@ export class SettingsViewModel {
   readonly onRulesChanged = this.onRulesChangedEmitter.event;
   readonly onProviderChanged = this.onProviderChangedEmitter.event;
 
-  constructor(context: vscode.ExtensionContext) {
+  /**
+   * @param overrides Test hook: state that must not depend on
+   *   `globalState` (e.g. `selectedSectionId`).
+   */
+  constructor(context: vscode.ExtensionContext, overrides: { selectedSectionId?: string } = {}) {
     this.context = context;
     this.availableProviders = Object.keys(PROVIDER_PROFILES).sort();
     this.registry = new SettingsRegistry();
@@ -103,6 +114,42 @@ export class SettingsViewModel {
         return vm;
       }
     );
+
+    // Remember the last opened section across reloads; an id that no longer
+    // exists falls back to the Providers category.
+    const storedSection = overrides.selectedSectionId
+      ?? this.context.globalState.get<string>('settingsSelectedSection');
+    this.selectedSectionId = this.resolveSectionId(storedSection);
+  }
+
+  /** All section-node ids of the schema (categories excluded). */
+  private sectionIds(): string[] {
+    const ids: string[] = [];
+    const walk = (node: any) => {
+      if (node.group !== null && node.group !== undefined) ids.push(node.id);
+      for (const child of node.children ?? []) walk(child);
+    };
+    for (const category of this.schema.sections) walk(category);
+    return ids;
+  }
+
+  /** Map a stored/requested selection onto an existing node. */
+  private resolveSectionId(id: string | undefined): string {
+    const wanted = (id ?? '').trim();
+    if (wanted && this.sectionIds().includes(wanted)) {
+      return wanted;
+    }
+    return PROVIDERS_CATEGORY_ID;
+  }
+
+  /** Set the section whose options the right pane shows. */
+  setSelectedSection(sectionId: string): void {
+    const resolved = this.resolveSectionId(sectionId);
+    if (resolved === this.selectedSectionId) {
+      return;
+    }
+    this.selectedSectionId = resolved;
+    this.emitChange();
   }
 
   // Provider rule helpers
@@ -172,7 +219,7 @@ export class SettingsViewModel {
       schema: this.schema,
       values: this.toValueRecord(),
       isDirty: this.sections.some((section) =>
-        section.items.some((item) => item.value.isDirty)
+        allItems(section).some((item) => item.value.isDirty)
       ),
       isSaving: false,
       validationErrors: this.toValidationRecord(),
@@ -186,7 +233,8 @@ export class SettingsViewModel {
         };
         walk(sec);
         return acc;
-      }, {} as Record<string, boolean>)
+      }, {} as Record<string, boolean>),
+      selectedSectionId: this.selectedSectionId
     };
   }
 
@@ -252,7 +300,7 @@ export class SettingsViewModel {
       return;
     }
 
-    for (const item of section.items) {
+    for (const item of allItems(section)) {
       item.reset();
     }
 
@@ -261,7 +309,7 @@ export class SettingsViewModel {
 
   resetAll(): void {
     for (const section of this.sections) {
-      for (const item of section.items) {
+      for (const item of allItems(section)) {
         item.reset();
       }
     }
@@ -276,10 +324,10 @@ export class SettingsViewModel {
       return false;
     }
 
-    await this.store.update(this.toValueRecord() as Partial<AgentSettings>);
+    await this.store.update(this.toSettingsRecord());
 
     for (const section of this.sections) {
-      for (const item of section.items) {
+      for (const item of allItems(section)) {
         item.value.isDirty = false;
       }
     }
@@ -309,38 +357,51 @@ export class SettingsViewModel {
     // Persist expanded sections for the workspace
     if (this.context) {
       this.context.globalState.update('settingsExpandedSections', state.expandedSections);
+      this.context.globalState.update('settingsSelectedSection', state.selectedSectionId);
     }
   }
 
+  /**
+   * Flat `dotted.key -> value` record of every setting. Every item lives in a
+   * section node, so the schema is walked recursively; the key stays flat so
+   * the view looks a value up with `values[descriptor.key]`.   */
   private toValueRecord(): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-    for (const section of this.sections) {
-      for (const item of section.items) {
-        // Build nested object based on dot‑notation keys (e.g. "terminal.mode")
-        const parts = item.value.key.split('.');
-        let target = result;
-        for (let i = 0; i < parts.length; i++) {
-          const part = parts[i];
-          if (i === parts.length - 1) {
-            // Last part – assign the value
-            (target as any)[part] = item.value.value;
-          } else {
-            // Intermediate part – ensure an object exists
-            if (!(part in target) || typeof (target as any)[part] !== 'object') {
-              (target as any)[part] = {};
-            }
-            target = (target as any)[part] as Record<string, unknown>;
-          }
-        }
+    const walk = (section: any) => {
+      for (const item of section.items ?? []) {
+        result[item.value.key] = item.value.value;
       }
-    }
+      for (const child of section.children ?? []) walk(child);
+    };
+    for (const section of this.sections) walk(section);
     return result;
+  }
+
+  /**
+   * Apply a flat `dotted.key -> value` record to the store-backed settings
+   * shape (nested objects). `ollama.rateLimit.delayMs` becomes
+   * `{ollama: {rateLimit: {delayMs}}}`, which the provider profiles expect.   */
+  private toSettingsRecord(): Partial<AgentSettings> {
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(this.toValueRecord())) {
+      const parts = key.split('.');
+      let target = result;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (!(part in target) || typeof target[part] !== 'object') {
+          target[part] = {};
+        }
+        target = target[part] as Record<string, unknown>;
+      }
+      target[parts[parts.length - 1]] = value;
+    }
+    return result as Partial<AgentSettings>;
   }
 
   private toValidationRecord(): Record<string, string[]> {
     const result: Record<string, string[]> = {};
     for (const section of this.sections) {
-      for (const item of section.items) {
+      for (const item of allItems(section)) {
         if (!item.value.isValid) {
           result[item.value.key] = item.value.validationErrors;
         }
@@ -355,6 +416,15 @@ export class SettingsViewModel {
     }
     this.disposables = [];
   }
+}
+
+/** Items of a section and of all its descendants. */
+function allItems(section: SettingSectionViewModel): SettingItemViewModel[] {
+  const items = [...section.items];
+  for (const child of section.children ?? []) {
+    items.push(...allItems(child));
+  }
+  return items;
 }
 
 function flatten(value: unknown, prefix = '', out: Record<string, unknown> = {}): Record<string, unknown> {

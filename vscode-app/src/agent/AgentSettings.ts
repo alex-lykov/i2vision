@@ -18,6 +18,23 @@
 import * as vscode from 'vscode';
 import {SettingsStore} from './settings/model/SettingsStore';
 import type { ProviderRules } from './settings/model/ProviderRules';
+import {PROVIDER_PROFILES} from '../providers/ProviderProfile';
+
+/** LLM call pacing for one provider. */
+export interface RateLimitProfile {
+  /** Minimum delay (ms) between consecutive LLM calls. 0 disables. */
+  delayMs: number;
+  /** Max LLM calls before inserting a pause. 0 = no limit. */
+  maxCallsBeforePause: number;
+  /** Pause duration (ms) when maxCallsBeforePause is reached. */
+  pauseMs: number;
+  /** Max retries on 502/429 rate-limit errors before stopping. */
+  maxRetries: number;
+  /** Multiplier increase per rate-limit error (e.g. 0.5 = +50%). */
+  backoffStep: number;
+  /** Maximum backoff multiplier cap. */
+  maxBackoff: number;
+}
 
 /**
  * Agent settings interface
@@ -107,21 +124,13 @@ export interface AgentSettings {
     baseUrl: string;
   };
 
-  // ===== RATE LIMITING =====
-  rateLimit: {
-    /** Minimum delay (ms) between consecutive LLM calls. 0 disables. */
-    delayMs: number;
-    /** Max LLM calls before inserting a pause. 0 = no limit. */
-    maxCallsBeforePause: number;
-    /** Pause duration (ms) when maxCallsBeforePause is reached. */
-    pauseMs: number;
-    /** Max retries on 502/429 rate-limit errors before stopping. */
-    maxRetries: number;
-    /** Multiplier increase per rate-limit error (e.g. 0.5 = +50%). */
-    backoffStep: number;
-    /** Maximum backoff multiplier cap. */
-    maxBackoff: number;
-  };
+  // ===== RATE LIMITING (per provider) =====
+  /**
+   * One pacing profile per provider id (`ollama`, `deepseek`, `3dllm`, …).
+   * The settings UI edits `<provider>.rateLimit.*`; `AgentBridge` reads the
+   * profile of the provider it currently talks to.
+   */
+  rateLimit: Record<string, RateLimitProfile>;
   
   // ===== ADVANCED =====
   advanced: {
@@ -160,6 +169,16 @@ export interface AgentSettings {
   /** Editable per‑provider rule blocks */
   providerRules?: ProviderRules;
 }
+
+/** Default LLM pacing for a provider that has no saved profile. */
+export const DEFAULT_RATE_LIMIT_PROFILE: RateLimitProfile = {
+  delayMs: 3000,
+  maxCallsBeforePause: 10,
+  pauseMs: 10000,
+  maxRetries: 2,
+  backoffStep: 0.5,
+  maxBackoff: 3.0
+};
 
 /**
  * Default settings
@@ -236,14 +255,11 @@ export const DEFAULT_SETTINGS: AgentSettings = {
     baseUrl: 'http://localhost:9655'
   },
 
-  rateLimit: {
-    delayMs: 3000,
-    maxCallsBeforePause: 10,
-    pauseMs: 10000,
-    maxRetries: 2,
-    backoffStep: 0.5,
-    maxBackoff: 3.0
-  },
+  // One pacing profile per provider. Generated so a provider added to
+  // `PROVIDER_PROFILES` gets the defaults as well.
+  rateLimit: Object.fromEntries(
+    Object.keys(PROVIDER_PROFILES).map((provider) => [provider, {...DEFAULT_RATE_LIMIT_PROFILE}])
+  ),
 
   advanced: {
     debugLogging: false,

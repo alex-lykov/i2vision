@@ -53,39 +53,46 @@ function makeState(overrides: Partial<SettingsState> = {}): SettingsState {
     isSaving: false,
     validationErrors: {},
     expandedSections: {},
+    selectedSectionId: 'providers',
     ...overrides,
   };
 }
 
-function providerOptions(html: string): string[] {
-  const select = html.match(/<select id="providerSelect">([\s\S]*?)<\/select>/);
-  if (!select) throw new Error('provider select not rendered');
-  return Array.from(select[1].matchAll(/<option value="([^"]+)"([^>]*)>/g)).map(
-    (m) => `${m[1]}${m[2].includes('selected') ? ' *' : ''}`,
+function providerChips(html: string): string[] {
+  const pane = html.match(/<div class="settings-pane" id="settingsPane">([\s\S]*?)<\/div>\s*<div class="button-row">/);
+  if (!pane) throw new Error('options pane not rendered');
+  return Array.from(pane[1].matchAll(/<button class="provider-chip([^"]*)" data-select-section="providers\/([^"]+)">/g)).map(
+    (m) => `${m[2]}${m[1].includes('selected') ? ' *' : ''}`,
   );
 }
 
-describe('Settings view — provider list from state (T11)', () => {
-  it('AC1: renders exactly state.availableProviders, in order, with the selected one marked', () => {
+function treeLabels(html: string): string[] {
+  const tree = html.match(/<nav class="settings-tree" id="settingsTree"[^>]*>([\s\S]*?)<\/nav>/);
+  if (!tree) throw new Error('tree not rendered');
+  return Array.from(tree[1].matchAll(/<button class="tree-node[^"]*" data-select-section="([^"]+)"/g)).map((m) => m[1]);
+}
+
+describe('Settings view — provider list from state (T11, T16)', () => {
+  it('AC1: the Providers pane lists exactly state.availableProviders with the selected one marked', () => {
     const state = makeState({
       availableProviders: ['ollama', 'deepseek', 'mistral'],
       selectedProvider: 'deepseek',
     });
 
-    expect(providerOptions(buildSettingsView(state))).toEqual([
+    expect(providerChips(buildSettingsView(state))).toEqual([
       'ollama',
       'deepseek *',
       'mistral',
     ]);
   });
 
-  it('AC1: falls back to the first provider when the selection is unknown', () => {
+  it('AC1: an unknown selection is rendered without a marked chip', () => {
     const state = makeState({
       availableProviders: ['ollama', 'deepseek'],
       selectedProvider: 'not-a-provider',
     });
 
-    expect(providerOptions(buildSettingsView(state))).toEqual(['ollama *', 'deepseek']);
+    expect(providerChips(buildSettingsView(state))).toEqual(['ollama', 'deepseek']);
   });
 
   it('AC2: keeps the Providers → provider → category tree', () => {
@@ -97,33 +104,109 @@ describe('Settings view — provider list from state (T11)', () => {
     expect(deepseek).toBeDefined();
     expect(deepseek!.children!.map((c) => c.id).sort()).toEqual([
       'providers/deepseek/authentication',
+      'providers/deepseek/model',
+      'providers/deepseek/rate-limiting',
       'providers/deepseek/url',
     ]);
 
-    const html = buildSettingsView(makeState({ selectedProvider: 'deepseek' }));
-    expect(html).toContain('data-section="providers"');
-    expect(html).toContain('data-section="providers/deepseek"');
+    const html = buildSettingsView(makeState({ selectedSectionId: 'providers/deepseek' }));
+    expect(html).toContain('data-node="providers"');
+    expect(html).toContain('data-node="providers/deepseek"');
+    // The provider row is the tree leaf; its categories are pane sections.
     expect(html).toContain('data-section="providers/deepseek/url"');
+    expect(html).toContain('data-section="providers/deepseek/rate-limiting"');
   });
 
-  it('AC3: selecting deepseek renders its own options and hides other providers', () => {
-    const html = buildSettingsView(makeState({ selectedProvider: 'deepseek' }));
+  it('AC3: selecting a provider renders only that provider\'s options', () => {
+    const html = buildSettingsView(makeState({ selectedSectionId: 'providers/deepseek' }));
 
-    // DeepSeek's URL + key controls are present and visible.
+    // DeepSeek's URL + key + model + rate-limit controls are present.
     expect(html).toContain('data-setting="provider.deepseek.baseUrl"');
     expect(html).toContain('data-setting="deepseek.apiKey"');
-    // Other provider branches are rendered but hidden.
-    expect(html).toMatch(/data-section="providers\/ollama"[^>]*style="display:none"/);
-    expect(html).not.toMatch(/data-section="providers\/deepseek"[^>]*style="display:none"/);
+    expect(html).toContain('data-setting="deepseek.model"');
+    expect(html).toContain('data-setting="deepseek.rateLimit.delayMs"');
+    // No other provider's options are rendered in the pane.
+    expect(html).not.toContain('data-setting="mistral.apiKey"');
+    expect(html).not.toContain('data-setting="provider.ollama.baseUrl"');
   });
 
-  it('AC3: every provider in the inventory has a branch in the tree', () => {
+  it('AC3: every provider in the inventory has a branch in the tree and a chip in the pane', () => {
     const html = buildSettingsView(makeState({ selectedProvider: 'ollama' }));
     const ids = Object.keys(PROVIDER_PROFILES);
 
     for (const id of ids) {
-      expect(html).toContain(`value="${id}"`);
+      expect(html).toContain(`data-select-section="providers/${id}"`);
     }
+    expect(treeLabels(html)).toEqual(expect.arrayContaining(ids.map((id) => `providers/${id}`)));
+  });
+});
+
+describe('Settings view — two-pane category navigation (T16)', () => {
+  it('AC1: the schema is category → section, two levels', () => {
+    const schema = new SettingsRegistry().getHierarchicalSchema();
+    const categories = schema.sections.map((s) => s.id);
+
+    expect(categories).toEqual(['providers', 'agent', 'interface', 'advanced']);
+    for (const category of schema.sections) {
+      expect(category.group).toBeNull();
+      for (const section of category.children!) {
+        expect(section.group).toBe(category.id);
+        expect(section.group).not.toBeNull();
+      }
+    }
+    const agent = schema.sections.find((s) => s.id === 'agent')!;
+    expect(agent.children!.map((s) => s.id)).toEqual([
+      'agent/turn-handoff', 'agent/streaming', 'agent/terminal', 'agent/build', 'agent/agent-behavior', 'agent/prompt',
+    ]);
+  });
+
+  it('AC2: provider nodes own Model and Rate Limiting with provider-scoped keys', () => {
+    const schema = new SettingsRegistry().getHierarchicalSchema();
+    const ollama = schema.sections.find((s) => s.id === 'providers')!.children!.find((s) => s.id === 'providers/ollama')!;
+    const categories = ollama.children!.map((c) => c.id);
+
+    expect(categories).toEqual(['providers/ollama/url', 'providers/ollama/model', 'providers/ollama/rate-limiting']);
+    const model = ollama.children!.find((c) => c.id === 'providers/ollama/model')!;
+    expect(model.settings.map((d) => d.key)).toEqual([
+      'ollama.model', 'ollama.temperature', 'ollama.contextLength', 'ollama.thinkingEnabled',
+    ]);
+    const rateLimit = ollama.children!.find((c) => c.id === 'providers/ollama/rate-limiting')!;
+    expect(rateLimit.settings.map((d) => d.key)).toContain('ollama.rateLimit.delayMs');
+    // The global blocks are retired.
+    expect(schema.sections.some((s) => s.id === 'model' || s.id === 'rate-limiting')).toBe(false);
+  });
+
+  it('AC2: the provider list has exactly one node per profile id', () => {
+    const schema = new SettingsRegistry().getHierarchicalSchema();
+    const ids = schema.sections.find((s) => s.id === 'providers')!.children!.map((s) => s.id);
+
+    // A legacy spelling (`3d-llm`) folds into the profile id (`3dllm`).
+    expect(ids).toEqual(Object.keys(PROVIDER_PROFILES).map((id) => `providers/${id}`));
+    const ollama = schema.sections.find((s) => s.id === 'providers')!.children!.find((s) => s.id === 'providers/ollama')!;
+    const url = ollama.children!.find((c) => c.id === 'providers/ollama/url')!;
+    expect(url.settings.map((d) => d.key)).toEqual(['provider.ollama.baseUrl']);
+  });
+
+  it('AC3: the tree shows the category → section pairs and the pane only the selection', () => {
+    const html = buildSettingsView(makeState({ selectedSectionId: 'agent/terminal' }));
+    const labels = treeLabels(html);
+
+    expect(labels).toEqual(expect.arrayContaining(['providers', 'agent', 'agent/terminal', 'interface/ui', 'advanced/logging']));
+    expect(labels).not.toContain('providers/ollama/model');
+    // Right pane: Terminal's own options, none of the other Agent sections.
+    expect(html).toContain('data-setting="terminal.mode"');
+    expect(html).not.toContain('data-setting="streaming.enabled"');
+    expect(html).not.toContain('data-setting="prompt.coreRulesEnabled"');
+  });
+
+  it('AC4: the selection is marked and an unknown selection falls back to Providers', () => {
+    const selected = buildSettingsView(makeState({ selectedSectionId: 'interface/ui' }));
+    expect(selected).toMatch(/class="tree-node depth-1 selected" data-select-section="interface\/ui"/);
+    expect(selected).toContain('data-setting="ui.showTokenUsage"');
+
+    const unknown = buildSettingsView(makeState({ selectedSectionId: 'does-not-exist' }));
+    expect(unknown).toMatch(/id="settingsTree" data-selected="providers"/);
+    expect(providerChips(unknown).length).toBeGreaterThan(0);
   });
 });
 

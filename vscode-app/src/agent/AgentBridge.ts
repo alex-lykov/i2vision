@@ -69,7 +69,7 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
-import {getProviderProfile, getSearchBackend} from '../providers/ProviderProfile';
+import {getProviderProfile, getSearchBackend, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
 export interface ContextProfile {
@@ -571,6 +571,40 @@ export class AgentBridge {
 
     this.log(`Config updated: model=${this.config.model.id}, provider=${this.config.model.provider}`);
     this._contextMeter.configure(this.config.model.provider, this.config.model.id, this.config.model.contextLength);
+  }
+
+  /**
+   * Apply the provider-scoped options edited under `Providers → <provider>` in
+   * the Settings webview (`<provider>.model`, `<provider>.temperature`, …).
+   * The agent YAML stays authoritative for its own model; these only fill or
+   * override the values the user explicitly set for the provider it talks to.
+   * Returns the fields it changed.
+   */
+  private providerModelOverrides(): Partial<AgentConfig['model']> {
+    const settings = this.settingsManager?.getSettings() as any;
+    if (!settings) {
+      return {};
+    }
+    const provider = this.config.model.provider;
+    // `getProviderProfile` normalises the `3d-llm` spelling to the profile id.
+    const profile = getProviderProfile(provider);
+    const profileId = (Object.keys(PROVIDER_PROFILES) as ProviderId[])
+      .find((id) => PROVIDER_PROFILES[id] === profile) ?? provider;
+    const overrides = settings[profileId];
+    if (!overrides || typeof overrides !== 'object') {
+      return {};
+    }
+    const applied: Partial<AgentConfig['model']> = {};
+    if (typeof overrides.model === 'string' && overrides.model.trim()) {
+      applied.id = overrides.model.trim();
+    }
+    if (typeof overrides.temperature === 'number') {
+      applied.temperature = overrides.temperature;
+    }
+    if (typeof overrides.contextLength === 'number') {
+      applied.contextLength = overrides.contextLength;
+    }
+    return applied;
   }
 
   /** Replace the session manager (e.g. after provider change) */
@@ -3469,17 +3503,20 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
 
   /**
-   * Get rate limit settings from the settings manager, with fallback defaults.
+   * Rate-limit profile of the provider this bridge talks to
+   * (`rateLimit[<provider>]`), falling back to the defaults.
    */
   private getRateLimitSettings() {
-    const rl = this.settingsManager?.getSettings().rateLimit;
+    const all = this.settingsManager?.getSettings().rateLimit;
+    const id = this.config?.model?.provider;
+    const rl = (id && all && (all as any)[id]) || {};
     return {
-      delayMs: rl?.delayMs ?? 3000,
-      maxCallsBeforePause: rl?.maxCallsBeforePause ?? 10,
-      pauseMs: rl?.pauseMs ?? 10000,
-      maxRetries: rl?.maxRetries ?? 2,
-      backoffStep: rl?.backoffStep ?? 0.5,
-      maxBackoff: rl?.maxBackoff ?? 3.0
+      delayMs: rl.delayMs ?? 3000,
+      maxCallsBeforePause: rl.maxCallsBeforePause ?? 10,
+      pauseMs: rl.pauseMs ?? 10000,
+      maxRetries: rl.maxRetries ?? 2,
+      backoffStep: rl.backoffStep ?? 0.5,
+      maxBackoff: rl.maxBackoff ?? 3.0
     };
   }
 
@@ -3915,17 +3952,18 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   private async callLLM(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse> {
     await this.enforceLLMCallInterval();
     try {
+      const providerModel = {...this.config.model, ...this.providerModelOverrides()};
       const result = await this.llmAdapter.callLLM({
-        modelId: this.config.model.id,
-        provider: this.config.model.provider,
-        contextLength: this.config.model.contextLength,
-        maxOutputTokens: this.config.model.maxOutputTokens,
-        temperature: this.config.model.temperature,
-        topP: this.config.model.topP,
-        thinkingEnabled: this.config.model.thinkingEnabled,
-        thinkingExplicit: this.config.model.thinkingExplicit,
-        searchEnabled: this.config.model.searchEnabled,
-        providerProfile: getProviderProfile(this.config.model.provider),
+        modelId: providerModel.id,
+        provider: providerModel.provider,
+        contextLength: providerModel.contextLength,
+        maxOutputTokens: providerModel.maxOutputTokens,
+        temperature: providerModel.temperature,
+        topP: providerModel.topP,
+        thinkingEnabled: providerModel.thinkingEnabled,
+        thinkingExplicit: providerModel.thinkingExplicit,
+        searchEnabled: providerModel.searchEnabled,
+        providerProfile: getProviderProfile(providerModel.provider),
         // Per-chat stable session key so the proxy does not reuse sessions across chats.
         user: this.id,
         // Per-agent request timeout so a hung proxy surfaces instead of hanging forever.
@@ -3960,17 +3998,18 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     this.log(`callLLMStreaming: invoking llmAdapter (msgs=${messages.length}, tools=${tools?.length || 0})`);
     await this.enforceLLMCallInterval();
     try {
+      const providerModel = {...this.config.model, ...this.providerModelOverrides()};
       const result = await this.llmAdapter.callLLMStreaming({
-        modelId: this.config.model.id,
-        provider: this.config.model.provider,
-        contextLength: this.config.model.contextLength,
-        maxOutputTokens: this.config.model.maxOutputTokens,
-        temperature: this.config.model.temperature,
-        topP: this.config.model.topP,
-        thinkingEnabled: this.config.model.thinkingEnabled,
-        thinkingExplicit: this.config.model.thinkingExplicit,
-        searchEnabled: this.config.model.searchEnabled,
-        providerProfile: getProviderProfile(this.config.model.provider),
+        modelId: providerModel.id,
+        provider: providerModel.provider,
+        contextLength: providerModel.contextLength,
+        maxOutputTokens: providerModel.maxOutputTokens,
+        temperature: providerModel.temperature,
+        topP: providerModel.topP,
+        thinkingEnabled: providerModel.thinkingEnabled,
+        thinkingExplicit: providerModel.thinkingExplicit,
+        searchEnabled: providerModel.searchEnabled,
+        providerProfile: getProviderProfile(providerModel.provider),
         user: this.id,
         timeoutSeconds: this.config.llm.timeoutSeconds,
         systemPromptTemplate: this.config.systemPromptTemplate,

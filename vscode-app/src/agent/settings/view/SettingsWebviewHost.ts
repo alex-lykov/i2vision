@@ -19,6 +19,7 @@ interface WebviewToHostMessage {
     | 'resetAll'
     | 'close'
     | 'providerChanged'
+    | 'sectionSelected'
     | 'toggleSection'
     // Provider rule CRUD
     | 'getProviderRules'
@@ -129,6 +130,14 @@ export class SettingsWebviewHost {
       case 'providerChanged': {
         if (message.provider) {
           this.viewModel.setSelectedProvider(message.provider);
+        }
+        break;
+      }
+      case 'sectionSelected': {
+        // Tree click: the view model owns the selection; the pushed state
+        // re-renders the tree highlight and the options pane.
+        if (message.sectionId) {
+          this.viewModel.setSelectedSection(message.sectionId);
         }
         break;
       }

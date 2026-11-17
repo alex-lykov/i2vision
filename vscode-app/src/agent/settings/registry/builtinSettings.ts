@@ -9,12 +9,155 @@
 // Each descriptor describes a config UI section
 
 import {SettingDescriptor} from '../model/SettingDescriptor';
+import {PROVIDER_PROFILES, ProviderId} from '../../../providers/ProviderProfile';
+
+/**
+ * Rate-limiting defaults. They live under `<provider>.rateLimit.*` in
+ * `.vscode/i2-vision-settings.json`; `AgentSettings.rateLimit` carries one
+ * profile per provider.
+ */
+export const RATE_LIMIT_DEFAULTS = {
+  delayMs: 3000,
+  maxCallsBeforePause: 10,
+  pauseMs: 10000,
+  maxRetries: 2,
+  backoffStep: 0.5,
+  maxBackoff: 3.0,
+};
+
+interface RateLimitDescriptorOptions {
+  label: string;
+  description: string;
+  type: 'number' | 'range';
+  min: number;
+  max: number;
+  step?: number;
+}
+
+const RATE_LIMIT_DESCRIPTORS: RateLimitDescriptorOptions[] = [
+  {
+    label: 'LLM Call Delay (ms)',
+    description: 'Minimum delay between consecutive LLM calls to prevent rate limiting (0 to disable)',
+    type: 'number', min: 0, max: 30000, step: 500,
+  },
+  {
+    label: 'Max Calls Before Pause',
+    description: 'Max LLM calls before inserting a longer pause (0 = no pause)',
+    type: 'number', min: 0, max: 100,
+  },
+  {
+    label: 'Pause Duration (ms)',
+    description: 'Pause duration when max calls before pause is reached',
+    type: 'number', min: 1000, max: 120000, step: 1000,
+  },
+  {
+    label: 'Max Retries on 502',
+    description: 'Max retries on 502/429 rate-limit errors before stopping the agent',
+    type: 'number', min: 0, max: 10,
+  },
+  {
+    label: 'Backoff Step',
+    description: 'Multiplier increase per rate-limit error (0.5 = +50% per error)',
+    type: 'number', min: 0.1, max: 2.0, step: 0.1,
+  },
+  {
+    label: 'Max Backoff Multiplier',
+    description: 'Maximum backoff multiplier cap',
+    type: 'number', min: 1.0, max: 10.0, step: 0.5,
+  },
+];
+
+/**
+ * Provider-scoped (Models + Rate Limiting) descriptors, one set per provider.
+ * Keeping the provider's options on the provider node is what makes
+ * `Providers → <provider>` self-contained.
+ */
+const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PROVIDER_PROFILES)
+  .flatMap((provider) => {
+    const profile = PROVIDER_PROFILES[provider as ProviderId];
+    const factory: SettingDescriptor[] = [
+      {
+        key: `${provider}.model`,
+        section: 'Providers',
+        label: 'Model',
+        provider,
+        category: 'Model',
+        description: 'Model id sent to this provider',
+        type: 'enum',
+        defaultValue: profile.defaultModel,
+        enumValues: provider === 'ollama' || !profile.models?.length
+          ? undefined
+          : profile.models.map((model) => ({ value: model, label: model })),
+        ui: { order: 1, placeholder: profile.defaultModel },
+      },
+      {
+        key: `${provider}.temperature`,
+        section: 'Providers',
+        label: 'Temperature',
+        provider,
+        category: 'Model',
+        description: 'Sampling temperature (0-2)',
+        type: 'number',
+        defaultValue: profile.modelDefaults.temperature,
+        min: 0,
+        max: 2,
+        step: 0.1,
+        ui: { order: 2 },
+      },
+      {
+        key: `${provider}.contextLength`,
+        section: 'Providers',
+        label: 'Context Length',
+        provider,
+        category: 'Model',
+        description: 'Maximum context window size',
+        type: 'number',
+        defaultValue: profile.maxContextLength,
+        min: 1024,
+        max: 131072,
+        ui: { order: 3 },
+      },
+      {
+        key: `${provider}.thinkingEnabled`,
+        section: 'Providers',
+        label: 'Enable Thinking',
+        provider,
+        category: 'Model',
+        description: profile.supportsThinking
+          ? 'Enable model thinking/reasoning'
+          : 'This provider ignores a thinking request option',
+        type: 'boolean',
+        defaultValue: false,
+        ui: { order: 4 },
+      },
+    ];
+
+    const rateLimit = RATE_LIMIT_DESCRIPTORS.map((descriptor, index) => {
+      const field = Object.keys(RATE_LIMIT_DEFAULTS)[index] as keyof typeof RATE_LIMIT_DEFAULTS;
+      return {
+        key: `${provider}.rateLimit.${field}`,
+        section: 'Providers',
+        label: descriptor.label,
+        provider,
+        category: 'Rate Limiting',
+        description: descriptor.description,
+        type: descriptor.type,
+        defaultValue: RATE_LIMIT_DEFAULTS[field],
+        min: descriptor.min,
+        max: descriptor.max,
+        step: descriptor.step,
+        ui: { order: index + 1 },
+      } as SettingDescriptor;
+    });
+
+    return [...factory, ...rateLimit];
+  });
 
 export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== TURN HANDOFF (user-yield) =====
   {
     key: 'userYield.handoffPhrasesText',
-    section: 'Turn Handoff',
+    section: 'Agent/Turn Handoff',
     label: 'Handoff Phrases',
     description: 'Comma-separated phrases that end the turn and wait for you (added to the built-in list)',
     type: 'string',
@@ -24,7 +167,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== STREAMING SETTINGS =====
   {
     key: 'streaming.enabled',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Enable Streaming',
     description: 'Stream responses from the AI model',
     type: 'boolean',
@@ -33,7 +176,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkSize',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Chunk Size',
     description: 'Characters per chunk when streaming',
     type: 'number',
@@ -44,7 +187,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkDelayMs',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Chunk Delay',
     description: 'Delay between chunks in milliseconds',
     type: 'number',
@@ -55,7 +198,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.showThinkingIndicator',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Show Thinking Indicator',
     description: 'Display thinking/reasoning indicator',
     type: 'boolean',
@@ -66,7 +209,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== TERMINAL SETTINGS =====
   {
     key: 'terminal.mode',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Terminal Mode',
     description: 'Which terminals to use: agent-managed, VS Code, or both',
     type: 'enum',
@@ -80,7 +223,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.autoCloseDelayMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Auto-Close Delay',
     description: 'Delay before auto-closing short-lived terminals (ms)',
     type: 'number',
@@ -91,7 +234,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.showOutputInWebview',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Show Output in Webview',
     description: 'Display terminal output in agent webview timeline',
     type: 'boolean',
@@ -100,7 +243,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.preserveTerminals',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Preserve Terminals',
     description: 'Don\'t auto-close terminals after execution',
     type: 'boolean',
@@ -109,7 +252,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.serverStartupTimeoutMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Server Startup Timeout',
     description: 'Timeout for server startup output capture (ms)',
     type: 'number',
@@ -120,7 +263,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.buildOutputCaptureTimeoutMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Build Output Timeout',
     description: 'Timeout for build output capture (ms)',
     type: 'number',
@@ -133,7 +276,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== BUILD SETTINGS =====
   {
     key: 'build.timeoutSeconds',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Build Timeout',
     description: 'Build command timeout in seconds',
     type: 'number',
@@ -144,7 +287,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.captureOutput',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Capture Output',
     description: 'Capture build command output',
     type: 'boolean',
@@ -153,7 +296,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.showErrorsProminently',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Show Errors Prominently',
     description: 'Display build errors prominently',
     type: 'boolean',
@@ -164,7 +307,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== UI SETTINGS =====
   {
     key: 'ui.showTokenUsage',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Token Usage',
     description: 'Display token usage statistics',
     type: 'boolean',
@@ -173,7 +316,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showDuration',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Duration',
     description: 'Display request duration',
     type: 'boolean',
@@ -182,7 +325,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Tool Cards',
     description: 'Display tool execution cards',
     type: 'boolean',
@@ -191,7 +334,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.collapseOldToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Collapse Old Tool Cards',
     description: 'Automatically collapse old tool cards',
     type: 'boolean',
@@ -200,7 +343,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.maxVisibleToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Max Visible Tool Cards',
     description: 'Maximum number of visible tool cards',
     type: 'number',
@@ -213,7 +356,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== AGENT BEHAVIOR =====
   {
     key: 'agent.maxIterations',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Max Iterations',
     description: 'Maximum agent iterations per task',
     type: 'number',
@@ -224,7 +367,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.maxConsecutiveToolCalls',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Max Consecutive Tool Calls',
     description: 'Maximum consecutive tool calls before synthesis',
     type: 'number',
@@ -234,8 +377,23 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 2 }
   },
   {
+    // Global (non-provider) default provider. Provider options themselves are
+    // provider-scoped; this is the single "which provider" choice.
+    //
+    key: 'model.defaultProvider',
+    section: 'Agent/Agent Behavior',
+    label: 'Default Provider',
+    description: 'Default LLM provider',
+    type: 'enum',
+    defaultValue: 'ollama',
+    enumValues: Object.keys(PROVIDER_PROFILES).map((provider) => ({ value: provider, label: provider })),
+    // The stored spelling has always been `3d-llm` for the proxy provider.
+    // (`@anchor:provider-list`)
+    ui: { order: 4 }
+  },
+  {
     key: 'agent.enableLoopDetection',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Enable Loop Detection',
     description: 'Detect and prevent infinite loops',
     type: 'boolean',
@@ -243,65 +401,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 3 }
   },
 
-  // ===== MODEL SETTINGS =====
-  {
-    key: 'model.defaultProvider',
-    section: 'Model',
-    label: 'Default Provider',
-    description: 'Default LLM provider',
-    type: 'enum',
-    defaultValue: 'ollama',
-    enumValues: [
-      { value: 'ollama', label: 'Ollama (Local)' },
-      { value: 'deepseek', label: 'DeepSeek (Cloud)' },
-      { value: 'mistral', label: 'Mistral (Cloud)' },
-      { value: '3d-llm', label: '3D LLM (Proxy)' }
-    ],
-    ui: { order: 1 }
-  },
-  {
-    key: 'model.defaultModel',
-    section: 'Model',
-    label: 'Default Model',
-    description: 'Default model ID',
-    type: 'string',
-    defaultValue: 'llama3.2:3b',
-    ui: { order: 2, placeholder: 'e.g., llama3.2:3b' }
-  },
-  {
-    key: 'model.contextLength',
-    section: 'Model',
-    label: 'Context Length',
-    description: 'Maximum context window size',
-    type: 'number',
-    defaultValue: 8192,
-    min: 1024,
-    max: 131072,
-    ui: { order: 3 }
-  },
-  {
-    key: 'model.temperature',
-    section: 'Model',
-    label: 'Temperature',
-    description: 'Sampling temperature (0-2)',
-    type: 'number',
-    defaultValue: 0.7,
-    min: 0,
-    max: 2,
-    step: 0.1,
-    ui: { order: 4 }
-  },
-  {
-    key: 'model.thinkingEnabled',
-    section: 'Model',
-    label: 'Enable Thinking',
-    description: 'Enable model thinking/reasoning',
-    type: 'boolean',
-    defaultValue: false,
-    ui: { order: 5 }
-  },
-
-  // ===== PROVIDER URLS =====
+  // ===== PROVIDER URLS / AUTHENTICATION =====
   {
     key: 'provider.ollama.baseUrl',
     section: 'Providers',
@@ -336,10 +436,10 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 3, placeholder: 'https://api.mistral.ai' }
   },
   {
-    key: 'provider.3d-llm.baseUrl',
+    key: 'provider.3dllm.baseUrl',
     section: 'Providers',
     label: '3D LLM Proxy URL',
-    provider: '3d-llm',
+    provider: '3dllm',
     category: 'URL',
     description: 'URL of the 3D LLM proxy server',
     type: 'string',
@@ -369,82 +469,13 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 6, placeholder: 'Your Mistral API key' }
   },
 
-  // ===== RATE LIMITING =====
-  {
-    key: 'rateLimit.delayMs',
-    section: 'Rate Limiting',
-    label: 'LLM Call Delay (ms)',
-    description: 'Minimum delay between consecutive LLM calls to prevent proxy rate limiting (0 to disable)',
-    type: 'number',
-    defaultValue: 3000,
-    min: 0,
-    max: 30000,
-    step: 500,
-    ui: { order: 1 }
-  },
-  {
-    key: 'rateLimit.maxCallsBeforePause',
-    section: 'Rate Limiting',
-    label: 'Max Calls Before Pause',
-    description: 'Max LLM calls before inserting a longer pause (0 = no pause)',
-    type: 'number',
-    defaultValue: 10,
-    min: 0,
-    max: 100,
-    ui: { order: 2 }
-  },
-  {
-    key: 'rateLimit.pauseMs',
-    section: 'Rate Limiting',
-    label: 'Pause Duration (ms)',
-    description: 'Pause duration when max calls before pause is reached',
-    type: 'number',
-    defaultValue: 10000,
-    min: 1000,
-    max: 120000,
-    step: 1000,
-    ui: { order: 3 }
-  },
-  {
-    key: 'rateLimit.maxRetries',
-    section: 'Rate Limiting',
-    label: 'Max Retries on 502',
-    description: 'Max retries on 502/429 rate-limit errors before stopping the agent',
-    type: 'number',
-    defaultValue: 2,
-    min: 0,
-    max: 10,
-    ui: { order: 4 }
-  },
-  {
-    key: 'rateLimit.backoffStep',
-    section: 'Rate Limiting',
-    label: 'Backoff Step',
-    description: 'Multiplier increase per rate-limit error (0.5 = +50% per error)',
-    type: 'number',
-    defaultValue: 0.5,
-    min: 0.1,
-    max: 2.0,
-    step: 0.1,
-    ui: { order: 5 }
-  },
-  {
-    key: 'rateLimit.maxBackoff',
-    section: 'Rate Limiting',
-    label: 'Max Backoff Multiplier',
-    description: 'Maximum backoff multiplier cap',
-    type: 'number',
-    defaultValue: 3.0,
-    min: 1.0,
-    max: 10.0,
-    step: 0.5,
-    ui: { order: 6 }
-  },
+  // ===== PROVIDER-SCOPED MODEL + RATE LIMITING =====
+  ...PROVIDER_SCOPED_SETTING_DESCRIPTORS,
 
   // ===== ADVANCED =====
   {
     key: 'advanced.debugLogging',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Debug Logging',
     description: 'Enable debug logging',
     type: 'boolean',
@@ -453,7 +484,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'advanced.logToolCalls',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Log Tool Calls',
     description: 'Log all tool calls',
     type: 'boolean',
@@ -462,7 +493,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'advanced.logLLMRequests',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Log LLM Requests',
     description: 'Log raw LLM requests and responses',
     type: 'boolean',
@@ -470,10 +501,10 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 3 }
   },
 
-  // ===== PROMPT SETTINGS =====
+  // ===== PROMPT PARTS =====
   {
     key: 'prompt.coreRulesEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Core Rules Enabled',
     description: 'Enable core system prompt rules',
     type: 'boolean',
@@ -482,7 +513,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.projectContextEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Project Context Enabled',
     description: 'Enable project context in prompts',
     type: 'boolean',
@@ -491,7 +522,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.toolProtocolEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Tool Protocol Enabled',
     description: 'Enable tool protocol in prompts',
     type: 'boolean',

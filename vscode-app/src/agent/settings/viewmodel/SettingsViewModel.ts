@@ -122,11 +122,11 @@ export class SettingsViewModel {
     this.selectedSectionId = this.resolveSectionId(storedSection);
   }
 
-  /** All section-node ids of the schema (categories excluded). */
-  private sectionIds(): string[] {
+  /** All node ids of the schema tree (both categories and sections). */
+  private allNodeIds(): string[] {
     const ids: string[] = [];
     const walk = (node: any) => {
-      if (node.group !== null && node.group !== undefined) ids.push(node.id);
+      ids.push(node.id);
       for (const child of node.children ?? []) walk(child);
     };
     for (const category of this.schema.sections) walk(category);
@@ -136,7 +136,7 @@ export class SettingsViewModel {
   /** Map a stored/requested selection onto an existing node. */
   private resolveSectionId(id: string | undefined): string {
     const wanted = (id ?? '').trim();
-    if (wanted && this.sectionIds().includes(wanted)) {
+    if (wanted && this.allNodeIds().includes(wanted)) {
       return wanted;
     }
     return PROVIDERS_CATEGORY_ID;
@@ -364,7 +364,8 @@ export class SettingsViewModel {
   /**
    * Flat `dotted.key -> value` record of every setting. Every item lives in a
    * section node, so the schema is walked recursively; the key stays flat so
-   * the view looks a value up with `values[descriptor.key]`.   */
+   * the view looks a value up with `values[descriptor.key]`.
+   */
   private toValueRecord(): Record<string, unknown> {
     const result: Record<string, unknown> = {};
     const walk = (section: any) => {
@@ -380,7 +381,8 @@ export class SettingsViewModel {
   /**
    * Apply a flat `dotted.key -> value` record to the store-backed settings
    * shape (nested objects). `ollama.rateLimit.delayMs` becomes
-   * `{ollama: {rateLimit: {delayMs}}}`, which the provider profiles expect.   */
+   * `{ollama: {rateLimit: {delayMs}}}`, which the provider profiles expect.
+   */
   private toSettingsRecord(): Partial<AgentSettings> {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(this.toValueRecord())) {

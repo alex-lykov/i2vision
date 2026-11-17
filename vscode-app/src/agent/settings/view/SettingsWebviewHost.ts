@@ -66,8 +66,8 @@ export class SettingsWebviewHost {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
 
     this.disposables.push(
-      this.viewModel.onDidChange((state) => {
-        this.panel.webview.postMessage({ type: 'settingsState', state });
+      this.viewModel.onDidChange(() => {
+        this.updateWebview();
       })
     );
 

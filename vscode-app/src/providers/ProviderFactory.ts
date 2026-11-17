@@ -86,6 +86,34 @@ export class ProviderFactory {
   }
 
   /**
+   * Resolve a per-provider setting from AgentSettings, with fallback chain:
+   * 1. Model options (VS Code settings: vscodeAgent.models[].options)
+   * 2. Agent settings (i2-vision-settings.json: <provider>.<key>)
+   * 3. Provider profile defaults
+   */
+  private resolveProviderSetting<T>(
+    model: ModelConfig,
+    providerId: string,
+    key: string,
+    defaultValue?: T
+  ): T | undefined {
+    // First try model options
+    const fromModelOptions = model.options?.[key] as T | undefined;
+    if (fromModelOptions !== undefined) return fromModelOptions;
+
+    // Then try agent settings
+    try {
+      const ext = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
+      const fromSettings = (settings as any)?.[providerId]?.[key] as T | undefined;
+      if (fromSettings !== undefined) return fromSettings;
+    } catch { /* settings unavailable */ }
+
+    // Finally fall back to default
+    return defaultValue;
+  }
+
+  /**
    * Create a provider instance based on model configuration.
    *
    * Provider identity comes from ModelConfig.provider (the single source of
@@ -199,6 +227,7 @@ export class ProviderFactory {
           (model.options?.apiKey as string) ||
           this.resolveApiKey('openai');
         const defaultModel =
+          (this.resolveProviderSetting<string>(model, 'openai', 'model')) ||
           (model.options?.defaultModel as string) ||
           model.id ||
           getProviderProfile('openai').defaultModel;

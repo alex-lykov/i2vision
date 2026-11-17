@@ -121,7 +121,7 @@ describe('Settings view — provider list from state (T11, T16)', () => {
     const html = buildSettingsView(makeState({ selectedSectionId: 'providers/deepseek' }));
 
     // DeepSeek's URL + key + model + rate-limit controls are present.
-    expect(html).toContain('data-setting="provider.deepseek.baseUrl"');
+    expect(html).toContain('data-setting="deepseek.baseUrl"');
     expect(html).toContain('data-setting="deepseek.apiKey"');
     expect(html).toContain('data-setting="deepseek.model"');
     expect(html).toContain('data-setting="deepseek.rateLimit.delayMs"');
@@ -184,7 +184,7 @@ describe('Settings view — two-pane category navigation (T16)', () => {
     expect(ids).toEqual(Object.keys(PROVIDER_PROFILES).map((id) => `providers/${id}`));
     const ollama = schema.sections.find((s) => s.id === 'providers')!.children!.find((s) => s.id === 'providers/ollama')!;
     const url = ollama.children!.find((c) => c.id === 'providers/ollama/url')!;
-    expect(url.settings.map((d) => d.key)).toEqual(['provider.ollama.baseUrl']);
+    expect(url.settings.map((d) => d.key)).toEqual(['ollama.baseUrl']);
   });
 
   it('AC3: the tree shows the category → section pairs and the pane only the selection', () => {

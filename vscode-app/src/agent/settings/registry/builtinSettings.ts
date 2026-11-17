@@ -94,7 +94,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
 
     // Base URL (editable for all providers)
     factory.push({
-      key: `provider.${provider}.baseUrl`,
+      key: `${provider}.baseUrl`,
       section: 'Providers',
       label: 'Base URL',
       provider,

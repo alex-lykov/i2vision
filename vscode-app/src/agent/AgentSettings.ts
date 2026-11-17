@@ -97,7 +97,7 @@ export interface AgentSettings {
   
   // ===== MODEL SETTINGS =====
   model: {
-    defaultProvider: 'ollama' | 'deepseek' | '3d-llm' | 'mistral';
+    defaultProvider: 'ollama' | 'deepseek' | '3d-llm' | 'mistral' | 'openai';
     defaultModel: string;
     contextLength: number;
     maxOutputTokens: number;
@@ -107,13 +107,46 @@ export interface AgentSettings {
     searchEnabled: boolean;
   };
 
-  // ===== MISTRAL API =====
+  // ===== PROVIDER URLS =====
+  /**
+   * Provider base URLs keyed by provider id. Legacy structure for backward
+   * compatibility. The Settings MVVM now uses `provider.<id>.baseUrl` but
+   * this remains for code that reads `settings[providerId].baseUrl`.
+   */
+  provider?: {
+    [providerId: string]: {
+      baseUrl: string;
+    };
+  };
+
+  // ===== PER-PROVIDER CONFIGURATION =====
+  /**
+   * Flexible per-provider configuration. Each provider can have its own
+   * apiKey, baseUrl, model, temperature, rateLimit, etc. This supports the
+   * Settings MVVM dotted-key structure where `openai.model` becomes
+   * `{openai: {model: ...}}`.
+   */
+  [providerId: string]: {
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    temperature?: number;
+    contextLength?: number;
+    maxTokens?: number;
+    topP?: number;
+    thinkingEnabled?: boolean;
+    searchEnabled?: boolean;
+    visionEnabled?: boolean;
+    rateLimit?: RateLimitProfile;
+  } | any; // Allow other nested structures
+
+  // ===== MISTRAL API (legacy, kept for backward compat) =====
   mistral: {
     apiKey: string;
     baseUrl: string;
   };
 
-  // ===== DEEPSEEK API (official, api-docs.deepseek.com) =====
+  // ===== DEEPSEEK API (official, api-docs.deepseek.com) (legacy) =====
   deepseek: {
     apiKey: string;
     baseUrl: string;
@@ -125,16 +158,16 @@ export interface AgentSettings {
     baseUrl: string;
   };
 
-  // ===== 3D LLM PROXY =====
+  // ===== 3D LLM PROXY (legacy) =====
   proxy: {
     baseUrl: string;
   };
 
-  // ===== RATE LIMITING (per provider) =====
+  // ===== RATE LIMITING (global, legacy) =====
   /**
-   * One pacing profile per provider id (`ollama`, `deepseek`, `3dllm`, …).
-   * The settings UI edits `<provider>.rateLimit.*`; `AgentBridge` reads the
-   * profile of the provider it currently talks to.
+   * Global rate limiting profile. Kept for backward compatibility.
+   * The Settings MVVM now uses per-provider rate limiting under
+   * `<provider>.rateLimit.*`.
    */
   rateLimit: Record<string, RateLimitProfile>;
   

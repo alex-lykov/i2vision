@@ -38,7 +38,7 @@ Format:
   descriptors may name a legacy provider spelling (now folded onto the profile
   id); and an extra `ollama.baseUrl` descriptor duplicated
   `provider.ollama.baseUrl`.
-- Commit: <pending>
+- Commit: 4a5fb17
 - Task: tasks/done/T16-settings-two-pane-category-navigation-with-provider-scoped-o.md
 
 ## 2026-11-17 — T15: free-deepseek sends a proxy-served id with thinking/search as options

@@ -12,7 +12,7 @@ tags:
   - "@task:T16"
 created: 2026-11-17
 updated: 2026-11-17
-commits: []              # append SHAs at close
+commits: [4a5fb17]       # append SHAs at close
 ---
 
 ## Goal

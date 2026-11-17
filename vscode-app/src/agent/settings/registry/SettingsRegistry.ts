@@ -22,16 +22,9 @@ export const PROVIDERS_CATEGORY_ID = 'providers';
  */
 export const SETTINGS_CATEGORIES: ReadonlyArray<{ id: string; title: string }> = [
   { id: PROVIDERS_CATEGORY_ID, title: 'Providers' },
-  { id: 'streaming', title: 'Streaming' },
-  { id: 'terminal', title: 'Terminal' },
-  { id: 'build', title: 'Build' },
-  { id: 'ui', title: 'UI' },
-  { id: 'userYield', title: 'User Yield' },
   { id: 'agent', title: 'Agent' },
-  { id: 'model', title: 'Model' },
-  { id: 'proxy', title: 'Proxy' },
+  { id: 'interface', title: 'Interface' },
   { id: 'advanced', title: 'Advanced' },
-  { id: 'prompt', title: 'Prompt' },
   { id: 'more', title: 'More' },
 ];
 

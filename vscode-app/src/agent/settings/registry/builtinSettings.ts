@@ -190,7 +190,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== STREAMING =====
   {
     key: 'streaming.enabled',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Enable Streaming',
     description: 'Stream responses from the AI model',
     type: 'boolean',
@@ -199,7 +199,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkSize',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Chunk Size',
     description: 'Characters per chunk when streaming',
     type: 'number',
@@ -210,7 +210,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.chunkDelayMs',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Chunk Delay',
     description: 'Delay between chunks in milliseconds',
     type: 'number',
@@ -221,7 +221,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'streaming.showThinkingIndicator',
-    section: 'Streaming',
+    section: 'Agent/Streaming',
     label: 'Show Thinking Indicator',
     description: 'Display thinking/reasoning indicator',
     type: 'boolean',
@@ -232,7 +232,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== TERMINAL =====
   {
     key: 'terminal.mode',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Terminal Mode',
     description: 'Which terminals to use: agent-managed, VS Code, or both',
     type: 'enum',
@@ -246,7 +246,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.autoCloseDelayMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Auto-Close Delay',
     description: 'Delay before auto-closing short-lived terminals (ms)',
     type: 'number',
@@ -257,7 +257,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.showOutputInWebview',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Show Output in Webview',
     description: 'Display terminal output in agent webview timeline',
     type: 'boolean',
@@ -266,7 +266,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.preserveTerminals',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Preserve Terminals',
     description: 'Don\'t auto-close terminals after execution',
     type: 'boolean',
@@ -275,7 +275,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.maxTerminalHistory',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Max Terminal History',
     description: 'Maximum number of terminal history entries to keep',
     type: 'number',
@@ -286,7 +286,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.serverStartupTimeoutMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Server Startup Timeout',
     description: 'Timeout for server startup output capture (ms)',
     type: 'number',
@@ -297,7 +297,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'terminal.buildOutputCaptureTimeoutMs',
-    section: 'Terminal',
+    section: 'Agent/Terminal',
     label: 'Build Output Timeout',
     description: 'Timeout for build output capture (ms)',
     type: 'number',
@@ -310,7 +310,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== BUILD =====
   {
     key: 'build.timeoutSeconds',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Build Timeout',
     description: 'Build command timeout in seconds',
     type: 'number',
@@ -321,7 +321,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.captureOutput',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Capture Output',
     description: 'Capture build command output',
     type: 'boolean',
@@ -330,7 +330,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.showErrorsProminently',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Show Errors Prominently',
     description: 'Display build errors prominently',
     type: 'boolean',
@@ -339,7 +339,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'build.extractFileReferences',
-    section: 'Build',
+    section: 'Agent/Build',
     label: 'Extract File References',
     description: 'Extract file references from build output',
     type: 'boolean',
@@ -350,7 +350,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== UI =====
   {
     key: 'ui.showTokenUsage',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Token Usage',
     description: 'Display token usage statistics',
     type: 'boolean',
@@ -359,7 +359,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showDuration',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Duration',
     description: 'Display request duration',
     type: 'boolean',
@@ -368,7 +368,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.showToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Show Tool Cards',
     description: 'Display tool execution cards',
     type: 'boolean',
@@ -377,7 +377,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.collapseOldToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Collapse Old Tool Cards',
     description: 'Automatically collapse old tool cards',
     type: 'boolean',
@@ -386,7 +386,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.maxVisibleToolCards',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Max Visible Tool Cards',
     description: 'Maximum number of visible tool cards',
     type: 'number',
@@ -397,7 +397,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'ui.theme',
-    section: 'UI',
+    section: 'Interface/UI',
     label: 'Theme',
     description: 'UI theme preference',
     type: 'enum',
@@ -413,7 +413,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== USER YIELD =====
   {
     key: 'userYield.handoffPhrasesText',
-    section: 'User Yield',
+    section: 'Agent/Turn Handoff',
     label: 'Handoff Phrases',
     description: 'Comma-separated phrases that end the turn and wait for you (added to the built-in list)',
     type: 'string',
@@ -421,10 +421,10 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 1 }
   },
 
-  // ===== AGENT =====
+  // ===== AGENT BEHAVIOR =====
   {
     key: 'agent.maxIterations',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Max Iterations',
     description: 'Maximum agent iterations per task',
     type: 'number',
@@ -435,7 +435,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.maxConsecutiveToolCalls',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Max Consecutive Tool Calls',
     description: 'Maximum consecutive tool calls before synthesis',
     type: 'number',
@@ -446,7 +446,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.enableLoopDetection',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Enable Loop Detection',
     description: 'Detect and prevent infinite loops',
     type: 'boolean',
@@ -455,7 +455,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.autoSaveConversation',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Auto-Save Conversation',
     description: 'Automatically save conversation history',
     type: 'boolean',
@@ -464,7 +464,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'agent.conversationHistoryLimit',
-    section: 'Agent',
+    section: 'Agent/Agent Behavior',
     label: 'Conversation History Limit',
     description: 'Maximum number of conversation messages to keep',
     type: 'number',
@@ -477,48 +477,48 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== MODEL (Global) =====
   {
     key: 'model.defaultProvider',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Default Provider',
     description: 'Default LLM provider',
     type: 'enum',
     defaultValue: 'ollama',
     enumValues: Object.keys(PROVIDER_PROFILES).map((provider) => ({ value: provider, label: provider })),
-    ui: { order: 1 }
+    ui: { order: 6 }
   },
   {
     key: 'model.defaultModel',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Default Model',
     description: 'Default model to use',
     type: 'string',
     defaultValue: 'llama3.2:3b',
-    ui: { order: 2 }
+    ui: { order: 7 }
   },
   {
     key: 'model.contextLength',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Context Length',
     description: 'Global maximum context window size',
     type: 'number',
     defaultValue: 8192,
     min: 1024,
     max: 131072,
-    ui: { order: 3 }
+    ui: { order: 8 }
   },
   {
     key: 'model.maxOutputTokens',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Max Output Tokens',
     description: 'Maximum number of tokens in model output',
     type: 'number',
     defaultValue: 4096,
     min: 256,
     max: 32768,
-    ui: { order: 4 }
+    ui: { order: 9 }
   },
   {
     key: 'model.temperature',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Temperature',
     description: 'Global sampling temperature (0-2)',
     type: 'number',
@@ -526,11 +526,11 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     min: 0,
     max: 2,
     step: 0.1,
-    ui: { order: 5 }
+    ui: { order: 10 }
   },
   {
     key: 'model.topP',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Top P',
     description: 'Nucleus sampling parameter',
     type: 'number',
@@ -538,25 +538,25 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    ui: { order: 6 }
+    ui: { order: 11 }
   },
   {
     key: 'model.thinkingEnabled',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Enable Thinking',
     description: 'Enable model thinking/reasoning globally',
     type: 'boolean',
     defaultValue: false,
-    ui: { order: 7 }
+    ui: { order: 12 }
   },
   {
     key: 'model.searchEnabled',
-    section: 'Model',
+    section: 'Agent/Agent Behavior',
     label: 'Enable Search',
     description: 'Enable web search capability',
     type: 'boolean',
     defaultValue: false,
-    ui: { order: 8 }
+    ui: { order: 13 }
   },
 
   // ===== PROVIDER-SCOPED MODEL + RATE LIMITING =====
@@ -565,7 +565,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   // ===== PROXY =====
   {
     key: 'proxy.baseUrl',
-    section: 'Proxy',
+    section: 'Advanced',
     label: 'Proxy Base URL',
     description: 'Base URL for proxy server',
     type: 'string',
@@ -573,52 +573,48 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     ui: { order: 1 }
   },
 
-  // ===== RATE LIMIT (Global by provider) =====
-  // Note: Provider-specific rate limits are configured under providers.<id>.rateLimiting
-  // This section provides global defaults that can be overridden per-provider
-
   // ===== ADVANCED =====
   {
     key: 'advanced.debugLogging',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Debug Logging',
     description: 'Enable debug logging',
     type: 'boolean',
     defaultValue: false,
-    ui: { order: 1 }
+    ui: { order: 2 }
   },
   {
     key: 'advanced.logToolCalls',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Log Tool Calls',
     description: 'Log all tool calls',
     type: 'boolean',
     defaultValue: true,
-    ui: { order: 2 }
+    ui: { order: 3 }
   },
   {
     key: 'advanced.logLLMRequests',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Log LLM Requests',
     description: 'Log raw LLM requests and responses',
     type: 'boolean',
     defaultValue: false,
-    ui: { order: 3 }
+    ui: { order: 4 }
   },
   {
     key: 'advanced.enableExperimentalFeatures',
-    section: 'Advanced',
+    section: 'Advanced/Logging',
     label: 'Enable Experimental Features',
     description: 'Enable experimental features (use with caution)',
     type: 'boolean',
     defaultValue: false,
-    ui: { order: 4 }
+    ui: { order: 5 }
   },
 
   // ===== PROMPT =====
   {
     key: 'prompt.coreRulesEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Core Rules Enabled',
     description: 'Enable core system prompt rules',
     type: 'boolean',
@@ -627,7 +623,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.projectContextEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Project Context Enabled',
     description: 'Enable project context in prompts',
     type: 'boolean',
@@ -636,7 +632,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.toolProtocolEnabled',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Tool Protocol Enabled',
     description: 'Enable tool protocol in prompts',
     type: 'boolean',
@@ -645,7 +641,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.coreRulesText',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Core Rules Text',
     description: 'Custom core rules text for system prompt',
     type: 'string',
@@ -654,7 +650,7 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
   },
   {
     key: 'prompt.projectContextText',
-    section: 'Prompt',
+    section: 'Agent/Prompt',
     label: 'Project Context Text',
     description: 'Custom project context text',
     type: 'string',

@@ -32,7 +32,7 @@ Format:
   `FREE_DEEPSEEK_REAL_MODEL`, believing the README's alias table. The proxy was
   never adapted — it still keeps its alias contract and its `/v1/models` list
   does not contain the logical name.
-- Commit: <sha>
+- Commit: 165b33a
 - Task: tasks/done/T15-free-deepseek-sends-proxy-served-ids-with-thinking-search-as.md
 
 ## 2026-11-17 — T14: free-deepseek sends its real model id again

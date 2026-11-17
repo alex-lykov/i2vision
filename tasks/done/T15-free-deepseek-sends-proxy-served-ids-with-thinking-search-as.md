@@ -13,7 +13,7 @@ docs:
 tags:
   - "@anchor:free-deepseek-real-model"
 created: 2026-11-17
-commits: []
+commits: [165b33a]
 closed: 2026-11-17
 ---
 
@@ -124,6 +124,6 @@ See `tasks/README.md#definition-of-done`.
 - [x] README updated (if behaviour changed)
 - [x] changelog `(T15)` bullet added
 - [x] sync:check passes
-- [ ] moved to `tasks/done/`
+- [x] moved to `tasks/done/`
 - [x] journal.md updated
 - [x] progress.md updated

@@ -623,9 +623,13 @@ export class CLI {
       // `createProviderForProvider`) — never from the model id's shape.
       // (`@anchor:selected-model-routing`)
       providerType = modelId.startsWith('inception:') ? 'inception' : 'openai';
+      // `baseUrl` is only the provider-wide fallback; the endpoint that is
+      // actually called comes from the selected `modelProfiles` entry (see
+      // `ProviderFactory`). It is left empty here so no log can claim a URL the
+      // turn never reaches. (`@anchor:provider-config-resolution`)
       baseUrl = providerType === 'inception'
         ? (config.inceptionUrl || 'http://localhost:9655')
-        : (config.openAiUrl || 'https://api.openai.com');
+        : '';
       const selected = modelId.slice(modelId.indexOf(':') + 1);
       if (selected && selected !== 'default') {
         actualModelId = selected;

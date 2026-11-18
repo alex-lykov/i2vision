@@ -100,6 +100,7 @@ export class OpenAIProvider implements LLMProvider {
     const model = request.model || this.defaultModel;
     const callId = `call_${Date.now().toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
     this.log(`callAPI START id=${callId} model=${model}`);
+    this.log(`POST ${this.chatCompletionsUrl()}`);
 
     const context: ErrorContext = {
       request: {

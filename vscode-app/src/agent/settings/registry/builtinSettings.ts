@@ -9,7 +9,7 @@
 // Each descriptor describes a config UI section
 
 import {SettingDescriptor} from '../model/SettingDescriptor';
-import {PROVIDER_PROFILES, ProviderId} from '../../../providers/ProviderProfile';
+import {PROVIDER_PROFILES, ProviderId, getSearchBackend} from '../../../providers/ProviderProfile';
 
 /**
  * Rate-limiting defaults. They live under `<provider>.rateLimit.*` in
@@ -176,6 +176,37 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         type: 'boolean',
         defaultValue: false,
         ui: { order: 5 },
+      },
+      // The three request-shape switches. A provider that fronts several
+      // backends (e.g. `openai` over the official API and an OpenAI-compatible
+      // gateway) declares what it honours in its profile; the switch then stops
+      // being a silently dropped option and reaches the request body.
+      //
+      {
+        key: `providers.${provider}.model.searchEnabled`,
+        section: 'Providers',
+        label: 'Enable Web Search',
+        provider,
+        category: 'Model',
+        description: getSearchBackend(profile) !== 'none'
+          ? 'Ask this provider to run a web search for the turn'
+          : 'No web-search backend for this provider; the switch is ignored',
+        type: 'boolean',
+        defaultValue: false,
+        ui: { order: 6 },
+      },
+      {
+        key: `providers.${provider}.model.stream`,
+        section: 'Providers',
+        label: 'Enable Streaming',
+        provider,
+        category: 'Model',
+        description: profile.transport.streaming
+          ? 'Stream the response token by token instead of waiting for the full body'
+          : 'This provider does not stream',
+        type: 'boolean',
+        defaultValue: profile.transport.streaming,
+        ui: { order: 7 },
       },
     );
 

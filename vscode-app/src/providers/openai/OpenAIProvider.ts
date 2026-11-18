@@ -17,12 +17,25 @@ import { ErrorHandler } from '../../core/ErrorHandler';
 import { ErrorContext } from '../../core/types';
 import { extractToolCallFromText } from '../common/toolCalls';
 
+/** Request-shape values a model profile may pin for its endpoint. */
+export interface OpenAIRequestDefaults {
+  /** Force streaming on/off; unset keeps the caller's choice. */
+  stream?: boolean;
+  /** Thinking toggle the endpoint understands (`enable_thinking`). */
+  thinkingEnabled?: boolean;
+  /** Output cap in tokens. */
+  maxOutputTokens?: number;
+  /** Search toggle pinned for this endpoint; `CLI` reads it via `searchPreference()`. */
+  searchEnabled?: boolean;
+}
+
 export class OpenAIProvider implements LLMProvider {
   private baseUrl: string;
   private apiKey: string;
   private defaultModel: string;
   private errorHandler: ErrorHandler;
   private outputChannel?: any;
+  private requestDefaults: OpenAIRequestDefaults;
   private readonly REQUEST_TIMEOUT_MS: number = 120000; // 2 min
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000;
@@ -34,16 +47,23 @@ export class OpenAIProvider implements LLMProvider {
     defaultModel: string,
     errorHandler: ErrorHandler,
     outputChannel?: any,
+    requestDefaults: OpenAIRequestDefaults = {},
   ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.apiKey = apiKey;
     this.defaultModel = defaultModel;
     this.errorHandler = errorHandler;
     this.outputChannel = outputChannel;
+    this.requestDefaults = requestDefaults;
   }
 
   getProviderName(): string {
     return 'OpenAI';
+  }
+
+  /** A profile/provider search switch the caller must not override. */
+  searchPreference(): boolean | undefined {
+    return this.requestDefaults.searchEnabled;
   }
 
   getCapabilities(): LLMProviderCapabilities {
@@ -136,7 +156,12 @@ export class OpenAIProvider implements LLMProvider {
                 }))
               : [{ role: 'user', content: request.prompt }];
 
-            const useStream = (request as any).stream !== undefined ? (request as any).stream : true;
+            // A profile that pins the request shape wins over the caller's
+            // default, so a gateway configured as `stream: false` is not
+            // streamed anyway.
+            const requestedStream = (request as any).stream;
+            const useStream = this.requestDefaults.stream ??
+              (requestedStream !== undefined ? requestedStream : true);
 
             const body: any = {
               model,
@@ -144,7 +169,7 @@ export class OpenAIProvider implements LLMProvider {
               stream: useStream,
               temperature: request.temperature ?? 0.7,
               top_p: request.topP ?? 1,
-              max_tokens: request.maxTokens ?? 4096,
+              max_tokens: request.maxTokens ?? this.requestDefaults.maxOutputTokens ?? 4096,
             };
 
             // Include tools if provided (native tool calling support).
@@ -156,12 +181,17 @@ export class OpenAIProvider implements LLMProvider {
             // These can be passed via request object or model.options
             const options = request as any;
 
-            // Check for enable_thinking parameter (Qwen/Alibaba MaaS specific)
-            if (options.enable_thinking !== undefined) {
-              body.enable_thinking = options.enable_thinking;
-            } else if (request.thinking !== undefined) {
-              // Fallback to standard thinking flag
-              body.enable_thinking = request.thinking;
+            // `enable_thinking` is what an OpenAI-compatible gateway (e.g. the
+            // Alibaba MaaS model studio) reads; the official API ignores it.
+            // `CLI.callLLM` sends the toggle as `thinking_enabled`, and
+            // `AgentBridge` as `thinking` — accept every spelling so a
+            // configured switch is not silently dropped.
+            const thinking = this.requestDefaults.thinkingEnabled ??
+              options.enable_thinking ??
+              options.thinking_enabled ??
+              request.thinking;
+            if (thinking !== undefined) {
+              body.enable_thinking = thinking;
             }
 
             // Forward any extra_body parameters if provided

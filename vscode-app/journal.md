@@ -17,6 +17,33 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-18 — T17: thinking, web search and streaming are real switches
+- Outcome: `Providers → <provider> → Model` shows **Thinking**, **Enable Web
+  Search** and **Enable Streaming** for every provider (`providers.<id>.model.
+  thinkingEnabled|searchEnabled|stream`), and a `modelProfiles[]` entry may pin
+  `stream` / `searchEnabled` / `thinkingEnabled` / `maxOutputTokens` for its own
+  models. `CLI.createProviderFromConfig()` merges them with the profile value
+  winning, `ProviderFactory` passes them to `OpenAIProvider` as request defaults,
+  and the body now takes `stream`, `enable_thinking` and `max_tokens` from them.
+- Key decision: the profile is the unit of truth for a request shape, not the
+  provider — one `openai` provider fronts api.openai.com and a MaaS gateway whose
+  tolerance for streaming, thinking and search differs per model, so a
+  provider-level switch is only the fallback. Search has no client backend for
+  `openai`, so the toggle is reported (`search toggle ignored: … declares no
+  search backend`) through a new `LLMProvider.searchPreference()` hook instead of
+  being dropped or the switch being faked as disabled — the panel is
+  descriptor-driven and has no per-provider disabling logic, so README's "greyed
+  out" claim was corrected rather than implemented.
+- Bug found: `OpenAIProvider` never read `thinking_enabled`, the spelling
+  `CLI.callLLM` actually sends, so a configured thinking toggle was silently lost;
+  it now accepts `enable_thinking ?? thinking_enabled ?? thinking`.
+- Verification: `tsc --noEmit` exit 0; `npm run compile` green; jest
+  `selectedModelRouting`, `OpenAIProvider`, `ProviderFactory`, `providerList`,
+  `changeProvider`, `agentProviderModelOwner` — 5 suites / 49 tests; `sync:check`
+  ok.
+- Commit: see `commits:` in the task file
+- Task: tasks/done/T17-expose-thinking-web-search-and-stream-toggles-for-the-openai.md
+
 ## 2026-11-17 — T16: Settings is a two-pane tree with provider-owned options
 - Outcome: the Settings webview went from one scrollable column plus a provider
   dropdown (whose filter was a client-side `style.display` pass) to a two-pane

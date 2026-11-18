@@ -129,6 +129,8 @@ export interface AgentSettings {
         topP?: number;
         thinkingEnabled: boolean;
         searchEnabled?: boolean;
+        /** Stream the response; unset means "the provider's own default". */
+        stream?: boolean;
         visionEnabled?: boolean;
       };
       rateLimiting?: RateLimitProfile;
@@ -142,6 +144,10 @@ export interface AgentSettings {
         maxOutputTokens?: number;
         topP?: number;
         thinkingEnabled?: boolean;
+        /** Per-model override of `providers.<id>.model.searchEnabled`. */
+        searchEnabled?: boolean;
+        /** Per-model override of `providers.<id>.model.stream`. */
+        stream?: boolean;
         customParams?: Record<string, unknown>;
         url?: {
           baseUrl: string;

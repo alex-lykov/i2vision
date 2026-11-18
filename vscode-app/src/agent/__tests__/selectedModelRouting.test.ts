@@ -200,6 +200,71 @@ describe('selected provider/model routing', () => {
     expect(factoryCalls[0].options.defaultModel).toBe('kimi-k2.7-code');
   });
 
+  describe('request-shape switches (T17)', () => {
+    const store = () => require('../AgentSettings').AgentSettingsManager
+      .getInstance(EXTENSION_CONTEXT)
+      .getStore();
+
+    /**
+     * Serve a copy of the fixture with `providers.openai.model` patched. The
+     * copy is deep-cloned so a per-profile pin never leaks into the shared
+     * fixture the other cases read.
+     */
+    const withOpenAiModel = (
+      model: Record<string, unknown>,
+      profile: Record<string, unknown> = {}
+    ) => {
+      const settings: any = JSON.parse(JSON.stringify(SETTINGS));
+      settings.providers.openai.model = { ...settings.providers.openai.model, ...model };
+      settings.providers.openai.modelProfiles[0] = {
+        ...settings.providers.openai.modelProfiles[0],
+        ...profile,
+      };
+      (store().getAll as jest.Mock).mockReturnValue(settings);
+      return () => (store().getAll as jest.Mock).mockReturnValue(JSON.parse(JSON.stringify(SETTINGS)));
+    };
+
+    it('AC3: a profile value wins over the provider-level switch', () => {
+      // Provider says "stream on"; the profile for this model pins it off.
+      const restore = withOpenAiModel({ stream: true }, { stream: false });
+      try {
+        makeCli().createProviderForType('openai', 'kimi-k2.7-code');
+        expect(factoryCalls[0].options.stream).toBe(false);
+      } finally {
+        restore();
+      }
+    });
+
+    it('AC3: the provider-level switch applies when the profile omits it', () => {
+      const restore = withOpenAiModel({ stream: false, searchEnabled: true });
+      try {
+        makeCli().createProviderForType('openai', 'kimi-k2.7-code');
+        const options = factoryCalls[0].options;
+        expect(options.stream).toBe(false);
+        expect(options.searchEnabled).toBe(true);
+      } finally {
+        restore();
+      }
+    });
+
+    it('AC3: a model with no profile still obeys the provider-level switches', () => {
+      const restore = withOpenAiModel({ stream: false });
+      try {
+        makeCli().createProviderForType('openai', 'qwen3.7-plus');
+        expect(factoryCalls[0].options.stream).toBe(false);
+      } finally {
+        restore();
+      }
+    });
+
+    it('leaves the switches unset when neither level declares them', () => {
+      makeCli().createProviderForType('openai', 'kimi-k2.7-code');
+      const options = factoryCalls[0].options;
+      expect(options.stream).toBeUndefined();
+      expect(options.searchEnabled).toBeUndefined();
+    });
+  });
+
   it('never sends a composite model id to a proxy transport', () => {
     const cli = makeCli();
     cli.createHTTPProvider = (providerType: string, _baseUrl: string, _cfg: any, modelId: string) =>

@@ -235,6 +235,13 @@ export interface LLMProvider {
   requestedProvider?(): string;
 
   /**
+   * A web-search switch pinned by the selected model profile or provider
+   * settings. `undefined` leaves the caller's choice in charge; `false` forces
+   * search off for this provider.
+   */
+  searchPreference?(): boolean | undefined;
+
+  /**
    * Get list of available models
    * @returns Promise with list of model names
    */

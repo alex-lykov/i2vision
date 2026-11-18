@@ -357,6 +357,16 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       chatEndpoint: '/v1/chat/completions',
       healthEndpoint: '/v1/models',
     },
+    /**
+     * OpenAI-compatible backends accept a thinking toggle even though the
+     * official models ignore it; a gateway (e.g. a MaaS model studio) maps it
+     * onto `enable_thinking`, so the switch must be offered.
+     */
+    supportsThinking: true,
+    // No search backend: the client-side `web_search` tool has nothing to run
+    // here, so an enabled toggle is reported and dropped by `CLI.callLLM`
+    // rather than sent as a flag no endpoint understands.
+    search: { backend: 'none' },
     // Pricing per 1M tokens (gpt-4o-mini): $0.15 in / $0.60 out.
     pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 },
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },

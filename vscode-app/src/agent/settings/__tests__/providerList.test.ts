@@ -156,7 +156,7 @@ describe('Settings view — two-pane category navigation (T16)', () => {
     }
     const agent = schema.sections.find((s) => s.id === 'agent')!;
     expect(agent.children!.map((s) => s.id)).toEqual([
-      'agent/turn-handoff', 'agent/streaming', 'agent/terminal', 'agent/build', 'agent/agent-behavior', 'agent/prompt',
+      'agent/streaming', 'agent/terminal', 'agent/build', 'agent/turn-handoff', 'agent/agent-behavior', 'agent/prompt',
     ]);
   });
 
@@ -165,13 +165,25 @@ describe('Settings view — two-pane category navigation (T16)', () => {
     const ollama = schema.sections.find((s) => s.id === 'providers')!.children!.find((s) => s.id === 'providers/ollama')!;
     const categories = ollama.children!.map((c) => c.id);
 
-    expect(categories).toEqual(['providers/ollama/url', 'providers/ollama/model', 'providers/ollama/rate-limiting']);
+    // No Authentication category: ollama needs none (`transport.authRequired`).
+    expect(categories).toEqual([
+      'providers/ollama/url',
+      'providers/ollama/model',
+      'providers/ollama/rate-limiting',
+    ]);
     const model = ollama.children!.find((c) => c.id === 'providers/ollama/model')!;
+    // Provider-scoped keys, including the request-shape switches (T17).
     expect(model.settings.map((d) => d.key)).toEqual([
-      'ollama.model', 'ollama.temperature', 'ollama.contextLength', 'ollama.thinkingEnabled',
+      'providers.ollama.model.model',
+      'providers.ollama.modelProfiles',
+      'providers.ollama.model.temperature',
+      'providers.ollama.model.contextLength',
+      'providers.ollama.model.thinkingEnabled',
+      'providers.ollama.model.searchEnabled',
+      'providers.ollama.model.stream',
     ]);
     const rateLimit = ollama.children!.find((c) => c.id === 'providers/ollama/rate-limiting')!;
-    expect(rateLimit.settings.map((d) => d.key)).toContain('ollama.rateLimit.delayMs');
+    expect(rateLimit.settings.map((d) => d.key)).toContain('providers.ollama.rateLimiting.delayMs');
     // The global blocks are retired.
     expect(schema.sections.some((s) => s.id === 'model' || s.id === 'rate-limiting')).toBe(false);
   });
@@ -207,6 +219,44 @@ describe('Settings view — two-pane category navigation (T16)', () => {
     const unknown = buildSettingsView(makeState({ selectedSectionId: 'does-not-exist' }));
     expect(unknown).toMatch(/id="settingsTree" data-selected="providers"/);
     expect(providerChips(unknown).length).toBeGreaterThan(0);
+  });
+});
+
+describe('Settings registry — request-shape switches (T17)', () => {
+  /**
+   * The panel renders whatever the registry declares, so a switch that is not
+   * in the schema simply does not exist in the UI. These three must exist for
+   * every provider — an OpenAI-compatible gateway needs them most.
+   */
+  const keys = () => {
+    const schema = new SettingsRegistry().getHierarchicalSchema();
+    const out = new Set<string>();
+    const walk = (node: any) => {
+      for (const descriptor of node.settings ?? []) out.add(descriptor.key);
+      for (const child of node.children ?? []) walk(child);
+    };
+    for (const section of schema.sections ?? []) walk(section);
+    return out;
+  };
+
+  it('AC1: declares thinking, web search and stream for the openai provider', () => {
+    const declared = keys();
+    expect(declared.has('providers.openai.model.thinkingEnabled')).toBe(true);
+    expect(declared.has('providers.openai.model.searchEnabled')).toBe(true);
+    expect(declared.has('providers.openai.model.stream')).toBe(true);
+  });
+
+  it('declares the same switches for every provider, so no provider is a special case', () => {
+    const declared = keys();
+    for (const provider of Object.keys(PROVIDER_PROFILES)) {
+      expect(declared.has(`providers.${provider}.model.thinkingEnabled`)).toBe(true);
+      expect(declared.has(`providers.${provider}.model.searchEnabled`)).toBe(true);
+      expect(declared.has(`providers.${provider}.model.stream`)).toBe(true);
+    }
+  });
+
+  it('AC1: openai now claims thinking support so the switch is not labelled as ignored', () => {
+    expect(PROVIDER_PROFILES.openai.supportsThinking).toBe(true);
   });
 });
 

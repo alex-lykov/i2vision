@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T17 | Thinking / web-search / stream switches per provider and per model profile | 2026-11-18 | tasks/done/T17-expose-thinking-web-search-and-stream-toggles-for-the-openai.md |
 | T16 | Settings two-pane category navigation with provider-scoped options | 2026-11-17 | tasks/done/T16-settings-two-pane-category-navigation-with-provider-scoped-o.md |
 | T15 | free-deepseek: send a proxy-served id with thinking/search as options | 2026-11-17 | tasks/done/T15-free-deepseek-sends-proxy-served-ids-with-thinking-search-as.md |
 | T14 | free-deepseek: send the real model id with thinking/search options | 2026-11-17 | tasks/done/T14-free-deepseek-real-model-ids-and-options.md |
@@ -53,6 +54,7 @@ gantt
     T11 provider list   :done, 2026-11-15, 1d
     T14 free-deepseek id :done, 2026-11-17, 1d
     T16 settings panes  :done, 2026-11-17, 1d
+    T17 request switches :done, 2026-11-18, 1d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

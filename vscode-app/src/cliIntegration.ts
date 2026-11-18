@@ -660,6 +660,18 @@ export class CLI {
       const profiles: any[] = Array.isArray(settings?.providers?.[providerType]?.modelProfiles)
         ? settings.providers[providerType].modelProfiles
         : [];
+      // Provider-level request switches (`providers.<id>.model.*`, written by
+      // the settings UI). A model profile that pins one of them wins for that
+      // model; otherwise the provider value applies to every model the
+      // provider serves.
+      const providerModelSettings = settings?.providers?.[providerType]?.model ?? {};
+      const requestSwitches = {
+        stream: providerModelSettings.stream,
+        searchEnabled: providerModelSettings.searchEnabled,
+        thinkingEnabled: providerModelSettings.thinkingEnabled,
+        maxOutputTokens: providerModelSettings.maxTokens,
+      };
+
       const match = profiles.find((p) => isProfileMatch(p, modelId));
       if (match) {
         profileModel = match.model || actualModelId;
@@ -667,9 +679,11 @@ export class CLI {
           baseUrl: match.url?.baseUrl,
           apiKey: match.authentication?.apiKey,
           temperature: match.temperature,
-          maxOutputTokens: match.maxOutputTokens,
+          maxOutputTokens: match.maxOutputTokens ?? requestSwitches.maxOutputTokens,
           topP: match.topP,
-          thinkingEnabled: match.thinkingEnabled,
+          thinkingEnabled: match.thinkingEnabled ?? requestSwitches.thinkingEnabled,
+          searchEnabled: match.searchEnabled ?? requestSwitches.searchEnabled,
+          stream: match.stream ?? requestSwitches.stream,
           customParams: match.customParams,
         };
       } else {
@@ -696,6 +710,13 @@ export class CLI {
         }
         if (providerSettings?.authentication?.apiKey) {
           options.apiKey = providerSettings.authentication.apiKey;
+        }
+      }
+      // A model with no matching profile still obeys the provider-wide request
+      // switches — they describe the endpoint, not the model.
+      for (const [key, value] of Object.entries(requestSwitches)) {
+        if (options[key] === undefined && value !== undefined) {
+          options[key] = value;
         }
       }
       return this.providerFactory.createProvider({
@@ -1076,11 +1097,15 @@ export class CLI {
       // (`@anchor:server-side-search`) (`@anchor:search-capability`)
       const searchProfile = provider ? getProviderProfile(provider) : undefined;
       const searchBackend = searchProfile ? getSearchBackend(searchProfile) : 'none';
-      const searchWanted = options?.search_enabled === true && searchBackend !== 'none';
+      // A switch pinned in the model profile / provider settings describes the
+      // endpoint, so it outranks the agent's own toggle.
+      const pinnedSearch = llmProvider.searchPreference?.();
+      const searchRequested = pinnedSearch ?? (options?.search_enabled === true);
+      const searchWanted = searchRequested && searchBackend !== 'none';
       const serverTools = searchBackend === 'server-tools'
         ? (searchProfile?.search?.serverTools ?? options?.serverTools ?? [])
         : [];
-      if (options?.search_enabled === true && searchBackend === 'none') {
+      if (searchRequested && searchBackend === 'none') {
         this.log(`[LLM] search toggle ignored: provider ${provider} declares no search backend`);
       }
 
@@ -1095,7 +1120,7 @@ export class CLI {
         stream: stream,
         thinking_enabled: options?.thinking_enabled,
         thinkingExplicit: options?.thinkingExplicit,
-        search_enabled: searchBackend === 'none' ? false : options?.search_enabled,
+        search_enabled: searchBackend === 'none' ? false : searchRequested,
         // `search: true` is the backend-agnostic "this is a search turn" marker:
         // DeepSeekProvider turns it into server-tool declarations, the proxy
         // providers map it onto their alias + `search_enabled` flags.

@@ -273,6 +273,15 @@ export class ProviderFactory {
           defaultModel,
           this.errorHandler,
           this.outputChannel,
+          // Request shape pinned by the selected model profile (or the
+          // provider-wide switches) — see `CLI.createProviderFromConfig`.
+          //
+          {
+            stream: model.options?.stream as boolean | undefined,
+            thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
+            maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
+            searchEnabled: model.options?.searchEnabled as boolean | undefined,
+          },
         );
         provider.validateConfiguration();
         return provider;

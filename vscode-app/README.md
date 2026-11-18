@@ -213,10 +213,27 @@ rate-limit settings, stored as `<provider>.*` keys (e.g. `deepseek.model`,
 `deepseek.rateLimit.delayMs`) in `.vscode/i2-vision-settings.json`. The
 selection is remembered across sessions.
 
-The **Thinking** and **Search** switches follow the selected provider's profile
-(`supportsThinking` and `getSearchBackend(profile) !== 'none'`). Web search is
-one capability with two backends, selected by the profile and composed once in
-`CLI.callLLM`:
+`Providers → <provider> → Model` always shows three request switches —
+**Thinking**, **Enable Web Search** and **Enable Streaming** — for every
+provider; they are part of the generated provider schema, so a provider added to
+`PROVIDER_PROFILES` gets them too. What each one can actually do depends on the
+profile: **Thinking** is honoured where the profile declares
+`supportsThinking`, and the **Search** switch is ignored (with a
+`search toggle ignored: provider <p> declares no search backend` line in the
+log) where `getSearchBackend(profile) === 'none'`. The switches are stored
+per provider as `providers.<id>.model.searchEnabled` / `.thinkingEnabled` /
+`.stream`, and a model profile may pin any of them for its own models
+(`modelProfiles[].searchEnabled`, `.thinkingEnabled`, `.stream`, `.maxOutputTokens`);
+a pinned profile value wins over the provider-level switch, which in turn wins
+over the built-in default.
+
+For an OpenAI-compatible gateway the profile pins are what make a request work:
+they choose `stream`, `enable_thinking` and `max_tokens` in the request body, so
+turning streaming off for a model whose endpoint answers only in one piece is a
+per-profile decision, not a code change.
+
+Web search is one capability with two backends, selected by the profile and
+composed once in `CLI.callLLM`:
 
 - `proxy-sources` (`free-deepseek`, `3dllm`) — the proxy runs the search and
   bakes the result into the answer text; the request carries
@@ -228,8 +245,10 @@ one capability with two backends, selected by the profile and composed once in
 
 In both cases the client-side `web_search` function is **not** offered to the
 model — it has no client backend to run, so calling it could only return a dead
-end. Switching to a provider with no search backend (`none`) greys the Search
-switch out with an explanation, and the toggle is then ignored.
+end. The settings panel renders descriptors only and has no per-provider
+enabling logic, so the Search switch stays clickable on a provider with no
+search backend (`none`); the toggle is logged as ignored and the turn proceeds
+without search, rather than being silently dropped.
 Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
 them under the tab's Model selector; fixed-list providers (`mistral`,
 `deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.

@@ -12,7 +12,7 @@ docs:
 tags:
   - "@task:T17"
 created: 2026-11-18
-commits: [efb08e4]       # append SHAs at close
+commits: [efb08e4, 6e1a931]  # append SHAs at close
 closed: 2026-11-18       # uncomment when status: done
 ---
 

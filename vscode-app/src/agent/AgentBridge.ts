@@ -18,6 +18,7 @@ import * as path from 'path';
 import {CLI, LLMChunk, LLMMessage, LLMResponse, LLMTool, LLMToolCall} from '../cliIntegration';
 import {getProviderCapabilities} from '../types/provider-types';
 import {ProviderFactory} from '../providers/ProviderFactory';
+import { ProviderRateLimiter } from './rateLimiter/ProviderRateLimiter';
 import {TerminalManager} from './TerminalManager';
 import {AgentSettingsManager} from './AgentSettings';
 import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, NUDGE_EXPLORATION_TOOLS, isExplorationToolCall, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
@@ -368,6 +369,10 @@ export class AgentBridge {
     this.registerProjectContextWatcher();
     this.settingsManager = settingsManager!;
     this.configLoader = configLoader ?? new ProviderPromptConfigLoader(extensionRoot);
+    // Initialize provider‑specific rate limiter (only free‑deepseek will use it)
+    const providerId = config.model.provider;
+    const providerRateLimiting = (settingsManager?.getSettings()?.providers?.[providerId]?.rateLimiting) ?? undefined;
+    this.providerRateLimiter = new ProviderRateLimiter(providerId, providerRateLimiting);
 
     this.log(`Workspace root: ${this.workspaceRoot}`);
     this.cli = new CLI(this.workspaceRoot, outputChannel);
@@ -3900,6 +3905,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * Also inserts a longer pause after rateLimit.maxCallsBeforePause consecutive calls.
    */
   private async enforceLLMCallInterval(): Promise<void> {
+    // Only apply generic interval/back‑off for the free‑deepseek provider.
+    if (this.config.model.provider !== 'free-deepseek') return;
     const { delayMs: baseDelayMs, maxCallsBeforePause, pauseMs } = this.getRateLimitSettings();
     const delayMs = Math.round(baseDelayMs * this._rateLimitBackoffMultiplier);
 
@@ -3926,7 +3933,12 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * Called when an LLM call fails with a rate-limit or server error (502/503/429).
    * Increases the backoff multiplier to slow down subsequent calls.
    */
+  /**
+   * Increase back‑off only for the free‑deepseek provider.
+   * Other providers keep the original multiplier at 1x (no back‑off).
+   */
   private increaseRateLimitBackoff(): void {
+    if (this.config.model.provider !== 'free-deepseek') return;
     const { backoffStep, maxBackoff } = this.getRateLimitSettings();
     const prev = this._rateLimitBackoffMultiplier;
     this._rateLimitBackoffMultiplier = Math.min(this._rateLimitBackoffMultiplier + backoffStep, maxBackoff);
@@ -3936,9 +3948,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
 
   /**
-   * Called when an LLM call succeeds. Decays the backoff multiplier toward 1x.
+   * Decay back‑off only for the free‑deepseek provider.
    */
   private decayRateLimitBackoff(): void {
+    if (this.config.model.provider !== 'free-deepseek') return;
     const { backoffStep } = this.getRateLimitSettings();
     if (this._rateLimitBackoffMultiplier > 1) {
       const prev = this._rateLimitBackoffMultiplier;
@@ -3980,10 +3993,11 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this._lastLLMCallTime = Date.now();
       this._llmCallCount++;
       this.decayRateLimitBackoff();
+      this.providerRateLimiter.reset();
       return result;
     } catch (error: any) {
       if (error?.message && /502|503|429|rate.limit|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(error.message)) {
-        this.increaseRateLimitBackoff();
+        await this.providerRateLimiter.maybeDelay(error);
       }
       throw error;
     }
@@ -3994,6 +4008,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * prepareMessages() (layered prompt, compaction, token trimming) runs
    * identically for both streaming and non-streaming paths.
    */
+  private providerRateLimiter: ProviderRateLimiter;
+
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
     this.log(`callLLMStreaming: invoking llmAdapter (msgs=${messages.length}, tools=${tools?.length || 0})`);
     await this.enforceLLMCallInterval();
@@ -4026,7 +4042,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       return result;
     } catch (error: any) {
       if (error?.message && /502|503|429|rate.limit|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(error.message)) {
-        this.increaseRateLimitBackoff();
+        await this.providerRateLimiter.maybeDelay(error);
       }
       throw error;
     }

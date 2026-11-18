@@ -35,3 +35,21 @@ if (fs.existsSync(webviewSrc)) {
 } else {
     console.error('WARNING: webview.js not found at:', webviewSrc);
 }
+
+// Copy provider prompt YAML configs to out/resources/provider-prompts
+const promptsSrcDir = path.join(__dirname, '..', 'resources', 'provider-prompts');
+const promptsDestDir = path.join(__dirname, '..', 'out', 'resources', 'provider-prompts');
+
+if (fs.existsSync(promptsSrcDir)) {
+    if (!fs.existsSync(promptsDestDir)) {
+        fs.mkdirSync(promptsDestDir, { recursive: true });
+    }
+    for (const file of fs.readdirSync(promptsSrcDir)) {
+        if (file.endsWith('.yaml') || file.endsWith('.yml')) {
+            fs.copyFileSync(path.join(promptsSrcDir, file), path.join(promptsDestDir, file));
+        }
+    }
+    console.log('Copied provider prompt configs to out/resources/provider-prompts');
+} else {
+    console.error('WARNING: resources/provider-prompts not found at:', promptsSrcDir);
+}

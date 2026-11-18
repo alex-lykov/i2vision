@@ -360,6 +360,50 @@ export class ProviderPromptConfigLoader {
           ]
         };
 
+      case 'openai':
+        return {
+          providerId: 'openai',
+          baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
+  You help analyze, design, and implement software systems following formal contract specifications.
+
+  ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
+
+  ### NEVER
+  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
+  - **Commit** without being asked
+  - **Run tests** unless explicitly asked
+  - **Explore beyond 10 calls** without making an edit
+
+  ### ALWAYS
+  - Use tool calls for all operations
+  - Fix source files (src/main), NOT test files (src/test), unless user asks
+
+  Context:
+  - Project: \${projectName}
+  - File: \${currentFile}
+  - Task: \${task}`,
+
+          toolCallingFormat: `## TOOL CALLING FORMAT
+
+  Call tools using the native tool_calls field of the response.
+  - Use only tools that are currently available
+  - When a tool is required, emit exactly one tool call
+  - Do not describe a tool call in prose; emit the tool call itself`,
+
+          behavioralRules: [
+            'ALWAYS use tool calls. Never describe plans without executing',
+            'FOR compilation: use run_build with compileKotlin (source code ONLY, NO tests)',
+            'apply_edits: MAX 50 edits per call',
+            'When build fails: READ failing files, FIX code, THEN re-run build',
+            'Paths: relative to workspace root, use forward slashes (/)'
+          ],
+
+          constraints: [
+            'Maximum 10 exploration tool calls before making an edit',
+            'No test file modifications unless explicitly requested'
+          ]
+        };
+
       default:
         return null;
     }
@@ -369,7 +413,7 @@ export class ProviderPromptConfigLoader {
    * Get all available provider IDs
    */
   getAvailableProviders(): string[] {
-    return ['3dllm', 'ollama', 'deepseek', 'mistral'];
+    return ['3dllm', 'ollama', 'deepseek', 'mistral', 'openai'];
   }
 
   /**

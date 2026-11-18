@@ -132,6 +132,24 @@ export interface AgentSettings {
         visionEnabled?: boolean;
       };
       rateLimiting?: RateLimitProfile;
+      /** Array of model profiles for this provider, each with its own configuration */
+      modelProfiles?: Array<{
+        id: string;
+        name: string;
+        model: string;
+        temperature?: number;
+        contextLength?: number;
+        maxOutputTokens?: number;
+        topP?: number;
+        thinkingEnabled?: boolean;
+        customParams?: Record<string, unknown>;
+        url?: {
+          baseUrl: string;
+        };
+        authentication?: {
+          apiKey: string;
+        };
+      }>;
     };
   };
 

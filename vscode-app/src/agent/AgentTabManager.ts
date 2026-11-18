@@ -1300,6 +1300,33 @@ export class AgentTabManager {
    */
   private async fetchProviderModels(providerId: string): Promise<string[]> {
     const profile = getProviderProfile(providerId);
+    
+    // First, try to load models from JSON configuration (modelProfiles)
+    try {
+      const extension = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(extension?.extensionContext).getSettings();
+      const providerConfig = (settings.providers as any)?.[providerId];
+      
+      if (providerConfig?.modelProfiles && Array.isArray(providerConfig.modelProfiles)) {
+        // Extract unique model IDs from profiles
+        const modelIds = new Set<string>();
+        for (const profile of providerConfig.modelProfiles) {
+          if (profile.model && typeof profile.model === 'string') {
+            modelIds.add(profile.model);
+          }
+        }
+        
+        // Return models from JSON if found
+        if (modelIds.size > 0) {
+          return Array.from(modelIds);
+        }
+      }
+    } catch (error) {
+      // If settings access fails, fall through to profile.models
+      this.log('Warning: Failed to load model profiles from settings: ' + (error instanceof Error ? error.message : String(error)));
+    }
+    
+    // Fallback to hardcoded profile.models
     if (profile.models) {
       return [...profile.models];
     }

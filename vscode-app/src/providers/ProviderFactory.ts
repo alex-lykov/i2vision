@@ -58,11 +58,15 @@ export class ProviderFactory {
   }
 
   /**
-   * Resolve the proxy base URL from the model's own options first, then from
-   * the provider profile — never from a hardcoded literal. Returns an empty
-   * string when unconfigured; callers must surface a clear "set baseUrl" error.
+   * Base URL for a profile, in order: the model's own options, the settings
+   * file (`providers.<id>.url.baseUrl`), the profile default, and finally the
+   * proxy URL for proxy-backed providers. (`@anchor:provider-config-resolution`)
    */
   private resolveBaseUrl(model: ModelConfig, profileId: string): string {
+    return this.resolveBaseUrlSetting(model, profileId) || this.proxyFallbackUrl(profileId);
+  }
+
+  private resolveBaseUrlSetting(model: ModelConfig, profileId: string): string {
     const fromModel = (model.options?.baseUrl as string) || (model.options?.baseURL as string);
     if (fromModel) return fromModel;
     // Provider sections in agent settings (written by the settings UI) are the
@@ -84,14 +88,24 @@ export class ProviderFactory {
     // Fix C (MVVM alignment): proxy-backed providers fall back to the single
     // `proxy.baseUrl` setting that the UI writes, so the footer Proxy field is
     // the one source of truth for both 3dllm and free-deepseek.
-    if (profileId === '3dllm' || profileId === '3d-llm' || profileId === 'free-deepseek') {
-      try {
-        const ext = vscode.extensions.getExtension('i2vision') as any;
-        const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
-        return (settings?.proxy?.baseUrl as string) || '';
-      } catch { /* settings unavailable — fall through to empty */ }
-    }
     return '';
+  }
+
+  /** The proxy URL a proxy-backed profile falls back to, or `''`. */
+  private proxyFallbackUrl(profileId: string): string {
+    // Fix C (MVVM alignment): proxy-backed providers fall back to the single
+    // `proxy.baseUrl` setting that the UI writes, so the footer Proxy field is
+    // the one source of truth for both 3dllm and free-deepseek.
+    if (profileId !== '3dllm' && profileId !== '3d-llm' && profileId !== 'free-deepseek') {
+      return '';
+    }
+    try {
+      const ext = vscode.extensions.getExtension('i2vision') as any;
+      const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
+      return (settings?.proxy?.baseUrl as string) || '';
+    } catch {
+      return '';
+    }
   }
 
   /**
@@ -99,6 +113,11 @@ export class ProviderFactory {
    * 1. Model options (VS Code settings: vscodeAgent.models[].options)
    * 2. Agent settings (i2-vision-settings.json: providers.<provider>.<category>.<key>)
    * 3. Provider profile defaults
+   *
+   * `model.options` is spread into the ModelConfig by `CLI` (including
+   * `defaultModel`), so it is consulted for every key; only a `defaultModel`
+   * that merely repeats `model.id` is ignored — that value carries the model
+   * id, not a setting. (`@anchor:provider-config-resolution`)
    */
   private resolveProviderSetting<T>(
     model: ModelConfig,
@@ -109,7 +128,8 @@ export class ProviderFactory {
   ): T | undefined {
     // First try model options
     const fromModelOptions = model.options?.[key] as T | undefined;
-    if (fromModelOptions !== undefined) return fromModelOptions;
+    const isIdEcho = key === 'defaultModel' && fromModelOptions === (model.id as any);
+    if (fromModelOptions !== undefined && !isIdEcho) return fromModelOptions;
 
     // Then try agent settings with full path: providers.<provider>.<category>.<key>
     try {
@@ -232,11 +252,15 @@ export class ProviderFactory {
       }
 
       case 'openai': {
-        const baseUrl = this.resolveProviderSetting<string>(model, 'openai', 'url', 'baseUrl') ||
-                       this.resolveBaseUrl(model, 'openai') || 'https://api.openai.com';
+        // The gateway the selected model profile declared is the endpoint the
+        // turn must reach; the provider-wide settings are only a fallback.
+        // (`@anchor:provider-config-resolution`)
+        const baseUrl =
+          this.resolveBaseUrlSetting(model, 'openai') ||
+          this.resolveProviderSetting<string>(model, 'openai', 'url', 'baseUrl') ||
+          'https://api.openai.com';
         const apiKey =
           this.resolveProviderSetting<string>(model, 'openai', 'authentication', 'apiKey') ||
-          (model.options?.apiKey as string) ||
           this.resolveApiKey('openai');
         const defaultModel =
           this.resolveProviderSetting<string>(model, 'openai', 'model', 'model') ||

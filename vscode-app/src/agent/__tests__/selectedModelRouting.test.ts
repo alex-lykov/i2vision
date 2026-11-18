@@ -171,6 +171,18 @@ describe('selected provider/model routing', () => {
     expect(factoryCalls[0].options.customParams).toEqual({ enable_thinking: false });
   });
 
+  it('sends a declared model to the gateway its sibling profiles name', () => {
+    // `qwen3.7-plus` is offered by the picker but no profile claims it (its
+    // entry carries an empty key). It must still reach the MaaS gateway, not
+    // api.openai.com, where the 404 comes from.
+    makeCli().createProviderForType('openai', 'qwen3.7-plus');
+
+    expect(factoryCalls).toHaveLength(1);
+    expect(factoryCalls[0].options.baseUrl).toBe('https://maas.example.com/compatible-mode/v1');
+    expect(factoryCalls[0].options.apiKey).toBe('sk-profile');
+    expect(factoryCalls[0].options.defaultModel).toBe('qwen3.7-plus');
+  });
+
   it('falls back to the profile default only when no model was selected', () => {
     makeCli().createProviderForType('openai');
     expect(factoryCalls[0].options.defaultModel).toBe('gpt-4o-mini');

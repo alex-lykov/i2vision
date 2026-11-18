@@ -79,19 +79,8 @@ function readAgentSettings(): any {
     const extension = vscode?.extensions?.getExtension?.('i2vision') as any;
     return getAgentSettings().getInstance(extension?.extensionContext).getSettings();
   } catch {
-    logSettingsFailure();
     return undefined;
   }
-}
-
-// TMP-DEBUG
-function logSettingsFailure(): void {
-  if (!process.env.TMP_DEBUG_ROUTING) {
-    return;
-  }
-  const inst = getAgentSettings();
-  const extension = (vscode as any)?.extensions?.getExtension?.('i2vision');
-  process.stderr.write(`TMP-DEBUG settings read failed mod=${AGENT_SETTINGS_MODULE} hasInst=${typeof inst?.getInstance} hasExt=${!!extension} keys=${Object.keys((inst?.getInstance?.(extension?.extensionContext)) ?? {}).join(',')}\n`);
 }
 
 /**
@@ -679,6 +668,18 @@ export class CLI {
           thinkingEnabled: match.thinkingEnabled,
           customParams: match.customParams,
         };
+      } else {
+        // A declared model that no profile claims (e.g. a model id inside a
+        // shared gateway) still belongs to the gateway: send it to the endpoint
+        // of the sibling profiles instead of falling back to the provider-wide
+        // URL. The key travels with the endpoint, never on its own.
+        // (`@anchor:provider-config-resolution`)
+        const gateway = profiles.find((p) => p?.url?.baseUrl);
+        if (gateway) {
+          options.baseUrl = gateway.url?.baseUrl;
+          const apiKey = gateway.authentication?.apiKey;
+          if (apiKey) options.apiKey = apiKey;
+        }
       }
       if (!options.baseUrl) {
         // A model the user declared only as an id (no `modelProfiles` entry)

@@ -254,36 +254,6 @@ export class ProviderFactory {
         return provider;
       }
 
-      case 'custom-openai': {
-        // Custom OpenAI-compatible provider (e.g., Alibaba Cloud MaaS, Azure OpenAI)
-        const baseUrl = this.resolveProviderSetting<string>(model, 'custom-openai', 'url', 'baseUrl') ||
-                       (model.options?.baseUrl as string) ||
-                       '';
-        if (!baseUrl) {
-          throw new Error('Custom OpenAI provider requires a base_url configuration');
-        }
-        const apiKey =
-          this.resolveProviderSetting<string>(model, 'custom-openai', 'authentication', 'apiKey') ||
-          (model.options?.apiKey as string) ||
-          this.resolveApiKey('custom-openai');
-        const defaultModel =
-          this.resolveProviderSetting<string>(model, 'custom-openai', 'model', 'model') ||
-          (model.options?.defaultModel as string) ||
-          model.id ||
-          getProviderProfile('custom-openai').defaultModel;
-
-        // Pass custom parameters via model.options so they're available in the request
-        const provider = new OpenAIProvider(
-          baseUrl,
-          apiKey,
-          defaultModel,
-          this.errorHandler,
-          this.outputChannel,
-        );
-        provider.validateConfiguration();
-        return provider;
-      }
-
       default:
         throw new Error(
           `ProviderFactory: unknown provider "${providerId}" for model "${model.id}". ` +

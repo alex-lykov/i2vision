@@ -1,7 +1,7 @@
 import type { LLMProviderCapabilities } from '../types/provider-types';
 import { DEEPSEEK_MODELS } from './deepseek/DeepSeekModels';
 
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'custom-openai';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai';
 
 /**
  * The transport-level part of `LLMProviderCapabilities` — everything the agent
@@ -360,28 +360,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // Pricing per 1M tokens (gpt-4o-mini): $0.15 in / $0.60 out.
     pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 },
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
-    toolPolicy: { mode: 'native' },
-    prompt: {},
-    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
-  },
-  // Custom OpenAI-compatible provider (e.g., Alibaba Cloud MaaS, Azure OpenAI, etc.)
-  'custom-openai': {
-    id: 'custom-openai',
-    defaultModel: 'qwen3.7-plus',
-    maxContextLength: 200000,
-    models: [], // Empty - user configures via modelProfiles in settings
-    transport: {
-      streaming: true,
-      nativeToolCalls: true,
-      structuredMessages: true,
-      sessionManagement: false,
-      contextCompaction: false,
-      authRequired: true,
-      chatEndpoint: '/v1/chat/completions',
-      healthEndpoint: '/v1/models',
-    },
-    pricing: { inputPer1k: 0, outputPer1k: 0 }, // User-configured
-    modelDefaults: { temperature: 0.7, maxTokens: 32768, topP: 0.9 },
     toolPolicy: { mode: 'native' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },

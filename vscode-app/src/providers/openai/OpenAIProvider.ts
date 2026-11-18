@@ -77,7 +77,14 @@ export class OpenAIProvider implements LLMProvider {
    */
   private chatCompletionsUrl(): string {
     const base = this.baseUrl.replace(/\/+$/, '');
-    if (/\/v1$/.test(base) || /\/chat\/completions$/.test(base)) {
+    // Already the full path — `.../v1/chat/completions` must not gain another
+    // `/chat/completions`.
+    if (/\/chat\/completions$/.test(base)) {
+      return base;
+    }
+    // Already carries the API version — `.../compatible-mode/v1` must not gain
+    // a `/v1`.
+    if (/\/v\d+$/.test(base)) {
       return `${base}/chat/completions`;
     }
     return `${base}/v1/chat/completions`;

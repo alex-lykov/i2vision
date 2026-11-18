@@ -47,6 +47,10 @@ describe('OpenAIProvider endpoint', () => {
       'https://example.com/compatible-mode/v1/',
       'https://example.com/compatible-mode/v1/chat/completions',
     ],
+    [
+      'https://gateway.example.com/compatible-mode/v1/chat/completions',
+      'https://gateway.example.com/compatible-mode/v1/chat/completions',
+    ],
   ];
 
   cases.forEach(([baseUrl, expected]) => {

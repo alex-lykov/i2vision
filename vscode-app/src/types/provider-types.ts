@@ -227,6 +227,14 @@ export interface LLMProvider {
   isAvailable?(): Promise<boolean>;
 
   /**
+   * The provider id a transport ended up speaking, when that is not the id the
+   * caller asked for. `CLI` builds proxy shims from the model id alone, so the
+   * requested id never reaches them; this lets the call log name the real
+   * provider instead of the shim's default. (`@anchor:selected-model-routing`)
+   */
+  requestedProvider?(): string;
+
+  /**
    * Get list of available models
    * @returns Promise with list of model names
    */

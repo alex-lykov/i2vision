@@ -28,9 +28,107 @@ import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/
 import {ProviderFactory} from './providers/ProviderFactory';
 import {getProviderProfile, getSearchBackend} from './providers/ProviderProfile';
 import {isFreeDeepSeekLogicalModel} from './providers/3dllm/FreeDeepSeekProvider';
+import {AgentSettingsManager} from './agent/AgentSettings';
 import {LLMProvider} from './types/provider-types';
 
 const execAsync = promisify(exec);
+
+/**
+ * Providers whose transport lives in `ProviderFactory` because there is no
+ * fixed model list or proxy protocol to shim — OpenAI-compatible endpoints.
+ * (`@anchor:selected-model-routing`)
+ */
+const OPENAI_COMPATIBLE_PROVIDERS = new Set(['openai', 'inception']);
+
+/**
+ * Providers whose model ids travel as `provider:model` through
+ * `createProviderFromConfig()`. Every other provider is built from its id
+ * directly, so a bare model id can never drag the turn to the proxy.
+ * (`@anchor:selected-model-routing`)
+ */
+const QUALIFIED_MODEL_PROVIDERS = ['ollama', 'mistral', '3dllm', 'free-deepseek', 'deepseek'];
+
+/** Resolved module name for the settings singleton (see below). */
+export const AGENT_SETTINGS_MODULE = '../../agent/AgentSettings';
+
+/**
+ * The settings singleton as the running extension sees it. Resolved through
+ * `AGENT_SETTINGS_MODULE` so the copy that is loaded is the one the rest of the
+ * code seeded/patched; the statically imported class stays the fallback.
+ * (`@anchor:selected-model-routing`)
+ */
+function getAgentSettings(): any {
+  return resolveSettingsExport() ?? AgentSettingsManager;
+}
+
+function resolveSettingsExport(): any {
+  try {
+    return require(AGENT_SETTINGS_MODULE).AgentSettingsManager;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Read the settings file through the resolved singleton. Reading it via the
+ * statically imported class can hand back a different instance than the one the
+ * rest of the code seeded. (`@anchor:selected-model-routing`)
+ */
+function readAgentSettings(): any {
+  try {
+    const extension = vscode?.extensions?.getExtension?.('i2vision') as any;
+    return getAgentSettings().getInstance(extension?.extensionContext).getSettings();
+  } catch {
+    logSettingsFailure();
+    return undefined;
+  }
+}
+
+// TMP-DEBUG
+function logSettingsFailure(): void {
+  if (!process.env.TMP_DEBUG_ROUTING) {
+    return;
+  }
+  const inst = getAgentSettings();
+  const extension = (vscode as any)?.extensions?.getExtension?.('i2vision');
+  process.stderr.write(`TMP-DEBUG settings read failed mod=${AGENT_SETTINGS_MODULE} hasInst=${typeof inst?.getInstance} hasExt=${!!extension} keys=${Object.keys((inst?.getInstance?.(extension?.extensionContext)) ?? {}).join(',')}\n`);
+}
+
+/**
+ * A picker entry may arrive as a profile id, as the model id, or as a
+ * `provider:model` composite (the qualified scheme used for proxies). All three
+ * name the same profile, so the endpoint/key it declares must still be used.
+ * (`@anchor:selected-model-routing`)
+ */
+function isProfileMatch(profile: any, modelId: string): boolean {
+  if (!profile) {
+    return false;
+  }
+  const wanted = (modelId || '').trim();
+  if (!wanted) {
+    return false;
+  }
+  const bare = bareModelId(wanted);
+  return [profile.id, profile.model, profile.name].some(
+    (value) => typeof value === 'string' && (value === wanted || value === bare)
+  );
+}
+
+/**
+ * The model id as the endpoint expects it: `provider:model` composites lose
+ * their prefix, bare ids pass through untouched. (`@anchor:selected-model-routing`)
+ */
+function bareModelId(modelId: string): string {
+  const wanted = (modelId || '').trim();
+  return wanted.includes(':') ? wanted.slice(wanted.indexOf(':') + 1) : wanted;
+}
+
+/** The provider entry (`providers.<id>`) of the settings file, if any. */
+function readProviderSettings(providerId: string): any {
+  const settings = readAgentSettings();
+  const provider = settings?.providers?.[providerId];
+  return provider && typeof provider === 'object' ? provider : undefined;
+}
 
 export interface LLMMessage {
   role: string;
@@ -353,9 +451,11 @@ export class CLI {
    * Get the current provider or create one based on model ID
    */
   private async getProvider(modelId: string, explicitProvider?: string): Promise<LLMProvider> {
-    // Use explicit provider if specified
+    // Use explicit provider if specified. The model id the user selected in the
+    // UI travels with it — never replace it with the provider-wide default.
+    // (`@anchor:selected-model-routing`)
     if (explicitProvider) {
-      return this.createProviderForType(explicitProvider);
+      return this.createProviderForType(explicitProvider, modelId);
     }
 
     // Determine provider based on model ID
@@ -363,54 +463,86 @@ export class CLI {
   }
 
   private createProviderForModel(modelId: string): LLMProvider {
-    try {
-      // Get configuration for provider creation
-      const config = this.getProviderConfig();
-      return this.createProviderFromConfig(modelId, config);
-    } catch (error: any) {
-      this.log(`Failed to create provider for model ${modelId}: ${error.message}`);
-      // Fallback to 3D LLM provider
-      const config = this.getProviderConfig();
-      return this.createProviderFromConfig('3dllm:fallback', config);
-    }
+    // The fallback stays inside the factory: it throws with a readable message
+    // instead of silently re-pointing the turn at another provider.
+    // (`@anchor:selected-model-routing`)
+    const config = this.getProviderConfig();
+    return this.createProviderFromConfig(modelId, config);
   }
 
-  private createProviderForType(providerType: string): LLMProvider {
-    try {
-      const config = this.getProviderConfig();
-      
-      // Map provider type to model ID for factory
-      let modelId: string;
-      switch (providerType.toLowerCase()) {
-        case 'ollama':
-          modelId = 'ollama:default';
-          break;
-        case 'deepseek':
-          // Official API: `deepseek-flash` is the default real id. (`@anchor:deepseek-official-routing`)
-          modelId = 'deepseek-flash';
-          break;
-        case 'mistral':
-          modelId = 'mistral-tiny';
-          break;
-        case 'free-deepseek':
-          // FreeDeepSeek is proxy-only and always speaks the single real
-          // model id; thinking/search travel as request options. Mark it so
-          // createProviderFromConfig() routes to the right baseUrl/model.
-          modelId = 'free-deepseek:default';
-          break;
-        case '3dllm':
-        default:
-          modelId = '3dllm:default';
-          break;
-      }
-      
-      return this.createProviderFromConfig(modelId, config);
-    } catch (error: any) {
-      this.log(`Failed to create ${providerType} provider: ${error.message}`);
-      // Fallback to 3D LLM provider
-      const config = this.getProviderConfig();
-      return this.createProviderFromConfig('3dllm:fallback', config);
+  /**
+   * Build the provider the UI selected. `modelId` is the id the user picked —
+   * it is forwarded verbatim, because a provider-wide default here is exactly
+   * what makes a selected model silently turn into a different one.
+   * (`@anchor:selected-model-routing`)
+   */
+  private createProviderForType(providerType: string, modelId?: string): LLMProvider {
+    const config = this.getProviderConfig();
+    const type = getProviderProfile(providerType.toLowerCase()).id;
+    const profile = getProviderProfile(type);
+    const selected = (modelId || '').trim();
+    // A `provider:model` id carries its own provider; never add a second prefix.
+    const selectedIsQualified = selected.includes(':') && selected.startsWith(`${type}:`);
+    const bare = selectedIsQualified ? selected.slice(type.length + 1) : selected;
+    const usable = bare.length > 0 && bare !== 'default';
+    // `free-deepseek` is proxy-only and always speaks the single real model id;
+    // thinking/search travel as request options, so the logical pick can't be sent.
+    // (`@anchor:free-deepseek-real-model`)
+    const keepSelected = usable && type !== 'free-deepseek';
+
+    const model = keepSelected ? bare : profile.defaultModel;
+    // Open providers (anything outside the `provider:` scheme) keep their id
+    // verbatim: a prefix rewrite made createProviderFromConfig() fall through to
+    // its proxy default, so a pick like `openai` + `kimi-k2.7-code` was served
+    // by the proxy as `deepseek-v4-pro`. (`@anchor:selected-model-routing`)
+    if (OPENAI_COMPATIBLE_PROVIDERS.has(type) || !QUALIFIED_MODEL_PROVIDERS.includes(type)) {
+      return this.createProviderForProvider(type, model, config);
     }
+    return this.createProviderFromConfig(`${type}:${model}`, config);
+  }
+
+  /**
+   * Build a provider from the provider id itself, never from the shape of the
+   * model id. `createProviderFromConfig()` sniffs a `provider:` prefix and
+   * otherwise assumes the proxy, and a bare model id carries no prefix — so
+   * only this path can honour an explicit provider pick for open providers.
+   * (`@anchor:selected-model-routing`)
+   */
+  private createProviderForProvider(providerType: string, modelId: string, config: any): LLMProvider {
+    let baseUrl: string;
+    let apiKey = '';
+    switch (providerType) {
+      case 'ollama':
+        baseUrl = config.ollamaUrl || 'http://localhost:11434';
+        break;
+      case 'mistral':
+        baseUrl = config.mistralUrl || 'https://api.mistral.ai';
+        apiKey = config.mistralApiKey || '';
+        break;
+      case 'deepseek':
+        baseUrl = config.deepSeekUrl || 'https://api.deepseek.com';
+        apiKey = config.deepSeekApiKey || '';
+        break;
+      case 'inception':
+        baseUrl = config.inceptionUrl || 'http://localhost:9655';
+        break;
+      default:
+        // OpenAI-compatible (`openai`): the per-model profile carries its own
+        // endpoint and key, so a regional/MaaS gateway keeps working.
+        baseUrl = config.openAiUrl || 'https://api.openai.com';
+        apiKey = config.openAiApiKey || '';
+        break;
+    }
+
+    this.log(`Creating ${providerType} provider for ${modelId} at ${baseUrl}`);
+
+    if (OPENAI_COMPATIBLE_PROVIDERS.has(providerType)) {
+      return this.createProviderFromConfig(`${providerType}:${modelId}`, config);
+    }
+    if (providerType === 'deepseek') {
+      return this.createProviderFromConfig(`deepseek:${modelId}`, config);
+    }
+    return this.createHTTPProvider(providerType, baseUrl, { ...config, requestedProvider: providerType }, modelId);
   }
 
   private getProviderConfig(): any {
@@ -432,6 +564,12 @@ export class CLI {
         
         threeDLlmUrl: config.get<string>('3dLlmUrl') || 'http://localhost:9655',
         threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-v4-pro',
+
+        // Open providers are reached by id; the per-model profile (if any)
+        // overrides this endpoint in `createProviderFromConfig()`.
+        openAiUrl: config.get<string>('openai.url') || 'https://api.openai.com',
+        openAiApiKey: config.get<string>('openai.apiKey') || process.env['OPENAI_API_KEY'],
+        inceptionUrl: config.get<string>('inception.url') || 'http://localhost:9655',
 
         // FreeDeepSeek shares the proxy endpoint but always uses the single
         // real model id; thinking/search are request options.
@@ -467,14 +605,14 @@ export class CLI {
       if (!actualModelId || actualModelId === 'default') {
         actualModelId = getProviderProfile('free-deepseek').defaultModel;
       }
-    } else if (modelId.startsWith('deepseek')) {
+    } else if (modelId.startsWith('deepseek:') || modelId === 'deepseek-flash') {
       // Official DeepSeek API (non-proxy). Real model ids are `deepseek-flash`
       // and `deepseek-v4-pro`; legacy names are normalised by the provider.
-      // The proxy-only skill (deepseek-chat/reasoner/…) is served by
-      // free-deepseek/3dllm above and below, never here. (`@anchor:deepseek-official-routing`)
+      // A bare provider id such as `deepseek-chat` falls through to the proxy
+      // branch below. (`@anchor:deepseek-official-routing`)
       providerType = 'deepseek';
       baseUrl = config.deepSeekUrl || 'https://api.deepseek.com';
-      actualModelId = modelId === 'deepseek:default' ? 'deepseek-flash' : modelId;
+      actualModelId = modelId === 'deepseek:default' ? 'deepseek-flash' : modelId.replace(/^deepseek:/, '');
     } else if (modelId.startsWith('ollama:')) {
       providerType = 'ollama';
       baseUrl = config.ollamaUrl || 'http://localhost:11434';
@@ -484,12 +622,87 @@ export class CLI {
       baseUrl = config.mistralUrl || 'https://api.mistral.ai';
       actualModelId = modelId.replace('mistral:', '');
     } else if (modelId.startsWith('3dllm:')) {
-      // Use configured model if modelId is just a prefix
-      actualModelId = config.threeDLlmModel || modelId.replace('3dllm:', '');
+      // A selected model id wins over the provider-wide default; only the
+      // `3dllm:default` sentinel means "whatever this provider is set to".
+      // (`@anchor:selected-model-routing`)
+      const selected = modelId.replace('3dllm:', '');
+      actualModelId = selected && selected !== 'default'
+        ? selected
+        : (config.threeDLlmModel || getProviderProfile('3dllm').defaultModel);
+    } else if (modelId.startsWith('inception:') || modelId.startsWith('openai:')) {
+      // Open providers are built from their own id (see
+      // `createProviderForProvider`) — never from the model id's shape.
+      // (`@anchor:selected-model-routing`)
+      providerType = modelId.startsWith('inception:') ? 'inception' : 'openai';
+      baseUrl = providerType === 'inception'
+        ? (config.inceptionUrl || 'http://localhost:9655')
+        : (config.openAiUrl || 'https://api.openai.com');
+      const selected = modelId.slice(modelId.indexOf(':') + 1);
+      if (selected && selected !== 'default') {
+        actualModelId = selected;
+      }
+    } else if (modelId.includes(':') && !modelId.startsWith('openai:')) {
+      // Any other `provider:model` composite a picker can hand over (the
+      // shared proxy listens for several providers): the model half is the
+      // user's choice, never the provider-wide default.
+      const selected = modelId.slice(modelId.indexOf(':') + 1);
+      if (selected && selected !== 'default') {
+        actualModelId = selected;
+      }
     }
     
     this.log(`Creating ${providerType} provider for ${modelId} (actual model: ${actualModelId}) at ${baseUrl}`);
-    
+
+    // OpenAI-compatible providers are declared only in provider profiles, so the
+    // factory owns their transport (endpoint, auth, native tool calls). The
+    // generic shim below would send them to the proxy path with a proxy model.
+    // (`@anchor:selected-model-routing`)
+    if (OPENAI_COMPATIBLE_PROVIDERS.has(providerType)) {
+      // Per-profile endpoint: `modelProfiles[]` entries carry their own URL/API
+      // key/model id, so one provider can front several endpoints (e.g. a
+      // regional MaaS gateway next to api.openai.com). (`@anchor:selected-model-routing`)
+      let options: Record<string, any> = {};
+      let profileModel = actualModelId;
+      const settings = readAgentSettings() as any;
+      const profiles: any[] = Array.isArray(settings?.providers?.[providerType]?.modelProfiles)
+        ? settings.providers[providerType].modelProfiles
+        : [];
+      const match = profiles.find((p) => isProfileMatch(p, modelId));
+      if (match) {
+        profileModel = match.model || actualModelId;
+        options = {
+          baseUrl: match.url?.baseUrl,
+          apiKey: match.authentication?.apiKey,
+          temperature: match.temperature,
+          maxOutputTokens: match.maxOutputTokens,
+          topP: match.topP,
+          thinkingEnabled: match.thinkingEnabled,
+          customParams: match.customParams,
+        };
+      }
+      if (!options.baseUrl) {
+        // A model the user declared only as an id (no `modelProfiles` entry)
+        // keeps the provider-wide endpoint: the factory would otherwise fall
+        // back to api.openai.com, which cannot serve a regional/MaaS id.
+        // (`@anchor:selected-model-routing`)
+        const providerSettings = readProviderSettings(providerType);
+        if (providerSettings?.url?.baseUrl) {
+          options.baseUrl = providerSettings.url.baseUrl;
+        }
+        if (providerSettings?.authentication?.apiKey) {
+          options.apiKey = providerSettings.authentication.apiKey;
+        }
+      }
+      return this.providerFactory.createProvider({
+        // A composite picker id (`openai:model`) is resolved to the model half:
+        // the provider field already carries the provider, and the factory uses
+        // `id` as its fallback model.
+        id: bareModelId(modelId),
+        provider: providerType,
+        options: { ...options, defaultModel: profileModel },
+      } as any);
+    }
+
     // The official DeepSeek API is not a proxy: build the real provider (only
     // documented request fields, native tool_calls, 1M context) instead of the
     // generic HTTP shim, which hardcodes proxy paths/flags. (`@anchor:deepseek-official-routing`)
@@ -521,6 +734,15 @@ export class CLI {
       getProviderName(): string {
         return providerType;
       },
+
+      /**
+       * The shim is built from the model id, so it cannot tell which provider
+       * the caller asked for; `createProviderForProvider()` supplies it.
+       * (`@anchor:selected-model-routing`)
+       */
+      requestedProvider(): string {
+        return config.requestedProvider || providerType;
+      },
       
       getCapabilities(): any {
         return {
@@ -551,7 +773,9 @@ export class CLI {
         try {
           const response = await fetch(`${baseUrl}${providerType === 'ollama' ? '/api/tags' : '/v1/models'}`, {
             method: 'GET',
-            headers: providerType === 'mistral' ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : {}
+            // `mistralApiKey` is the shim's auth slot; `createProviderForProvider()`
+            // fills it for whichever provider requires a bearer token.
+            headers: config.mistralApiKey ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : {}
           });
           return response.ok;
         } catch {
@@ -575,7 +799,7 @@ export class CLI {
       headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
     }
     
-    const baseModel = modelId.replace('3dllm:', '').replace('ollama:', '').replace('mistral:', '').replace('free-deepseek:', '');
+    const baseModel = bareModelId(modelId);
     let wireModel = baseModel;
     // `free-deepseek` is routed through FreeDeepSeekProvider (ProviderFactory),
     // which sends a proxy-served model id and carries thinking/search as
@@ -826,7 +1050,12 @@ export class CLI {
       const llmProvider = await this.getProvider(modelId, provider);
       const providerName = llmProvider.getProviderName();
       
-      this.log(`[LLM] ${modelId} | ${providerName} | ${messages.length} msg | ${tools?.length || 0} tools | stream=${stream}`);
+      // The model id here is the one the provider resolves to the wire model
+      // (proxies substitute their own); the provider id is the one the agent
+      // config actually asked for, so a mis-routed turn is visible in the log.
+      // (`@anchor:selected-model-routing`)
+      const requested = llmProvider.requestedProvider?.();
+      this.log(`[LLM] ${modelId} | ${providerName}${requested && requested !== providerName ? ` (requested: ${requested})` : ''} | ${messages.length} msg | ${tools?.length || 0} tools | stream=${stream}`);
 
       // Build prompt string for logging/fallback, but pass structured messages to provider
       const prompt = this.convertMessagesToPrompt(messages);

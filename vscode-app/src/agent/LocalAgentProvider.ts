@@ -28,7 +28,7 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile } from '../providers/ProviderProfile';
+import { getProviderProfile, PROVIDER_PROFILES } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
@@ -36,6 +36,7 @@ import {LocalI2VisionAgent, VslfcLayer} from './LocalI2VisionAgent';
 import {AgentConfig, ContextProfile, TaskContextProfile} from './AgentBridge';
 import {AgentSettingsManager} from './AgentSettings';
 import {buildProviderPrompt} from '../providers/ProviderPromptConfig';
+import {splitProviderModelId} from '../providers/ProviderProfile';
 
 /**
  * LocalAgentProvider - Creates and manages LocalI2VisionAgent instances
@@ -242,29 +243,96 @@ export class LocalAgentProvider {
     // the provider profile — no provider-name branching.
     const profile = getProviderProfile(finalConfig.model.provider);
 
-    const alias = profile.staleModelAliases?.[finalConfig.model.id];
+    const userModels = this.userModelIds(finalConfig.model.provider);
+    // The provider the UI shows is the user's choice; a model the provider has
+    // no profile for must not drag the turn to a different provider.
+    // (`@anchor:selected-model-routing`)
+    const { baseProvider, model: ownModel } = splitProviderModelId(finalConfig.model.id);
+    if (baseProvider && baseProvider !== profile.id) {
+      const target = getProviderProfile(baseProvider);
+      this.log(`Model id "${finalConfig.model.id}" names provider "${target.id}"; switching the agent to it`);
+      finalConfig.model.provider = target.id;
+      finalConfig.model.id = ownModel;
+      await this.saveConfig(layerName, finalConfig);
+    }
+
+    // A bare model id the YAML's provider cannot serve, but which the user
+    // declared under ANOTHER provider's `modelProfiles`, belongs to that
+    // provider. Keeping the stale provider sent the turn to the proxy, which
+    // substituted its own model (`deepseek-v4-pro`) for the selected one.
+    // A model the active provider already declares or serves is left alone.
+    // (`@anchor:selected-model-routing`)
+    const servedHere = userModels.includes(finalConfig.model.id)
+      || (profile.models ? profile.models.includes(finalConfig.model.id) : true);
+    const owner = servedHere ? '' : this.declaringProvider(finalConfig.model.id, profile.id);
+    if (owner) {
+      this.log(`Model "${finalConfig.model.id}" is declared under provider "${owner}", not "${profile.id}"; switching the agent to it`);
+      finalConfig.model.provider = owner;
+      await this.saveConfig(layerName, finalConfig);
+    }
+    const activeProfile = getProviderProfile(finalConfig.model.provider);
+
+    const alias = activeProfile.staleModelAliases?.[finalConfig.model.id];
+    // A model the user declared in `providers.<id>.modelProfiles` is served by
+    // this provider even when the built-in profile cannot list it (self-hosted
+    // or regional endpoints). Only a model nobody declared is unresolvable.
+    // (`@anchor:selected-model-routing`)
+    const declared = userModels.includes(finalConfig.model.id);
     if (alias) {
       this.log(`Auto-fixed stale model id: ${finalConfig.model.id} -> ${alias}`);
       finalConfig.model.id = alias;
       await this.saveConfig(layerName, finalConfig);
-    } else if (profile.models && profile.models.length > 0 && !profile.models.includes(finalConfig.model.id)) {
+    } else if (!declared && activeProfile.models && activeProfile.models.length > 0 && !activeProfile.models.includes(finalConfig.model.id)) {
       // A fixed-list provider (official DeepSeek, Mistral, …) cannot serve an
       // id that is neither live nor a known alias — typically a proxy model id
       // left behind after switching providers. Sending it verbatim fails with
       // 400 on every turn, so fall back to the profile default and persist it.
-      this.log(`Model id "${finalConfig.model.id}" is not served by ${profile.id}; using "${profile.defaultModel}"`);
-      finalConfig.model.id = profile.defaultModel;
+      this.log(`Model id "${finalConfig.model.id}" is not served by ${activeProfile.id}; using "${activeProfile.defaultModel}"`);
+      finalConfig.model.id = activeProfile.defaultModel;
       await this.saveConfig(layerName, finalConfig);
     }
 
-    if (profile.maxContextLength && profile.maxContextLength !== finalConfig.model.contextLength) {
+    if (activeProfile.maxContextLength && activeProfile.maxContextLength !== finalConfig.model.contextLength) {
       const oldCtx = finalConfig.model.contextLength;
-      finalConfig.model.contextLength = profile.maxContextLength;
-      this.log(`contextLength from provider profile: ${oldCtx} -> ${profile.maxContextLength}`);
+      finalConfig.model.contextLength = activeProfile.maxContextLength;
+      this.log(`contextLength from provider profile: ${oldCtx} -> ${activeProfile.maxContextLength}`);
     }
     
     this.configCache.set(cacheKey, finalConfig);
     return finalConfig;
+  }
+
+  /**
+   * Model ids the user declared for a provider in the settings webview
+   * (`providers.<id>.modelProfiles[]`). These are authoritative: the same list
+   * feeds the agent-tab model picker.
+   * (`@anchor:selected-model-routing`)
+   */
+  private userModelIds(providerId: string): string[] {
+    try {
+      const settings = this.agentSettings.getSettings() as any;
+      const profiles = settings?.providers?.[providerId]?.modelProfiles;
+      if (!Array.isArray(profiles)) return [];
+      return profiles
+        .flatMap((p: any) => [p?.id, p?.model])
+        .filter((v: unknown): v is string => typeof v === 'string' && v.length > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Provider whose `providers.<id>.modelProfiles` declares `modelId`, excluding
+   * `currentProviderId`. Empty when no provider (or several) declare it, so an
+   * ambiguous or unknown id never re-points the agent.
+   * (`@anchor:selected-model-routing`)
+   */
+  private declaringProvider(modelId: string, currentProviderId: string): string {
+    const wanted = (modelId || '').trim();
+    if (!wanted) return '';
+    const owners = Object.keys(PROVIDER_PROFILES)
+      .filter((id) => id !== currentProviderId && this.userModelIds(id).includes(wanted));
+    return owners.length === 1 ? owners[0] : '';
   }
 
   /**

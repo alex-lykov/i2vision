@@ -75,11 +75,11 @@ const SETTINGS = {
 
 const agentProvider = {
   clearConfigCache: jest.fn(),
-  getConfig: jest.fn((_layer: string) => ({
-    provider: 'ollama',
-    id: 'llama3.2:3b',
-    model: { provider: 'ollama', id: 'llama3.2:3b', contextLength: 8192 },
-  })),
+  getConfig: jest.fn((_layer: string) => {
+    const model = { provider: 'ollama', id: 'llama3.2:3b', contextLength: 8192 };
+    // `changeProvider()` mutates `model` in place before persisting it.
+    return { provider: 'ollama', id: 'llama3.2:3b', model };
+  }),
   updateConfig: jest.fn(async () => undefined),
   onDidChangeRules: undefined,
 };
@@ -122,7 +122,7 @@ function makeManager() {
   manager.sendToWebview = () => undefined;
   manager.activeTabId = 'tab-1';
   const setSessionManager = jest.fn();
-  manager.currentAgentBridge = { updateConfig: jest.fn(), setSessionManager };
+  manager.currentAgentBridge = { updateConfig: jest.fn(), reload: jest.fn(), setSessionManager };
   manager.tabs = new Map([
     ['tab-1', { tabId: 'tab-1', layer: 'core', contextMeter: { configure: jest.fn() }, history: [] }],
   ]);

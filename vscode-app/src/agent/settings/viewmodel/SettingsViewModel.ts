@@ -87,6 +87,15 @@ export class SettingsViewModel {
     this.store = new SettingsStore(context);
     this.rulesStore = new ProviderRulesStore(context);
     
+    // Wire up store change events for auto-reload when JSON file changes externally
+    this.disposables.push(
+      this.store.onDidChange(() => {
+        // Reload all setting values from updated store
+        this.reloadFromStore();
+        this.emitChange();
+      })
+    );
+    
     // Wire up rules store change events
     this.disposables.push(
       this.rulesStore.onDidChange((rules) => {
@@ -96,9 +105,6 @@ export class SettingsViewModel {
     
     this.schema = this.registry.getHierarchicalSchema();
     const initialValues = this.store.getAll();
-    
-    // Patch model enum values from JSON configuration if available
-    this.patchModelEnums(initialValues as unknown as Record<string, unknown>);
     
     // `model.defaultProvider` is the persisted intent (it is the `3d-llm`
     // spelling, not the profile id, so try both before falling back). The view
@@ -187,39 +193,21 @@ export class SettingsViewModel {
     this.onProviderChangedEmitter.fire(providerId);
   }
 
-  /**
-   * Patch model enum values from JSON configuration.
-   * If a provider has `providers.<id>.models` array in settings, use it instead
-   * of the hardcoded profile.models list.
-   */
-  private patchModelEnums(settings: Record<string, unknown>): void {
-    const providers = (settings as any)?.providers;
-    if (!providers || typeof providers !== 'object') {
-      return;
-    }
-
-    // Walk through all descriptors and update model enums
-    for (const section of this.schema.sections) {
-      const walk = (node: any) => {
-        for (const descriptor of node.settings ?? []) {
-          // Match pattern: providers.<provider>.model.model
-          const match = descriptor.key.match(/^providers\.([^.]+)\.model\.model$/);
-          if (match) {
-            const providerId = match[1];
-            const providerConfig = (providers as any)[providerId];
-            if (providerConfig?.models && Array.isArray(providerConfig.models)) {
-              descriptor.enumValues = providerConfig.models.map((m: string) => ({
-                value: m,
-                label: m
-              }));
-            }
-          }
-        }
-        for (const child of node.children ?? []) {
-          walk(child);
-        }
-      };
-      walk(section);
+  /** Reload all setting values from the store (used when JSON file changes externally) */
+  private reloadFromStore(): void {
+    const updatedValues = this.store.getAll();
+    const flatValues = flatten(updatedValues as unknown as Record<string, unknown>);
+    
+    // Update each setting item with new value from store
+    for (const [key, value] of Object.entries(flatValues)) {
+      const item = this.findItem(key);
+      if (item && item.value.value !== value) {
+        // Update without marking as dirty
+        (item as any).value.value = value;
+        (item as any).value.isDirty = false;
+        // Re-validate
+        (item as any).validate();
+      }
     }
   }
 
@@ -457,6 +445,10 @@ export class SettingsViewModel {
       d.dispose();
     }
     this.disposables = [];
+    // Dispose the store to clean up file watcher
+    if ((this.store as any).dispose) {
+      (this.store as any).dispose();
+    }
   }
 }
 

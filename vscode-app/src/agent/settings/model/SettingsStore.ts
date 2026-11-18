@@ -17,12 +17,15 @@ export class SettingsStore {
   private settings: AgentSettings;
   private settingsPath: string;
   private onDidChangeEmitter: vscode.EventEmitter<Partial<AgentSettings>>;
+  private watcher: vscode.FileSystemWatcher | undefined;
+  private reloadDebounceTimer: NodeJS.Timeout | undefined;
 
   constructor(context: vscode.ExtensionContext) {
     this.settingsPath = this.getSettingsPath(context);
     this.onDidChangeEmitter = new vscode.EventEmitter<Partial<AgentSettings>>();
     this.settings = { ...DEFAULT_SETTINGS };
     this.load();
+    this.setupFileWatcher();
   }
 
   /** Event for external listeners */
@@ -96,5 +99,63 @@ export class SettingsStore {
     this.settings = { ...DEFAULT_SETTINGS };
     this.save();
     this.onDidChangeEmitter.fire(this.settings);
+  }
+
+  /** Set up file system watcher for external changes */
+  private setupFileWatcher(): void {
+    const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+    if (!workspaceFolder) {
+      return;
+    }
+
+    const pattern = new vscode.RelativePattern(workspaceFolder, '.vscode/i2-vision-settings.json');
+    this.watcher = vscode.workspace.createFileSystemWatcher(pattern, false, false, false);
+
+    // Debounce rapid changes
+    this.watcher.onDidChange(() => {
+      if (this.reloadDebounceTimer) {
+        clearTimeout(this.reloadDebounceTimer);
+      }
+      this.reloadDebounceTimer = setTimeout(() => {
+        this.reloadFromDisk();
+      }, 300);
+    });
+
+    this.watcher.onDidDelete(() => {
+      console.log('Settings file deleted, resetting to defaults');
+      this.settings = { ...DEFAULT_SETTINGS };
+      this.onDidChangeEmitter.fire(this.settings);
+    });
+  }
+
+  /** Reload settings from disk when file changes externally */
+  private reloadFromDisk(): void {
+    try {
+      if (fs.existsSync(this.settingsPath)) {
+        const content = fs.readFileSync(this.settingsPath, 'utf-8');
+        const user = JSON.parse(content);
+        const oldSettings = JSON.stringify(this.settings);
+        
+        // Deep merge with defaults to ensure structure is valid
+        this.settings = this.deepMerge({ ...DEFAULT_SETTINGS }, user);
+        
+        // Only fire event if settings actually changed
+        const newSettings = JSON.stringify(this.settings);
+        if (oldSettings !== newSettings) {
+          console.log('Settings reloaded from disk');
+          this.onDidChangeEmitter.fire(this.settings);
+        }
+      }
+    } catch (e: any) {
+      console.error('SettingsStore reload error:', e.message);
+    }
+  }
+
+  /** Clean up resources */
+  dispose(): void {
+    if (this.reloadDebounceTimer) {
+      clearTimeout(this.reloadDebounceTimer);
+    }
+    this.watcher?.dispose();
   }
 }

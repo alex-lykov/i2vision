@@ -69,6 +69,20 @@ export class OpenAIProvider implements LLMProvider {
     }
   }
 
+  /**
+   * The configured URL may already end in the API version (`.../compatible-mode/v1`
+   * on a MaaS gateway), so only append what is missing — otherwise the request
+   * goes to `.../v1/v1/chat/completions` and the gateway answers 404.
+   * (`@anchor:provider-config-resolution`)
+   */
+  private chatCompletionsUrl(): string {
+    const base = this.baseUrl.replace(/\/+$/, '');
+    if (/\/v1$/.test(base) || /\/chat\/completions$/.test(base)) {
+      return `${base}/chat/completions`;
+    }
+    return `${base}/v1/chat/completions`;
+  }
+
   private log(message: string): void {
     if (this.outputChannel) {
       this.outputChannel.appendLine(`[OpenAI] ${message}`);
@@ -157,7 +171,7 @@ export class OpenAIProvider implements LLMProvider {
 
             let response: Response;
             try {
-              response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+              response = await fetch(this.chatCompletionsUrl(), {
                 method: 'POST',
                 headers: this.buildHeaders(),
                 body: JSON.stringify(body),

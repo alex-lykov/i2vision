@@ -130,6 +130,28 @@ export class OpenAIProvider implements LLMProvider {
               body.tools = request.tools;
             }
 
+            // Support custom provider-specific parameters (e.g., enable_thinking for Qwen)
+            // These can be passed via request object or model.options
+            const options = request as any;
+
+            // Check for enable_thinking parameter (Qwen/Alibaba MaaS specific)
+            if (options.enable_thinking !== undefined) {
+              body.enable_thinking = options.enable_thinking;
+            } else if (request.thinking !== undefined) {
+              // Fallback to standard thinking flag
+              body.enable_thinking = request.thinking;
+            }
+
+            // Forward any extra_body parameters if provided
+            if (options.extra_body && typeof options.extra_body === 'object') {
+              Object.assign(body, options.extra_body);
+            }
+
+            // Forward any other custom parameters from model.options
+            if (options.customParams && typeof options.customParams === 'object') {
+              Object.assign(body, options.customParams);
+            }
+
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
 

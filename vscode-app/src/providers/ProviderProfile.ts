@@ -372,6 +372,21 @@ export function getProviderProfile(providerId: string): ProviderProfile {
   return PROVIDER_PROFILES[key] ?? PROVIDER_PROFILES.ollama;
 }
 
+/**
+ * Split a `provider:model` id (e.g. `3dllm:deepseek-chat`) into its parts.
+ * Returns an empty `baseProvider` for a plain model id. The `default` sentinel
+ * (`ollama:default`) means "no explicit choice" and yields an empty model.
+ * (`@anchor:selected-model-routing`)
+ */
+export function splitProviderModelId(modelId: string): { baseProvider: string; model: string } {
+  const raw = (modelId || '').trim();
+  const idx = raw.indexOf(':');
+  if (idx <= 0) return { baseProvider: '', model: raw };
+  const baseProvider = getProviderProfile(raw.slice(0, idx)).id;
+  const model = raw.slice(idx + 1);
+  return { baseProvider, model: model === 'default' ? '' : model };
+}
+
 export function mergeModelSettings(
   defaults: ProviderModelSettings,
   overrides: Partial<ProviderModelSettings> = {},

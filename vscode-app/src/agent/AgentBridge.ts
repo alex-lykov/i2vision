@@ -552,6 +552,8 @@ export class AgentBridge {
 
   /** Update model config after provider change */
   updateConfig(updates: Partial<AgentConfig['model']>): void {
+    const previousProvider = this.config.model.provider;
+    const previousModel = this.config.model.id;
     if (updates.id !== undefined) this.config.model.id = updates.id;
     if (updates.provider !== undefined) this.config.model.provider = updates.provider;
     if (updates.contextLength !== undefined) this.config.model.contextLength = updates.contextLength;
@@ -574,16 +576,59 @@ export class AgentBridge {
       }
     }
 
+    // A provider switch arrives while the tab is already live: the cached
+    // capabilities and budget policies still describe the previous backend.
+    // Re-read them here so the UI toggle support and the loop agree with the
+    // provider selected in the picker. (`@anchor:selected-model-routing`)
+    const providerChanged = previousProvider !== this.config.model.provider;
+    if (providerChanged) {
+      this.llmAdapter.providerCapabilities = getProviderCapabilities(this.config.model.provider);
+      this.stateMachine.attachBudgetPolicies(getProviderProfile(this.config.model.provider), 5);
+    }
+
     this.log(`Config updated: model=${this.config.model.id}, provider=${this.config.model.provider}`);
-    this._contextMeter.configure(this.config.model.provider, this.config.model.id, this.config.model.contextLength);
+    // A model-only change must not reset the context meter budget of the same
+    // provider (it would report a fresh empty window on every model switch);
+    // the window itself is still recomputed because it is per-model.
+    if (providerChanged || previousModel !== this.config.model.id) {
+      this._contextMeter.configure(this.config.model.provider, this.config.model.id, this.config.model.contextLength);
+    }
   }
 
   /**
-   * Apply the provider-scoped options edited under `Providers → <provider>` in
-   * the Settings webview (`<provider>.model`, `<provider>.temperature`, …).
-   * The agent YAML stays authoritative for its own model; these only fill or
-   * override the values the user explicitly set for the provider it talks to.
-   * Returns the fields it changed.
+   * Pick up settings and model changes made outside this bridge (agent-tab
+   * provider/model pickers, a settings file edit). Rate limiting, session
+   * routing and thinking defaults are derived from settings at construction,
+   * so they are re-derived here instead of requiring a new agent.
+   * (`@anchor:selected-model-routing`)
+   */
+  reload(): void {
+    const providerId = this.config.model.provider;
+    if (this.providerRateLimiter.id !== providerId) {
+      const rateLimiting = this.settingsManager?.getSettings()?.providers?.[providerId]?.rateLimiting;
+      this.providerRateLimiter = new ProviderRateLimiter(providerId, rateLimiting);
+      this.log(`Provider rate limiter rebuilt for ${providerId}`);
+    }
+    // Session state belongs to the backend: a new provider must not inherit the
+    // previous one's proxy session. (`@anchor:session-manager-routing`)
+    const settings = this.settingsManager?.getSettings();
+    if (settings) {
+      const providerUrl = resolveProviderBaseUrl(providerId, settings as any);
+      const next = createSessionManager(providerId, providerUrl);
+      if (next.name !== this.sessionManager?.name) {
+        this.sessionManager = next;
+        this.log(`Session manager rebuilt for ${providerId}: ${next.name}`);
+      }
+    }
+    this.log(`Reloaded for provider=${providerId}, model=${this.config.model.id}`);
+  }
+
+  /**
+   * Apply the provider-scoped request options under `Providers → <provider>`
+   * (`providers.<id>.model` in the settings file). The model id itself is NOT
+   * taken from here: the agent config already holds the id the user picked in
+   * the model dropdown, and a provider-wide default must never replace it.
+   * (`@anchor:selected-model-routing`)
    */
   private providerModelOverrides(): Partial<AgentConfig['model']> {
     const settings = this.settingsManager?.getSettings() as any;
@@ -595,19 +640,16 @@ export class AgentBridge {
     const profile = getProviderProfile(provider);
     const profileId = (Object.keys(PROVIDER_PROFILES) as ProviderId[])
       .find((id) => PROVIDER_PROFILES[id] === profile) ?? provider;
-    const overrides = settings[profileId];
-    if (!overrides || typeof overrides !== 'object') {
+    const declared = settings?.providers?.[profileId]?.model;
+    if (!declared || typeof declared !== 'object') {
       return {};
     }
     const applied: Partial<AgentConfig['model']> = {};
-    if (typeof overrides.model === 'string' && overrides.model.trim()) {
-      applied.id = overrides.model.trim();
+    if (typeof declared.temperature === 'number') {
+      applied.temperature = declared.temperature;
     }
-    if (typeof overrides.temperature === 'number') {
-      applied.temperature = overrides.temperature;
-    }
-    if (typeof overrides.contextLength === 'number') {
-      applied.contextLength = overrides.contextLength;
+    if (typeof declared.contextLength === 'number') {
+      applied.contextLength = declared.contextLength;
     }
     return applied;
   }

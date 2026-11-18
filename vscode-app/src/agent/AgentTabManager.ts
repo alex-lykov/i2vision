@@ -1172,20 +1172,29 @@ export class AgentTabManager {
       this.agentProvider.clearConfigCache();
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.provider = provider;
-      // Data-driven: read default model from the provider profile (no name branches).
-      const defaultModel = getProviderProfile(provider).defaultModel;
+      // First model the provider offers — the same list the dropdown shows, so
+      // the picker and the agent never disagree about the current model.
+      // (`@anchor:selected-model-routing`)
+      const offered = await this.fetchProviderModels(provider);
+      const profileDefault = getProviderProfile(provider).defaultModel;
+      const defaultModel = offered.length === 0
+        ? profileDefault
+        : (offered.includes(profileDefault) ? profileDefault : offered[0]);
       agentConfig.model.id = defaultModel;
       await this.agentProvider.updateConfig(tabState.layer, { provider, model: defaultModel });
+
+      // The bridge holds the same config object, but its cached capabilities,
+      // rate limiter and session manager belong to the previous provider.
+      // (`@anchor:selected-model-routing`)
+      if (this.currentAgentBridge) {
+        this.currentAgentBridge.updateConfig({ provider, id: defaultModel });
+        this.currentAgentBridge.reload();
+        this.log('AgentBridge config updated: provider=' + provider + ', model=' + defaultModel);
+      }
 
       // Reconfigure context meter for new provider
       tabState.contextMeter.configure(provider, defaultModel, agentConfig.model.contextLength);
       this.log('Context meter reconfigured for ' + provider + ' / ' + defaultModel);
-
-      // Reconfigure bridge config and session manager for new provider
-      if (this.currentAgentBridge) {
-        this.currentAgentBridge.updateConfig({ provider, id: defaultModel });
-        this.log('AgentBridge config updated: provider=' + provider + ', model=' + defaultModel);
-      }
 
       // The session manager is (re)built per provider. Switched providers get a
       // manager for the new URL; going back to ollama clears it so the bridge
@@ -1230,8 +1239,19 @@ export class AgentTabManager {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.id = model;
       await this.agentProvider.updateConfig(tabState.layer, { provider: agentConfig.model.provider, model });
+      // The running bridge is the one that issues the next LLM call; without
+      // this push it keeps the model it was created with.
+      // (`@anchor:selected-model-routing`)
+      if (this.currentAgentBridge) {
+        this.currentAgentBridge.updateConfig({ id: model });
+        this.currentAgentBridge.reload();
+      }
+      tabState.contextMeter.configure(agentConfig.model.provider, model, agentConfig.model.contextLength);
       this.log('Model changed to ' + model);
-      vscode.window.showInformationMessage('Model changed to ' + model);
+      // Re-send the list so the dropdown's current entry is the one the agent
+      // actually uses (the picker also re-adds an unlisted id under a label).
+      // (`@anchor:selected-model-routing`)
+      await this.fetchAndSendModels();
       this.sendToWebview({ command: 'model_changed', model });
     } catch (error: any) {
       this.log('Error changing model: ' + error.message);
@@ -1302,6 +1322,7 @@ export class AgentTabManager {
     const profile = getProviderProfile(providerId);
     
     // First, try to load models from JSON configuration (modelProfiles)
+    const declared: string[] = [];
     try {
       const extension = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(extension?.extensionContext).getSettings();
@@ -1318,15 +1339,18 @@ export class AgentTabManager {
         
         // Return models from JSON if found
         if (modelIds.size > 0) {
-          return Array.from(modelIds);
+          declared.push(...modelIds);
         }
       }
     } catch (error) {
       // If settings access fails, fall through to profile.models
       this.log('Warning: Failed to load model profiles from settings: ' + (error instanceof Error ? error.message : String(error)));
     }
-    
+
     // Fallback to hardcoded profile.models
+    if (declared.length > 0) {
+      return declared;
+    }
     if (profile.models) {
       return [...profile.models];
     }

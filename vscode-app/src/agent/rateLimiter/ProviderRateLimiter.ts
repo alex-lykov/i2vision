@@ -9,7 +9,11 @@ export class ProviderRateLimiter {
   private readonly cfg: RateLimitProfile;
   private backoffFactor: number;
 
+  /** Provider this limiter was built for (used when a live switch rebuilds it). */
+  readonly id: string;
+
   constructor(providerId: string, cfg?: RateLimitProfile) {
+    this.id = providerId;
     this.providerId = providerId;
     // Default values match the historic generic back‑off (delayMs = 3000, backoffStep = 0.5, maxBackoff = 3)
     this.cfg = cfg ?? {

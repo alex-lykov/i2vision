@@ -115,13 +115,27 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         label: 'Model',
         provider,
         category: 'Model',
-        description: 'Model id sent to this provider',
+        description: `Model id sent to this provider`,
         type: 'enum',
         defaultValue: profile.defaultModel,
         enumValues: provider === 'ollama' || !profile.models?.length
           ? undefined
           : profile.models.map((model) => ({ value: model, label: model })),
         ui: { order: 2, placeholder: profile.defaultModel },
+      },
+      {
+        key: `providers.${provider}.modelProfiles`,
+        section: 'Providers',
+        label: 'Model Profiles (JSON)',
+        provider,
+        category: 'Model',
+        description: `Configured model profiles for ${provider}. Edit directly in .vscode/i2-vision-settings.json under providers.${provider}.modelProfiles`,
+        type: 'string',
+        defaultValue: '[]',
+        ui: { 
+          order: 3,
+          placeholder: '[{"id": "...", "name": "...", "model": "...", ...}]'
+        }
       },
       {
         key: `providers.${provider}.model.temperature`,
@@ -135,7 +149,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         min: 0,
         max: 2,
         step: 0.1,
-        ui: { order: 3 },
+        ui: { order: 4 },
       },
       {
         key: `providers.${provider}.model.contextLength`,

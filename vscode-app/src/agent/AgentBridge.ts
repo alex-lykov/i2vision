@@ -1838,7 +1838,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
             yield { type: 'thinkingComplete', timestamp: Date.now() };
           }
-          streamingToolCalls = plainResponse.toolCalls?.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments })) || [];
+          streamingToolCalls = plainResponse.toolCalls?.map(tc => ({ id: tc.id, name: tc.name, arguments: AgentBridge.normalizeToolArguments(tc.arguments) })) || [];
           if (Array.isArray(plainResponse.sources) && plainResponse.sources.length > 0) {
             searchSources = plainResponse.sources;
           }
@@ -1955,7 +1955,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 }
               }
             }
-            if (chunk.toolCalls && chunk.toolCalls.length > 0) { gotAnything = true; streamingToolCalls = chunk.toolCalls; }
+            if (chunk.toolCalls && chunk.toolCalls.length > 0) {
+              gotAnything = true;
+              streamingToolCalls = chunk.toolCalls.map((tc: any) => ({
+                id: tc.id,
+                name: tc.name,
+                arguments: AgentBridge.normalizeToolArguments(tc.arguments),
+              }));
+            }
             // A provider may put the flattened citations on the terminal chunk
             // (`sources`) instead of `server_tool_calls[]`. Take them whenever
             // search is on, so the card and history work without the `done`
@@ -2086,8 +2093,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             streamingToolCalls = plain.toolCalls?.map(tc => {
               // Handle both flat {name} and nested {function: {name}} structures
               const name = tc.name || (tc as any).function?.name || '';
-              const args = tc.arguments || (tc as any).function?.arguments || {};
-              const result = { id: tc.id, name, arguments: args };
+              const args = tc.arguments ?? (tc as any).function?.arguments ?? {};
+              const result = { id: tc.id, name, arguments: AgentBridge.normalizeToolArguments(args) };
               this.log(`[TOOL_NORMALIZE] Raw: ${JSON.stringify(tc)} → Normalized: ${JSON.stringify(result)}`);
               return result;
             }).filter(tc => {
@@ -2196,7 +2203,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       } else {
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
-        streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.arguments }));
+        streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: AgentBridge.normalizeToolArguments(tc.arguments) }));
         // Fallback: parse tool calls from text when provider returned no native tool_calls
         if (streamingToolCalls.length === 0 && responseText) {
           const parsed = this.parseToolCallsFromText(responseText, iteration);
@@ -3309,7 +3316,7 @@ Example:
         const toolCallsForHistory = currentIterationToolCalls.map((tc, idx) => ({
           id: tc.toolCallId || `call_${iteration}_${idx}`,
           type: 'function',
-          function: { name: tc.toolName, arguments: JSON.stringify(tc.args ?? {}) },
+          function: { name: tc.toolName, arguments: JSON.stringify(AgentBridge.normalizeToolArguments(tc.args)) },
         }));
         // The assistant turn must sit immediately BEFORE its tool results.
         // `preToolExecutionLength` is exactly where this iteration's first tool
@@ -3758,22 +3765,50 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         args[key] = raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       }
       // Some tool-call shapes wrap the payload in a single `arguments`/
-      // `args`/`input` param (Claude-style). Unwrap so tool executors see
-      // top-level fields (path, pattern, command, etc.).
-      const WRAPPER_KEYS = ['arguments', 'args', 'input'];
-      for (const wk of WRAPPER_KEYS) {
-        const wrapped = (args as any)[wk];
-        if (wrapped && typeof wrapped === 'object' && !Array.isArray(wrapped)) {
-          delete (args as any)[wk];
-          for (const k of Object.keys(wrapped)) {
-            if (!(k in args)) (args as any)[k] = (wrapped as any)[k];
-          }
+      // `args`/`input` param (Claude-style), either as an object or as a JSON
+      // string. Unwrap so tool executors see top-level fields (path, pattern,
+      // command, etc.).
+      calls.push({ id: `dsml_${iteration}_${idx++}`, name, arguments: AgentBridge.normalizeToolArguments(args) });
+    }
+    return calls;
+  }
+
+  /**
+   * Coerce tool-call arguments into a plain object.
+   *
+   * Different providers/parsers hand over different shapes: an object, a JSON
+   * string, or an object still wrapped in a single `arguments`/`args`/`input`
+   * key whose value is itself a JSON string (double-encoded). Tool handlers
+   * read top-level fields (`path`, `pattern`, `command`), so a wrapper string
+   * turns into `undefined` params — e.g. `list_directory` failing with
+   * `The "path" argument must be of type string. Received undefined`.
+   * (`@anchor:tool-argument-normalization`)
+   */
+  static normalizeToolArguments(raw: unknown): Record<string, any> {
+    const WRAPPER_KEYS = ['arguments', 'args', 'input'];
+    let args: any = raw;
+    // Unwrap layers: a JSON string, or an object holding exactly one wrapper key.
+    for (let depth = 0; depth < 4; depth++) {
+      if (typeof args === 'string') {
+        const text = args.trim();
+        if (!text.startsWith('{') && !text.startsWith('[')) break;
+        try {
+          args = JSON.parse(text);
+          continue;
+        } catch {
           break;
         }
       }
-      calls.push({ id: `dsml_${iteration}_${idx++}`, name, arguments: args });
+      if (!args || typeof args !== 'object' || Array.isArray(args)) break;
+      const keys = Object.keys(args);
+      const wrapper = keys.find(k => WRAPPER_KEYS.includes(k));
+      if (!wrapper) break;
+      const inner = (args as any)[wrapper];
+      if (keys.length !== 1) break; // `arguments` is a real tool param here.
+      if (typeof inner !== 'string' && (typeof inner !== 'object' || inner === null)) break;
+      args = inner;
     }
-    return calls;
+    return args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, any>) : {};
   }
 
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
@@ -3919,21 +3954,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
             else args[pName] = pValue;
           }
           toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args });
-          // Unwrap double-encoded args produced by the DSML parser:
-    // {"arguments":"{\"pattern\":\"x\"}"}  ->  {pattern:"x"}
-    // Without this, tool handlers see undefined params and the downstream
-    // error-serialization path can throw on .replace(undefined).
-    if (args && typeof args === 'object' && typeof (args as any).arguments === 'string') {
-      try {
-        const unwrapped = JSON.parse((args as any).arguments);
-        if (unwrapped && typeof unwrapped === 'object' && !Array.isArray(unwrapped)) {
-          args = unwrapped as any;
-        }
-      } catch {
-        // Not valid JSON — keep the original args untouched.
-      }
-    }
-    this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
+          this.log(`Parsed DSML tool call: ${toolName}(${JSON.stringify(args)})`);
         } catch (e: any) {}
       }
     }
@@ -3975,6 +3996,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     const seen = new Set<string>();
     const deduped: LLMToolCall[] = [];
     for (const call of toolCalls) {
+      call.arguments = AgentBridge.normalizeToolArguments(call.arguments);
       let key: string;
       try {
         key = call.name + '|' + JSON.stringify(call.arguments ?? {});

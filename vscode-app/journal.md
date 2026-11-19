@@ -17,6 +17,29 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-19 — T21: a tool call reaches its handler as flat arguments
+- Outcome: every tool call is normalized before a handler sees it. Whether the
+  payload arrives as an object, a JSON string, or a single
+  `arguments`/`args`/`input` key holding either, `AgentBridge`
+  (`normalizeToolArguments`) flattens it to a plain object; non-object input
+  becomes `{}` instead of crashing the handler. Applied on the streamed chunk,
+  both non-streaming response paths, the text-parser output before dedupe,
+  `parseDSMLToolCalls()` and the assistant `tool_calls` history reconstruction,
+  so the wrapper is neither executed nor round-tripped into the next turn.
+- Root cause: `parseDSMLToolCalls()` unwrapped a wrapper key only when its value
+  was a non-array object, only Strategy 4 had an inline unwrap, and the
+  streamed/non-streaming provider paths had none — so
+  `{"arguments":"{\"path\":...}"}` reached `list_directory`, which failed every
+  attempt with `The "path" argument must be of type string. Received undefined`.
+  A live probe confirmed the proxy emits the correct
+  `function.arguments = "{\"path\":\"vscode-app/src\",\"recursive\":true}"`, so
+  the corruption was entirely inside the extension.
+- Key decision: one static normalizer with a bounded unwrap depth, called at
+  every boundary where a tool call becomes an execution candidate (and once
+  more for history), instead of patching each parser strategy separately.
+- Commit: a0f2818
+- Task: tasks/done/T21-streamed-tool-calls-reach-handlers-with-double-encoded-argum.md
+
 ## 2026-11-19 — T20: the settings JSON follows the provider profiles
 - Outcome: `.vscode/i2-vision-settings.json` is reconciled against
   `PROVIDER_PROFILES` when the settings store loads it (and after an external

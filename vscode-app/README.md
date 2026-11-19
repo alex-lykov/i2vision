@@ -426,6 +426,17 @@ Parameters:
 - context_lines: number (default: 10)
 ```
 
+### Argument shapes
+
+Tool arguments are normalized before a handler runs, whatever shape the
+provider or the text parser produced: a plain object, a JSON string, or a
+payload still wrapped in a single `arguments`/`args`/`input` key (as an object
+or as a JSON string) all arrive as a flat object with top-level parameters. A
+call that cannot be normalized executes with `{}` rather than crashing the
+handler, and the assistant `tool_calls` written back to history carry the same
+normalized JSON, so a double-encoded payload is not round-tripped into the next
+turn.
+
 ## Safety Features
 
 ### Path Validation

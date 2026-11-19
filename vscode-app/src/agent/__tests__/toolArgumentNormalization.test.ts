@@ -1,0 +1,115 @@
+/**
+ * Tool-call arguments must reach tool handlers as a plain object with
+ * top-level fields (`path`, `pattern`, `command`, ...).
+ *
+ * Providers and text parsers hand over different shapes: an object, a JSON
+ * string, or an object still wrapped in one `arguments`/`args`/`input` key
+ * whose value is itself a JSON string. The last shape made `list_directory`
+ * fail with `The "path" argument must be of type string. Received undefined`.
+ * (`@anchor:tool-argument-normalization`)
+ */
+
+jest.mock('vscode', () => {
+  const noop = () => undefined;
+  const recursive: any = new Proxy(function () {}, {
+    get: (_t, prop) => (prop === 'then' ? undefined : recursive),
+    apply: () => recursive,
+    construct: () => recursive,
+  });
+  return new Proxy(
+    {},
+    {
+      get: (_t, prop) => {
+        if (prop === 'workspace') {
+          return {
+            workspaceFolders: [],
+            getConfiguration: () => ({ get: (_k: string, d?: any) => d }),
+            onDidChangeWorkspaceFolders: () => ({ dispose: noop }),
+          };
+        }
+        if (prop === 'window') {
+          return { showErrorMessage: noop, showInformationMessage: noop };
+        }
+        if (prop === 'EventEmitter') {
+          return class {
+            event = () => ({ dispose: noop });
+            fire = noop;
+            dispose = noop;
+          };
+        }
+        return recursive;
+      },
+    },
+  );
+}, { virtual: true });
+
+jest.mock('../../vscode', () => require('vscode'), { virtual: true });
+
+import { AgentBridge } from '../AgentBridge';
+
+describe('AgentBridge.normalizeToolArguments', () => {
+  it('AC1: unwraps a double-encoded arguments string', () => {
+    const args = { arguments: '{"path":"vscode-app/src","recursive":true}' };
+    expect(AgentBridge.normalizeToolArguments(args)).toEqual({ path: 'vscode-app/src', recursive: true });
+  });
+
+  it('AC2: parses a bare JSON string', () => {
+    expect(AgentBridge.normalizeToolArguments('{"pattern":"search_files","path":"src"}'))
+      .toEqual({ pattern: 'search_files', path: 'src' });
+  });
+
+  it('AC3: leaves flat arguments untouched', () => {
+    const flat = { path: 'vscode-app/src', recursive: true };
+    expect(AgentBridge.normalizeToolArguments(flat)).toEqual(flat);
+  });
+
+  it('AC4: keeps a genuine `arguments` parameter when it is not the only key', () => {
+    const args = { arguments: 'payload', path: 'a.ts' };
+    expect(AgentBridge.normalizeToolArguments(args)).toEqual({ arguments: 'payload', path: 'a.ts' });
+  });
+
+  it('AC5: unwraps nested layers (string inside object inside string)', () => {
+    const wire = JSON.stringify({ arguments: JSON.stringify({ path: 'x', limit: 10 }) });
+    expect(AgentBridge.normalizeToolArguments(wire)).toEqual({ path: 'x', limit: 10 });
+  });
+
+  it('AC6: tolerates non-JSON, null and array input', () => {
+    expect(AgentBridge.normalizeToolArguments('C:\\tmp\\file.txt')).toEqual({});
+    expect(AgentBridge.normalizeToolArguments(undefined)).toEqual({});
+    expect(AgentBridge.normalizeToolArguments(null)).toEqual({});
+    expect(AgentBridge.normalizeToolArguments(['a'])).toEqual({});
+  });
+});
+
+describe('parseToolCallsFromText argument shapes', () => {
+  const bridge = Object.create(AgentBridge.prototype) as any;
+  bridge.log = () => undefined;
+
+  const parse = (text: string) => bridge.parseToolCallsFromText(text, 1);
+
+  it('AC7: DSML invoke with a JSON-string `arguments` param yields top-level fields', () => {
+    const text = '<｜｜DSML｜｜invoke name="list_directory">' +
+      '<｜｜DSML｜｜parameter name="arguments">{"path":"vscode-app/src","recursive":true}</｜｜DSML｜｜parameter>' +
+      '</｜｜DSML｜｜invoke>';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('list_directory');
+    expect(calls[0].arguments).toEqual({ path: 'vscode-app/src', recursive: true });
+  });
+
+  it('AC8: nested {"name","arguments"} JSON with a string payload is unwrapped', () => {
+    const text = '{"name":"search_files","arguments":"{\\"pattern\\":\\"foo\\",\\"path\\":\\"src\\"}"}';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].arguments).toEqual({ pattern: 'foo', path: 'src' });
+  });
+
+  it('AC9: DSML <invoke> whose only parameter is a JSON-string payload is unwrapped', () => {
+    const text = '<｜｜DSML｜｜invoke name="read_file">' +
+      '<｜｜DSML｜｜parameter name="args">{"path":"src/main.ts","limit":20}</｜｜DSML｜｜parameter>' +
+      '</｜｜DSML｜｜invoke>';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].arguments).toEqual({ path: 'src/main.ts', limit: 20 });
+  });
+});

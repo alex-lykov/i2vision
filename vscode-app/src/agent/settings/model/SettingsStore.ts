@@ -12,6 +12,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import {AgentSettings, DEFAULT_SETTINGS} from '../../AgentSettings';
+import {reconcileProviderSettings} from '../../../providers/ProviderProfile';
 
 export class SettingsStore {
   private settings: AgentSettings;
@@ -46,10 +47,33 @@ export class SettingsStore {
       if (fs.existsSync(this.settingsPath)) {
         const content = fs.readFileSync(this.settingsPath, 'utf-8');
         const user = JSON.parse(content);
-        this.settings = this.deepMerge(this.settings, user);
+        this.settings = this.reconcile(this.deepMerge(this.settings, user));
       }
     } catch (e: any) {
       console.error('SettingsStore load error:', e.message);
+    }
+  }
+
+  /**
+   * Align `providers.<id>` with what `PROVIDER_PROFILES` declares and persist
+   * the result. The settings JSON is the second place a provider's model is
+   * declared; without this a model id the profile retired (or an alias the
+   * proxy only still accepts as deprecated) survives in the file and in the
+   * Settings panel. (`@anchor:provider-settings-reconcile`)
+   */
+  private reconcile(settings: AgentSettings): AgentSettings {
+    try {
+      const result = reconcileProviderSettings(settings as unknown as Record<string, unknown>);
+      if (result.changedProviders.length === 0) {
+        return settings;
+      }
+      console.log(`Settings reconciled for: ${result.changedProviders.join(', ')}`);
+      this.settings = result.settings as unknown as AgentSettings;
+      this.save();
+      return this.settings;
+    } catch (e: any) {
+      console.error('SettingsStore reconcile error:', e.message);
+      return settings;
     }
   }
 
@@ -137,7 +161,7 @@ export class SettingsStore {
         const oldSettings = JSON.stringify(this.settings);
         
         // Deep merge with defaults to ensure structure is valid
-        this.settings = this.deepMerge({ ...DEFAULT_SETTINGS }, user);
+        this.settings = this.reconcile(this.deepMerge({ ...DEFAULT_SETTINGS }, user));
         
         // Only fire event if settings actually changed
         const newSettings = JSON.stringify(this.settings);

@@ -408,6 +408,133 @@ export function splitProviderModelId(modelId: string): { baseProvider: string; m
   return { baseProvider, model: model === 'default' ? '' : model };
 }
 
+/**
+ * One provider's settings block in `.vscode/i2-vision-settings.json`. Only the
+ * fields the reconciliation owns are typed; everything else is preserved.
+ */
+export interface ProviderSettingsBlock {
+  url?: { baseUrl?: string; [key: string]: unknown };
+  authentication?: Record<string, unknown>;
+  model?: {
+    model?: string;
+    temperature?: number;
+    contextLength?: number;
+    thinkingEnabled?: boolean;
+    searchEnabled?: boolean;
+    stream?: boolean;
+    [key: string]: unknown;
+  };
+  modelProfiles?: unknown;
+  rateLimiting?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ProviderSettingsReconcileResult {
+  /** Provider ids whose settings block was rewritten. */
+  changedProviders: string[];
+  /** New settings record; the same object when nothing changed. */
+  settings: Record<string, unknown>;
+}
+
+/**
+ * Map a stored model id onto what `profile` actually serves: a live id stays,
+ * a deprecated alias follows `staleModelAliases`, and anything else falls back
+ * to `defaultModel` when the profile declares a fixed list. An empty id takes
+ * the profile default. (`@anchor:provider-settings-reconcile`)
+ */
+export function reconcileModelId(profile: ProviderProfile, storedModelId: unknown): string {
+  const id = typeof storedModelId === 'string' ? storedModelId.trim() : '';
+  if (!id) return profile.defaultModel;
+  const alias = profile.staleModelAliases?.[id];
+  if (alias) return alias;
+  if (profile.models && profile.models.length > 0 && !profile.models.includes(id)) {
+    return profile.defaultModel;
+  }
+  return id;
+}
+
+/** `modelProfiles` is an array in the JSON but a JSON string in the panel. */
+export function parseModelProfiles(value: unknown): Array<{ id?: unknown; model?: unknown }> {
+  let raw = value;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(raw) ? raw : [];
+}
+
+export function serializeModelProfiles(profiles: Array<{ id?: unknown; model?: unknown }>): string {
+  return JSON.stringify(profiles);
+}
+
+/**
+ * Rewrite `providers.<id>` onto what its profile declares. This keeps the
+ * settings file, the Settings panel and the runtime naming the same model:
+ * the JSON is the second place a provider's model is declared and the agent's
+ * own stale-id repair only touches `.vision-ai/*-agent.yaml`.
+ * (`@anchor:provider-settings-reconcile`)
+ */
+export function reconcileProviderSettings(settings: Record<string, unknown>): ProviderSettingsReconcileResult {
+  const providers = settings?.providers as Record<string, ProviderSettingsBlock> | undefined;
+  if (!providers || typeof providers !== 'object') {
+    return { changedProviders: [], settings };
+  }
+
+  const nextProviders: Record<string, ProviderSettingsBlock> = {};
+  const changedProviders: string[] = [];
+
+  for (const [providerId, stored] of Object.entries(providers)) {
+    const profile = PROVIDER_PROFILES[providerId as ProviderId];
+    if (!profile || !stored || typeof stored !== 'object') {
+      nextProviders[providerId] = stored;
+      continue;
+    }
+
+    const before = JSON.stringify(stored);
+    const block: ProviderSettingsBlock = { ...stored };
+    const model = { ...(block.model ?? {}) };
+
+    model.model = reconcileModelId(profile, model.model);
+    if (model.temperature === undefined) model.temperature = profile.modelDefaults.temperature;
+    if (model.contextLength === undefined) model.contextLength = profile.maxContextLength;
+    if (model.thinkingEnabled === undefined) model.thinkingEnabled = false;
+    if (model.searchEnabled === undefined) model.searchEnabled = false;
+    if (model.stream === undefined) model.stream = profile.transport.streaming;
+    block.model = model;
+
+    // A `modelProfiles` entry must name a model this provider serves; keeping a
+    // stale alias there re-pins the picker to an id the profile retired.
+    if (block.modelProfiles !== undefined) {
+      const profiles = parseModelProfiles(block.modelProfiles);
+      let profilesChanged = false;
+      const fixed = profiles.map((entry) => {
+        const nextModel = reconcileModelId(profile, entry.model);
+        if (nextModel !== entry.model) profilesChanged = true;
+        return nextModel === entry.model ? entry : { ...entry, model: nextModel };
+      });
+      if (profilesChanged) {
+        block.modelProfiles = Array.isArray(block.modelProfiles)
+          ? fixed
+          : serializeModelProfiles(fixed);
+      }
+    }
+
+    if (JSON.stringify(block) !== before) changedProviders.push(providerId);
+    nextProviders[providerId] = block;
+  }
+
+  if (changedProviders.length === 0) {
+    return { changedProviders, settings };
+  }
+  return {
+    changedProviders,
+    settings: { ...settings, providers: { ...providers, ...nextProviders } },
+  };
+}
+
 export function mergeModelSettings(
   defaults: ProviderModelSettings,
   overrides: Partial<ProviderModelSettings> = {},

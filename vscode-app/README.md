@@ -307,6 +307,17 @@ defaults; it is never sent. The agent turn builds `FreeDeepSeekProvider`, not
 the generic HTTP shim, so the contract holds for UI picks and YAML configs
 alike.
 
+The same ids live in `.vscode/i2-vision-settings.json`
+(`providers.<id>.model.model`). That file is reconciled against
+`PROVIDER_PROFILES` every time the settings store loads it (and on an external
+edit): a stale alias follows `staleModelAliases`, an id the profile does not
+serve falls back to `defaultModel`, a stale id inside `modelProfiles` is
+migrated, and a missing model block is filled from the profile. Only the
+model block (plus `modelProfiles` when it names a retired id) is touched, and
+the file is written back only when something changed — so a hand-written
+`rateLimiting` block (the one setting `ProviderRateLimiter` actually applies
+to `free-deepseek`) and unknown providers are preserved verbatim.
+
 **Proxy (`provider: 3dllm`)** — sends a wire alias selected by the options:
 `deepseek-chat`, `deepseek-reasoner`, `deepseek-chat-search` /
 `deepseek-reasoner-search`, plus `deepseek-v3` and `deepseek-expert`. None of

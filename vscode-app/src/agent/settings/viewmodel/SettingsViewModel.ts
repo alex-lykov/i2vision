@@ -17,7 +17,7 @@ import {SettingSectionViewModel} from './SettingSectionViewModel';
 import {SettingItemViewModel} from './SettingItemViewModel';
 import type {ProviderRules} from '../model/ProviderRules';
 import type {ProviderRule} from '../model/ProviderRule';
-import {PROVIDER_PROFILES} from '../../../providers/ProviderProfile';
+import {PROVIDER_PROFILES, parseModelProfiles} from '../../../providers/ProviderProfile';
 
 export interface SettingsState {
   /** Provider ids offered by the UI, sorted. Derived from PROVIDER_PROFILES. */
@@ -203,9 +203,6 @@ export class SettingsViewModel {
    */
   private patchModelEnumFromProfiles(settings: Record<string, unknown>): void {
     const providers = (settings as any)?.providers;
-    if (!providers || typeof providers !== 'object') {
-      return;
-    }
 
     // Walk through all descriptors and update model enums
     for (const section of this.schema.sections) {
@@ -215,25 +212,39 @@ export class SettingsViewModel {
           const match = descriptor.key.match(/^providers\.([^.]+)\.model\.model$/);
           if (match) {
             const providerId = match[1];
-            const providerConfig = (providers as any)[providerId];
-            
-            // Check if provider has modelProfiles array
-            if (providerConfig?.modelProfiles && Array.isArray(providerConfig.modelProfiles)) {
-              // Extract unique model IDs from profiles
-              const modelIds = new Set<string>();
-              for (const profile of providerConfig.modelProfiles) {
-                if (profile.model && typeof profile.model === 'string') {
-                  modelIds.add(profile.model);
-                }
+            const providerConfig = providers && typeof providers === 'object' ? (providers as any)[providerId] : undefined;
+
+            // Start from what the profile serves; the patch runs again on
+            // every reload, so it must not append to a previous result.
+            const profile = PROVIDER_PROFILES[providerId as keyof typeof PROVIDER_PROFILES];
+            descriptor.enumValues = profile?.models?.length
+              ? profile.models.map((m: string) => ({ value: m, label: m }))
+              : descriptor.enumValues;
+
+            // `modelProfiles` is an array in the JSON and a JSON string in the
+            // panel; both feed the enum. (`@anchor:provider-settings-reconcile`)
+            const modelIds = new Set<string>();
+            for (const profileEntry of parseModelProfiles(providerConfig?.modelProfiles)) {
+              if (profileEntry.model && typeof profileEntry.model === 'string') {
+                modelIds.add(profileEntry.model);
               }
-              
-              // Update enum values if we found any models
-              if (modelIds.size > 0) {
-                descriptor.enumValues = Array.from(modelIds).map((m: string) => ({
-                  value: m,
-                  label: m
-                }));
-              }
+            }
+
+            // Update enum values if we found any models
+            if (modelIds.size > 0) {
+              descriptor.enumValues = Array.from(modelIds).map((m: string) => ({
+                value: m,
+                label: m
+              }));
+            }
+
+            // The select must be able to show the stored model even when the
+            // profile no longer offers it, otherwise the pane shows the first
+            // option while the value still names another id.
+            const storedValue = providerConfig?.model?.model;
+            if (typeof storedValue === 'string' && storedValue && descriptor.enumValues
+              && !descriptor.enumValues.some((option: any) => option.value === storedValue)) {
+              descriptor.enumValues = [...descriptor.enumValues, { value: storedValue, label: `${storedValue} (not served)` }];
             }
           }
         }
@@ -249,7 +260,11 @@ export class SettingsViewModel {
   private reloadFromStore(): void {
     const updatedValues = this.store.getAll();
     const flatValues = flatten(updatedValues as unknown as Record<string, unknown>);
-    
+
+    // The model enum follows `modelProfiles`, so it is rebuilt from the new
+    // values before the items are refreshed. (`@anchor:provider-settings-reconcile`)
+    this.patchModelEnumFromProfiles(updatedValues as unknown as Record<string, unknown>);
+
     // Update each setting item with new value from store
     for (const [key, value] of Object.entries(flatValues)) {
       const item = this.findItem(key);

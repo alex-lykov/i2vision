@@ -17,6 +17,31 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-19 — T20: the settings JSON follows the provider profiles
+- Outcome: `.vscode/i2-vision-settings.json` is reconciled against
+  `PROVIDER_PROFILES` when the settings store loads it (and after an external
+  edit). A stored `providers.<id>.model.model` follows `staleModelAliases`,
+  falls back to `defaultModel` when the profile does not serve it, a stale id
+  inside `modelProfiles` is migrated (array or JSON string), and a missing
+  model block is filled from the profile. Only the model block and a stale
+  `modelProfiles` change; unknown providers, the `rateLimiting` block and every
+  other user field are preserved, and the file is rewritten only when
+  something actually changed. The panel's model `<select>` now reads
+  `modelProfiles` given as a JSON string and keeps the stored id selectable.
+- Root cause: the JSON is the second place a provider's model is declared, and
+  no code ever wrote back to it — the stale-id repair in `LocalAgentProvider`
+  only rewrites `.vision-ai/*-agent.yaml`. After T19 the workspace file still
+  pinned `free-deepseek` to `deepseek-chat`, an id the proxy now accepts only
+  as a deprecated alias, so the panel and the runtime disagreed with the
+  profile.
+- Key decision: reconciliation is a pure function beside the profiles
+  (`reconcileProviderSettings`) and the store is its only caller, so the UI,
+  the JSON and the runtime all derive from one inventory. `rateLimiting` is
+  explicitly out of scope: `free-deepseek` is the only provider whose
+  rate-limit values have a live effect (`ProviderRateLimiter`).
+- Commit: pending
+- Task: tasks/T20-align-provider-settings-json-with-the-provider-profiles.md
+
 ## 2026-11-19 — T19: free-deepseek is one model again, options stay options
 - Outcome: the Model selector for `free-deepseek` lists exactly
   `deepseek-v4.1-flash`; `FreeDeepSeekProvider` sends that id unchanged with

@@ -11,8 +11,8 @@ docs:
 tags:
   - "@task:T18"
 created: 2026-11-19
-commits: []              # append SHAs at close
-# closed: YYYY-MM-DD     # uncomment when status: done
+commits: [bee1deb]       # append SHAs at close
+closed: 2026-11-19
 ---
 
 ## Goal

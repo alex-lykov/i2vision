@@ -60,6 +60,14 @@ export interface AgentSessionState {
   /** Last known token usage for context meter restoration */
   lastTokenUsage?: { prompt: number; completion: number; total: number };
 
+  /**
+   * Provider session exists for this conversation and now holds the earlier
+   * turns, so the next turn may send only the new input and let the session
+   * continue. Absent field = unknown (older saved conversations): history is
+   * still injected so no reply is lost.
+   */
+  promptCompacted?: boolean;
+
   /** Serialized SessionManager state for restoration */
   sessionManagerState?: object;
 }

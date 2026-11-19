@@ -309,6 +309,11 @@ export class LLMAdapter {
   private static readonly CONTEXT_BLOCK_BEGIN = '<!-- i2vision:project-context:begin -->';
   private static readonly CONTEXT_BLOCK_END = '<!-- i2vision:project-context:end -->';
 
+  /** True when the stable prompt parts are already in the session cache. */
+  promptPartsCached(): boolean {
+    return this._systemPromptInjected || this._injectedParts.size > 0;
+  }
+
   /** Reset injection flags – called when a fresh conversation starts */
   resetPromptInjectionFlags(): void {
     this._systemPromptInjected = false;
@@ -456,7 +461,10 @@ export class LLMAdapter {
       coreRules,
       state: config.state,
       useSystemPrompt: true,
-      isFirstMessage: messages.length <= 1,
+      // A fresh conversation (no history) is the first message. A continuation
+      // that sends no history is not a first message either — only one user
+      // turn travels, but the session already contains the earlier ones.
+      isFirstMessage: messages.length <= 1 && this._injectedParts.size === 0,
       toolSetChanged: tools.length > 0,
       domainChanged: false,
       hasError: false,
@@ -496,7 +504,7 @@ export class LLMAdapter {
       this.diag.log(`prepareMessages: systemInjected=${this._systemPromptInjected}, toolProtoInjected=${this._toolProtocolInjected}, state=${config.state || 'none'}, injectedParts=[${Array.from(this._injectedParts).join(',')}]`);
       // Debug: log current message roles for visibility
       this.diag.log(`prepareMessages: current roles = ${trimmedMessages.map((m: LLMMessage)=>m.role).join(',')}`);
-      this.diag.log(`prepareMessages: projectContext=${projectContext ? projectContext.substring(0, 80) + '...' : 'undefined'}, isFirstMessage=${messages.length <= 1}, contextText=${contextText ? contextText.substring(0, 80) + '...' : 'undefined'}, stateGuidance=${stateGuidanceText ? stateGuidanceText.substring(0, 60) + '...' : 'none'}, includedParts=[${assembled.includedParts.join(',')}]`);
+      this.diag.log(`prepareMessages: projectContext=${projectContext ? projectContext.substring(0, 80) + '...' : 'undefined'}, isFirstMessage=${ctx.isFirstMessage}, contextText=${contextText ? contextText.substring(0, 80) + '...' : 'undefined'}, stateGuidance=${stateGuidanceText ? stateGuidanceText.substring(0, 60) + '...' : 'none'}, includedParts=[${assembled.includedParts.join(',')}]`);
     }
 
     // Inject system-level parts (core-rules, tool-rules) — stable/session cache, once
@@ -580,7 +588,20 @@ export class LLMAdapter {
     // Compacting on every call destroys intermediate turns (11→3 messages).
     const MSG_COMPACT_THRESHOLD = 16;
     if (trimmedMessages.length > MSG_COMPACT_THRESHOLD) {
-      return this.compactToolTurnMessages(trimmedMessages);
+      const compacted = this.compactToolTurnMessages(trimmedMessages);
+      if (compacted === trimmedMessages) {
+        // No tool result in play, so tool-turn compaction has nothing to do.
+        // A long plain conversation still has to shed its oldest turns, but
+        // each surviving answer must keep its own question: a truncated
+        // conversation whose first message names an old request is exactly
+        // what made the model re-answer that request.
+        const system = trimmedMessages.find(m => m.role === 'system');
+        const body = trimmedMessages.filter(m => m.role !== 'system');
+        const keep = body.slice(-MSG_COMPACT_THRESHOLD);
+        while (keep.length > 1 && keep[0].role !== 'user') keep.shift();
+        return system ? [system, ...keep] : keep;
+      }
+      return compacted;
     }
     return trimmedMessages;
   }

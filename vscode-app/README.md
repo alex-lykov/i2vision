@@ -171,6 +171,31 @@ So a new chat session always re-reads `AGENTS.md` / `.i2vision/goal.md` from
 disk: edits made while the extension host was running are visible without a
 restart. `_fileReadCache` and `_searchCache` are cleared at the same points.
 
+### Conversation continuity
+
+A follow-up message ("go on") is answered against the newest question. Two
+rules keep the model's context honest:
+
+- **Every answer travels with its question.** When a turn rebuilds the chat
+  history (`AgentBridge.assembleHistory`), every assistant reply is carried —
+  a text-only answer included. Only an assistant message with no text at all is
+  dropped, and a run of earlier tool rounds collapses into one assistant turn
+  listing the tool calls and their results, so the model still sees what it did
+  without replaying the whole tool transcript. User turns merge only when
+  nothing separates them.
+- **The session carries the earlier turns.** Once a conversation's first call
+  was sent with its history, the bridge records `promptCompacted` and later
+  turns send only the new input, leaving the earlier turns in the provider
+  session (`History not injected: provider session already holds N earlier
+  turn(s)`). The flag is persisted with the session state and reset by a fresh
+  conversation, by **New Chat**, or by an explicit fresh-session request.
+
+If a continuation carries no system message while the stable prompt parts are
+already cached, the cache is reset so the system prompt travels with that call.
+A long conversation with no tool results at all is trimmed to its newest turns
+and always starts on a user turn, so a truncated context can never open with a
+question the model already answered.
+
 ## Configuration
 
 Agents are configured in `.vscode/i2vision/agents/*.yaml`. You can customize:

@@ -17,6 +17,28 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-19 — T18: a follow-up turn carries the replies it already gave
+- Outcome: the history pass (`AgentBridge.assembleHistory`) keeps every answer
+  next to its question — only an assistant message with no text is dropped, and
+  earlier tool rounds collapse into one assistant turn. Once a conversation's
+  first call carried its history, `promptCompacted` makes later turns send only
+  the new input (`History not injected: provider session already holds N earlier
+  turn(s)`); a fresh conversation resets it. A continuation carrying no system
+  message resets the cached prompt parts, and a tool-less conversation longer
+  than 16 messages is trimmed to its newest turns starting on a user turn.
+- Root cause: the history pass skipped every assistant message without tool
+  calls, so a text-only session reached the model as nothing but user prompts;
+  "go on" was appended after the stale request text, the model re-planned that
+  request on every turn and spent its 10-iteration budget without a tool call.
+- Key decision: the provider session, not the message array, is what carries
+  earlier turns once the conversation is established — replaying history into a
+  session that already holds it pairs every answer with a second copy of itself.
+- Verification: `tsc --noEmit` exit 0; `npm run compile` green; jest
+  `historyContinuation` 7/7, `selectedModelRouting` + `toolMessageOrder` +
+  `searchRequestComposition` 37/37; `sync:check` ok.
+- Commit: see `commits:` in the task file
+- Task: tasks/done/T18-a-follow-up-turn-carries-the-replies-it-already-gave.md
+
 ## 2026-11-18 — T17: thinking, web search and streaming are real switches
 - Outcome: `Providers → <provider> → Model` shows **Thinking**, **Enable Web
   Search** and **Enable Streaming** for every provider (`providers.<id>.model.

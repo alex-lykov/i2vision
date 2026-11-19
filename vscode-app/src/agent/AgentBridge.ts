@@ -227,6 +227,12 @@ export class AgentBridge {
 
   // Session state - persists across agent recreation
   private _sessionState?: AgentSessionState;
+  /**
+   * True once this conversation's provider session was created with the
+   * compacted prompt. Later turns then send only the new input instead of
+   * replaying the whole chat history, and the session keeps the earlier turns.
+   */
+  private _promptCompacted = false;
   private _searchCache: Map<string, { results: any[], timestamp: number }> = new Map();
   private static readonly SEARCH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -287,6 +293,67 @@ export class AgentBridge {
     const t = (input || '').trim().toLowerCase().replace(/[.!?…]+$/, '');
     if (t.length === 0) return true;
     return /^(go on|go ahead|continue|keep going|proceed|next|дальше|продолжай(те)?|давай|ок|ok|okay|yes|так)$/.test(t);
+  }
+
+  /**
+   * Turn a saved chat history into the messages a continuation call carries.
+   *
+   * Every assistant reply stays next to the question it answered; only an
+   * assistant message with no text at all is dropped, and a run of earlier
+   * tool rounds collapses into one assistant turn so the model still sees
+   * what it did without replaying the whole tool transcript.
+   */
+  static assembleHistory(history: ChatMessage[]): { messages: LLMMessage[]; toolRounds: number; skippedAssistants: number } {
+    const messages: LLMMessage[] = [];
+    let lastRole: string | null = null;
+    let skippedAssistants = 0;
+    let toolRounds = 0;
+    let previousToolRound = false;
+    for (const msg of history) {
+      if (msg.role === 'assistant') {
+        const toolCalls = msg.toolCalls ?? [];
+        if (toolCalls.length === 0) {
+          previousToolRound = false;
+          if (!msg.content || !msg.content.trim()) {
+            skippedAssistants++;
+            continue;
+          }
+          messages.push({ role: 'assistant', content: msg.content });
+          lastRole = 'assistant';
+          continue;
+        }
+        const lines = toolCalls.map(tc => {
+          const args = tc.args ? JSON.stringify(tc.args) : '';
+          const result = tc.result !== undefined ? ` -> ${String(tc.result).slice(0, 200)}` : '';
+          return `- ${tc.toolName}(${args.slice(0, 200)})${result}`;
+        });
+        const summary = [msg.content?.trim() || '', 'Tool calls:', ...lines].filter(Boolean).join('\n');
+        const prev = messages[messages.length - 1];
+        if (previousToolRound && prev && prev.role === 'assistant') {
+          prev.content = `${prev.content}\n${summary}`;
+          toolRounds++;
+          continue;
+        }
+        messages.push({ role: 'assistant', content: summary });
+        lastRole = 'assistant';
+        previousToolRound = true;
+        toolRounds++;
+        continue;
+      }
+      previousToolRound = false;
+      // Consecutive user messages confuse the model, so they merge — but only
+      // when nothing separates them; an answer in between keeps them apart.
+      if (msg.role === 'user' && lastRole === 'user') {
+        const prev = messages[messages.length - 1];
+        if (prev) {
+          prev.content = `${prev.content}\n${msg.content}`;
+        }
+        continue;
+      }
+      messages.push({ role: msg.role, content: msg.content });
+      lastRole = msg.role;
+    }
+    return { messages, toolRounds, skippedAssistants };
   }
   
   // Pre-flight check for server start commands
@@ -731,6 +798,11 @@ export class AgentBridge {
     }
     
     this._sessionState = sessionState;
+    // `undefined` (older saved conversation) means unknown, not false: history
+    // stays injected so no earlier answer is lost.
+    if (sessionState.promptCompacted !== undefined) {
+      this._promptCompacted = sessionState.promptCompacted;
+    }
     this.log('Restoring session state...');
     
     // Restore visited paths
@@ -818,6 +890,7 @@ export class AgentBridge {
       lastTokenUsage: this._lastTokenUsage,
       proxySession: this.sessionManager?.getSessionState() ?? undefined,
       sessionManagerState: this.sessionManager?.serialize() ?? undefined,
+      promptCompacted: this._promptCompacted,
     };
   }
 
@@ -1153,6 +1226,7 @@ export class AgentBridge {
       this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff
       this._rateLimitRetries = 0; // Reset rate limit retry counter
       this._llmCallCount = 0; // Reset LLM call counter
+      this._promptCompacted = false; // Fresh session holds no earlier turns
       this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
       this.llmAdapter.lastKnownMessageCount = 0;
       this.llmAdapter.lastKnownMessageChars = 0;
@@ -1209,37 +1283,38 @@ export class AgentBridge {
       this.log('System prompt skipped (continuing existing conversation)');
     }
 
-    // Inject conversation history if provided
-    if (history && history.length > 0) {
+    // Inject conversation history if provided.
+    // Assistant replies must survive this pass: dropping every text-only
+    // assistant turn left the model with only its user prompts, so a follow-up
+    // ("go on") was answered as if the earlier request had never been replied
+    // to. Tool-call rounds are kept as one compact assistant turn so the model
+    // still sees what it did without replaying the whole tool transcript.
+    // Skipped once the provider session already holds these turns: replaying
+    // them would pair the same earlier answer with a second copy of it.
+    //
+    const skipHistory = this._promptCompacted;
+    if (skipHistory && history && history.length > 0) {
+      this.log(`History not injected: provider session already holds ${history.length} earlier turn(s)`);
+    }
+    if (!skipHistory && history && history.length > 0) {
       this.log(`Injecting ${history.length} historical messages into LLM context`);
-      let lastRole: string | null = null;
-      for (const msg of history) {
-        // Skip text-only assistant messages that had no tool calls.
-        // These teach the model to output prose instead of JSON tool calls.
-        if (msg.role === 'assistant' && (!msg.toolCalls || msg.toolCalls.length === 0)) {
-          this.log(`  Skipped text-only assistant message (${msg.content.length} chars) - no tool calls`);
-          continue;
-        }
-        // Avoid consecutive user messages which confuse the model.
-        if (msg.role === 'user' && lastRole === 'user') {
-          // Merge with the previous user message.
-          const prev = messages[messages.length - 1];
-          if (prev) {
-            prev.content = `${prev.content}\n${msg.content}`;
-          }
-          // Do not update lastRole (still user).
-          continue;
-        }
-        messages.push({
-          role: msg.role,
-          content: msg.content
-        });
-        lastRole = msg.role;
-      }
+      const assembled = AgentBridge.assembleHistory(history);
+      messages.push(...assembled.messages);
+      this.log(`  History injected: ${assembled.messages.length} message(s), ${assembled.toolRounds} tool round(s), ${assembled.skippedAssistants} empty assistant message(s) dropped`);
     }
 
     // Add current user input
     messages.push({ role: 'user', content: userInput });
+
+    // LLMAdapter sends the stable prompt parts only on a cold cache. When they
+    // are already cached but no system message reached the provider (session
+    // continued, history skipped), reset so the prompt travels with this call.
+    if (!isFreshConversation && !messages.some(m => m.role === 'system') && this.llmAdapter.promptPartsCached()) {
+      this.log('System prompt absent from continuation - resetting injection cache');
+      this.llmAdapter.resetPromptInjectionFlags();
+    }
+    // The provider session now holds every earlier turn of this conversation.
+    this._promptCompacted = true;
 
     // Store original user input for potential misbehavior rebuild.
     // `_sessionTask` keeps the first substantive instruction of the turn: a

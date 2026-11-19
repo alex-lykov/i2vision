@@ -89,9 +89,9 @@ The extension supports multiple LLM providers:
 
 - **Ollama** - Local LLM inference (default)
 - **DeepSeek** - DeepSeek AI API
-- **FreeDeepSeek** - Proxy-hosted DeepSeek: one logical model (`deepseek-v4.1-flash`) with per-request thinking/search options mapped to proxy aliases
+- **FreeDeepSeek** - Proxy-hosted DeepSeek: one logical model (`deepseek-v4.1-flash`) with per-request thinking/search options
 - **Mistral** - Mistral AI API
-- **3D LLM** - 3D LLM proxy with session management
+- **3D LLM** - 3D LLM proxy (alias scheme) with session management
 
 Each provider can have custom rules configured via the provider rules system.
 

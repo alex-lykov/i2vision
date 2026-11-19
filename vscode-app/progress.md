@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T19 | Restore the single-model contract for the free-deepseek provider | 2026-11-19 | tasks/done/T19-restore-the-single-model-contract-for-the-free-deepseek-prov.md |
 | T18 | A follow-up turn carries the replies it already gave | 2026-11-19 | tasks/done/T18-a-follow-up-turn-carries-the-replies-it-already-gave.md |
 | T17 | Thinking / web-search / stream switches per provider and per model profile | 2026-11-18 | tasks/done/T17-expose-thinking-web-search-and-stream-toggles-for-the-openai.md |
 | T16 | Settings two-pane category navigation with provider-scoped options | 2026-11-17 | tasks/done/T16-settings-two-pane-category-navigation-with-provider-scoped-o.md |
@@ -57,6 +58,7 @@ gantt
     T16 settings panes  :done, 2026-11-17, 1d
     T17 request switches :done, 2026-11-18, 1d
     T18 continuation     :done, 2026-11-19, 1d
+    T19 free-deepseek one model :done, 2026-11-19, 1d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

@@ -1,60 +1,49 @@
 /*
  * Tests for the FreeDeepSeek provider's wire-model + options contract.
  *
- * The proxy does NOT serve the logical model name (`deepseek-v4.1-flash`):
- * it answers `400 invalid_model` with its own id list. So the wire contract
- * is a served base id plus request options, and the id changes ONLY for the
- * `expert` tier (the proxy serves that family as `deepseek-v4-pro`):
- *
- *   body = { model: 'deepseek-chat', thinking, search, mode: 'flash', ... }
- *
- * Thinking / search toggles must never select a `*-search` / `deepseek-reasoner`
- * wire id here — that is the 3dllm scheme. (`@anchor:free-deepseek-real-model`)
+ * Since the Sep-2026 DeepSeek Web unification the proxy serves ONE model,
+ * `deepseek-v4.1-flash`, and thinking / web search are request options
+ * (`thinking_enabled` / `search_enabled`). No toggle may select another model
+ * id, and no legacy proxy id (`deepseek-chat`, `deepseek-reasoner`, `*-search`,
+ * `deepseek-v4-pro`) may reach the wire — that alias axis is the `3dllm`
+ * scheme. (`@anchor:free-deepseek-real-model`)
  */
 
 import {
   resolveProxyAlias,
-  resolveFreeDeepSeekMode,
-  isFreeDeepSeekLogicalModel,
   FreeDeepSeekProvider,
   FREE_DEEPSEEK_REAL_MODEL,
-  FREE_DEEPSEEK_WIRE_MODEL,
-  FREE_DEEPSEEK_EXPERT_WIRE_MODEL,
 } from '../FreeDeepSeekProvider';
 
-describe('resolveProxyAlias - only proxy-served ids reach the wire', () => {
-  it('never returns the logical model name the proxy rejects', () => {
-    expect(isFreeDeepSeekLogicalModel(FREE_DEEPSEEK_REAL_MODEL)).toBe(true);
-    expect(resolveProxyAlias(FREE_DEEPSEEK_REAL_MODEL)).not.toBe(FREE_DEEPSEEK_REAL_MODEL);
-  });
+/** Proxy ids of the 3dllm alias scheme; none may be sent by this provider. */
+const PROXY_ALIAS_IDS = [
+  'deepseek-chat',
+  'deepseek-v3',
+  'deepseek-default',
+  'deepseek-reasoner',
+  'deepseek-r1',
+  'deepseek-chat-search',
+  'deepseek-default-search',
+  'deepseek-reasoner-search',
+  'deepseek-r1-search',
+  'deepseek-expert',
+  'deepseek-expert-search',
+  'deepseek-v4-pro',
+];
 
-  it('resolves the Flash tier to the base id the proxy serves', () => {
-    for (const id of [FREE_DEEPSEEK_REAL_MODEL, 'deepseek-chat', 'deepseek-reasoner-search', '']) {
-      expect(resolveProxyAlias(id)).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+describe('resolveProxyAlias - one logical model', () => {
+  it('resolves every input id to the single exposed model', () => {
+    for (const id of [FREE_DEEPSEEK_REAL_MODEL, ...PROXY_ALIAS_IDS, 'deepseek-v4-flash', '']) {
+      expect(resolveProxyAlias(id)).toBe(FREE_DEEPSEEK_REAL_MODEL);
     }
   });
 
-  it('resolves the Expert tier to its own served id', () => {
-    expect(resolveProxyAlias('deepseek-v4-pro', 'expert')).toBe(FREE_DEEPSEEK_EXPERT_WIRE_MODEL);
-    expect(resolveProxyAlias(FREE_DEEPSEEK_REAL_MODEL, 'expert')).toBe(FREE_DEEPSEEK_EXPERT_WIRE_MODEL);
+  it('never picks an id from the proxy alias scheme', () => {
+    expect(PROXY_ALIAS_IDS).not.toContain(FREE_DEEPSEEK_REAL_MODEL);
   });
 });
 
-describe('resolveFreeDeepSeekMode', () => {
-  it('reads the tier from the logical id before any option is applied', () => {
-    expect(resolveFreeDeepSeekMode(FREE_DEEPSEEK_REAL_MODEL)).toBe('flash');
-    expect(resolveFreeDeepSeekMode('deepseek-v4-flash')).toBe('flash');
-    expect(resolveFreeDeepSeekMode('deepseek-v4-pro')).toBe('expert');
-    expect(resolveFreeDeepSeekMode('deepseek-expert')).toBe('expert');
-    // A thinking / search id is still the Flash family.
-    expect(resolveFreeDeepSeekMode('deepseek-reasoner-search')).toBe('flash');
-    expect(resolveFreeDeepSeekMode('deepseek-r1-search')).toBe('flash');
-    expect(resolveFreeDeepSeekMode('deepseek-chat-search')).toBe('flash');
-    expect(resolveFreeDeepSeekMode('')).toBeUndefined();
-  });
-});
-
-describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
+describe('FreeDeepSeekProvider.callAPI - options reach the wire, the id does not move', () => {
   let fetchSpy: jest.SpyInstance;
 
   const okResponse = () => ({
@@ -84,7 +73,7 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     return typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   };
 
-  it('sends a served base id with search enabled as an option', async () => {
+  it('AC2/AC3: sends the single model id with search as an option', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
     await provider.callAPI({
@@ -94,14 +83,15 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     } as any);
 
     const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+    expect(body.model).toBe(FREE_DEEPSEEK_REAL_MODEL);
     expect(body.search).toBe(true);
     expect(body.search_enabled).toBe(true);
     expect(body.options.search).toBe(true);
-    expect(body.mode).toBe('flash');
+    expect(body.mode).toBeUndefined();
+    expect(body.options.mode).toBeUndefined();
   });
 
-  it('honors the search_enabled alias field', async () => {
+  it('AC3: honors the search_enabled alias field', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
     await provider.callAPI({
@@ -111,11 +101,11 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     } as any);
 
     const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+    expect(body.model).toBe(FREE_DEEPSEEK_REAL_MODEL);
     expect(body.search).toBe(true);
   });
 
-  it('sends thinking as an option without switching to a reasoner id', async () => {
+  it('AC3: sends thinking as an option on the same id', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
     await provider.callAPI({
@@ -125,13 +115,13 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     } as any);
 
     const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+    expect(body.model).toBe(FREE_DEEPSEEK_REAL_MODEL);
     expect(body.thinking).toBe(true);
     expect(body.thinking_enabled).toBe(true);
     expect(body.search).toBe(false);
   });
 
-  it('keeps the same wire id with both toggles off', async () => {
+  it('keeps the same id with both toggles off', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
     await provider.callAPI({
@@ -142,12 +132,12 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     } as any);
 
     const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+    expect(body.model).toBe(FREE_DEEPSEEK_REAL_MODEL);
     expect(body.thinking).toBe(false);
     expect(body.search).toBe(false);
   });
 
-  it('derives options from a proxy id but still sends the base id', async () => {
+  it('AC4: a stored legacy id seeds the options but is never sent', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
     await provider.callAPI({
@@ -156,46 +146,25 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire', () => {
     } as any);
 
     const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_WIRE_MODEL);
+    expect(body.model).toBe(FREE_DEEPSEEK_REAL_MODEL);
     expect(body.thinking).toBe(true);
     expect(body.search).toBe(true);
   });
 
-  it('sends the Expert wire id when the selected model is deepseek-v4-pro', async () => {
+  it('AC2: never puts a proxy alias id on the wire', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 
-    await provider.callAPI({
-      model: 'deepseek-v4-pro',
-      messages: [{ role: 'user', content: 'hello' }],
-      thinking: true,
-    } as any);
-
-    const body = sentBody();
-    expect(body.model).toBe(FREE_DEEPSEEK_EXPERT_WIRE_MODEL);
-    expect(body.mode).toBe('expert');
-    expect(body.options.mode).toBe('expert');
-  });
-
-  it('never sends a model id outside the proxy id list', async () => {
-    const served = new Set([
-      FREE_DEEPSEEK_WIRE_MODEL,
-      FREE_DEEPSEEK_EXPERT_WIRE_MODEL,
-    ]);
-    const provider = new FreeDeepSeekProvider('http://localhost:9999');
-
-    for (const [model, thinking, search] of [
-      [FREE_DEEPSEEK_REAL_MODEL, true, true],
-      [FREE_DEEPSEEK_REAL_MODEL, false, true],
-      ['deepseek-v4-pro', true, true],
-    ] as Array<[string, boolean, boolean]>) {
-      fetchSpy.mockClear();
-      await provider.callAPI({
-        model,
-        messages: [{ role: 'user', content: 'hello' }],
-        thinking,
-        search,
-      } as any);
-      expect(served.has(sentBody().model)).toBe(true);
+    for (const id of [...PROXY_ALIAS_IDS, 'deepseek-v4.1-flash']) {
+      for (const [thinking, search] of [[false, false], [true, false], [false, true], [true, true]] as Array<[boolean, boolean]>) {
+        fetchSpy.mockClear();
+        await provider.callAPI({
+          model: id,
+          messages: [{ role: 'user', content: 'hello' }],
+          thinking,
+          search,
+        } as any);
+        expect(sentBody().model).toBe(FREE_DEEPSEEK_REAL_MODEL);
+      }
     }
   });
 });

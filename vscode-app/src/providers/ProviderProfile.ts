@@ -238,13 +238,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     pricing: { inputPer1k: 0.0003, outputPer1k: 0.0012 },
     // Migrate only names that the OFFICIAL API retired or that were invented
     // for it. The proxy scheme's own ids (`deepseek-chat`, `deepseek-reasoner`,
-    // `*-search`, `deepseek-v3`, `deepseek-expert`) belong to the
-    // `free-deepseek` provider — rewriting them here would corrupt a
-    // free-deepseek config. (`@anchor:proxy-scheme-boundary`)
+    // `*-search`, `deepseek-v3`, `deepseek-expert`, `deepseek-v4-pro`) belong
+    // to the `free-deepseek`/`3dllm` providers — rewriting them here would
+    // corrupt those configs. (`@anchor:proxy-scheme-boundary`)
     staleModelAliases: {
       'deepseek-v4-flash': 'deepseek-flash',
       'deepseek-v4-flash-vision-exp': 'deepseek-flash',
-      'deepseek-v4.1-flash': 'deepseek-flash',
       'deepseek-vision': 'deepseek-flash',
     },
     modelDefaults: { temperature: 1, maxTokens: 8192, topP: 1 },
@@ -254,15 +253,15 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   'free-deepseek': {
     id: 'free-deepseek',
-    // The proxy serves ONE id family, not the logical model name: a request
-    // naming the logical model answers `400 invalid_model`. Both picker
-    // entries are the DeepSeek-V4.1-Flash tiers of that family; thinking /
-    // search are request options, NOT model ids. `deepseek-v4-pro` is the
-    // only id the proxy serves for the Web "Expert" tier — the older
-    // `deepseek-v4.1-flash` / `deepseek-v4-flash` names stay accepted on input
-    // and resolve to the Flash entry. (`@anchor:free-deepseek-real-model`)
-    defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-v4-pro'],
+    // ONE logical model, not a list of proxy aliases: since the Sep-2026 web
+    // unification the proxy serves the single `deepseek-v4.1-flash` model and
+    // takes thinking / web search as request options (`thinking_enabled` /
+    // `search_enabled`), NOT model ids. Listing proxy ids here re-introduced
+    // the 3dllm alias axis ("chat" / "pro") in the picker.
+    // (`@anchor:free-deepseek-single-model`)
+    // (`@anchor:free-deepseek-real-model`)
+    defaultModel: 'deepseek-v4.1-flash',
+    models: ['deepseek-v4.1-flash'],
     supportsThinking: true,
     supportsSearch: true,
     // The proxy executes the search and emits `sources`. (`@anchor:search-capability`)
@@ -278,13 +277,25 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       chatEndpoint: '/v1/chat/completions',
       healthEndpoint: '/v1/models',
     },
-    // Only retired spellings are rewritten; every proxy id is a real entry in
-    // `models` and must survive a config load unchanged.
+    // Every former proxy id (the 3dllm alias axis and the retired Expert tier)
+    // is migrated to the single logical model on load: thinking / search are
+    // options of that model, so keeping an alias would only rename the model.
     // (`@anchor:free-deepseek-real-model`)
     staleModelAliases: {
-      'deepseek-v4.1-flash': 'deepseek-chat',
-      'deepseek-v4-flash': 'deepseek-chat',
-      'deepseek-coder': 'deepseek-chat',
+      'deepseek-chat': 'deepseek-v4.1-flash',
+      'deepseek-v3': 'deepseek-v4.1-flash',
+      'deepseek-default': 'deepseek-v4.1-flash',
+      'deepseek-reasoner': 'deepseek-v4.1-flash',
+      'deepseek-r1': 'deepseek-v4.1-flash',
+      'deepseek-chat-search': 'deepseek-v4.1-flash',
+      'deepseek-default-search': 'deepseek-v4.1-flash',
+      'deepseek-reasoner-search': 'deepseek-v4.1-flash',
+      'deepseek-r1-search': 'deepseek-v4.1-flash',
+      'deepseek-expert': 'deepseek-v4.1-flash',
+      'deepseek-expert-search': 'deepseek-v4.1-flash',
+      'deepseek-v4-pro': 'deepseek-v4.1-flash',
+      'deepseek-v4-flash': 'deepseek-v4.1-flash',
+      'deepseek-coder': 'deepseek-v4.1-flash',
     },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },

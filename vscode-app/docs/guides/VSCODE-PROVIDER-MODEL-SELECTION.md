@@ -63,34 +63,31 @@ model:
 
 #### FreeDeepSeek (Proxy, options-driven)
 
-Proxy-hosted DeepSeek with per-request option toggles. The proxy serves its own
-id list (`GET /v1/models`) and answers `400 invalid_model` for anything else —
-including the logical name `deepseek-v4.1-flash`, which is therefore never sent.
-The picker lists the two tiers of the DeepSeek-V4.1-Flash family:
+Proxy-hosted DeepSeek with per-request option toggles. Since the Sep-2026
+DeepSeek Web unification the proxy serves ONE model, so the picker has exactly
+one entry and it is also the id sent on the wire:
 
-- `deepseek-chat` — default, Flash tier;
-- `deepseek-v4-pro` — the Web "Expert" tier (the only id the proxy serves for
-  it).
+- `deepseek-v4.1-flash` — default and only model.
 
-`thinking` / `search` / `vision` are request options on top of the selected id
-and never change it; the tier travels as `mode: flash | expert`:
+`thinking` / `search` / `vision` are request options on top of that id and never
+change it:
 
 ```json
-{ "model": "deepseek-chat", "mode": "flash", "thinking": true, "search": true, "options": { "thinking": true, "search": true, "mode": "flash" } }
+{ "model": "deepseek-v4.1-flash", "thinking": true, "search": true, "options": { "thinking": true, "search": true } }
 ```
 
-Unlike **3D LLM** (which selects a wire alias such as `deepseek-reasoner`),
-free-deepseek never switches the model id for a toggle. The `*_enabled`
-spellings of the same flags are mirrored for older proxy builds, and a stored
-legacy id (`deepseek-v4.1-flash`, `deepseek-v4-flash`) is migrated to
-`deepseek-chat` on load. A thinking / search id from another config
-(`deepseek-reasoner-search`, `deepseek-chat-search`) only seeds the option
-defaults.
+Unlike **3D LLM** (which selects a wire alias such as `deepseek-reasoner` from
+the same toggles), free-deepseek never switches the model id for a toggle. The
+`*_enabled` spellings of the same flags are mirrored for proxy builds that read
+only one of the two names. A stored legacy id (`deepseek-chat`,
+`deepseek-reasoner`, `*-search`, `deepseek-expert`, `deepseek-v4-pro`,
+`deepseek-v4-flash`) is migrated to `deepseek-v4.1-flash` on load and only seeds
+the option defaults — it is never sent.
 
 **Configuration**:
 ```yaml
 model:
-  id: deepseek-chat
+  id: deepseek-v4.1-flash
   provider: free-deepseek
   thinkingEnabled: false
   searchEnabled: false

@@ -17,6 +17,27 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-19 — T19: free-deepseek is one model again, options stay options
+- Outcome: the Model selector for `free-deepseek` lists exactly
+  `deepseek-v4.1-flash`; `FreeDeepSeekProvider` sends that id unchanged with
+  `thinking` / `search` / `vision` as request flags (plus the `*_enabled`
+  mirrors and the `options` block). Agent turns now build that provider through
+  `ProviderFactory` instead of the generic HTTP shim. `3dllm` keeps its alias
+  scheme.
+- Root cause: commit `165b33a` (which superseded T15) replaced T14's
+  single-model profile with the proxy alias ids (`deepseek-chat`,
+  `deepseek-v4-pro`) and taught the provider to re-alias them through a
+  `mode: flash | expert` option. The dropdown reads `profile.models` verbatim,
+  so the alias axis came back, and "pro" silently forced the retired Expert
+  tier. The transport also fell back to the provider-wide `deepseek-v4-pro`
+  default, which is why switching provider looked like switching models.
+- Key decision: the proxy's single-model build is the contract the extension
+  speaks; the legacy alias ids survive only as input presets / migrations and
+  are never sent. The transport for free-deepseek goes through
+  `ProviderFactory`, so the UI pick and a YAML config obey one implementation.
+- Commit: <sha>
+- Task: tasks/done/T19-restore-the-single-model-contract-for-the-free-deepseek-prov.md
+
 ## 2026-11-19 — T18: a follow-up turn carries the replies it already gave
 - Outcome: the history pass (`AgentBridge.assembleHistory`) keeps every answer
   next to its question — only an assistant message with no text is dropped, and

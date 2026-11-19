@@ -101,24 +101,31 @@ describe('ProviderFactory', () => {
       expect(provider).toBeInstanceOf(FreeDeepSeekProvider);
     });
 
-    it('should offer only ids the free-deepseek proxy actually serves', () => {
-      // The proxy answers `400 invalid_model` for anything outside its own
-      // list, so the picker inventory must stay inside it.
+    it('AC1: offers the single logical model the proxy serves', () => {
+      // Since the Sep-2026 web unification the proxy serves ONE model and takes
+      // thinking / search as request options, so the picker must not re-expose
+      // the 3dllm alias axis (`deepseek-chat`, `deepseek-v4-pro`).
       // (`@anchor:free-deepseek-real-model`)
       const profile = getProviderProfile('free-deepseek');
-      const served = new Set([
-        'deepseek-chat', 'deepseek-v3', 'deepseek-default', 'deepseek-reasoner',
-        'deepseek-r1', 'deepseek-chat-search', 'deepseek-default-search',
-        'deepseek-reasoner-search', 'deepseek-r1-search', 'deepseek-expert',
-        'deepseek-v4-pro',
-      ]);
-      expect(profile.models).toEqual(expect.arrayContaining(['deepseek-chat', 'deepseek-v4-pro']));
-      for (const id of profile.models || []) {
-        expect(served.has(id)).toBe(true);
+      expect(profile.models).toEqual(['deepseek-v4.1-flash']);
+      expect(profile.defaultModel).toBe('deepseek-v4.1-flash');
+      // AC4: every former proxy id is still accepted from a stored config and
+      // migrated on load, never offered as a model.
+      for (const legacy of [
+        'deepseek-chat', 'deepseek-reasoner', 'deepseek-chat-search',
+        'deepseek-reasoner-search', 'deepseek-expert', 'deepseek-v4-pro',
+      ]) {
+        expect(profile.staleModelAliases?.[legacy]).toBe('deepseek-v4.1-flash');
       }
-      expect(profile.defaultModel).toBe('deepseek-chat');
-      // Retired spellings are still accepted from a stored config.
-      expect(profile.staleModelAliases?.['deepseek-v4.1-flash']).toBe('deepseek-chat');
+    });
+
+    it('parses the free-deepseek YAML as the free-deepseek provider', () => {
+      // The YAML's `model.id: deepseek-v4.1-flash` must still land on the proxy
+      // provider, not on the official API. (`@anchor:free-deepseek-real-model`)
+      const provider = providerFactory.createProvider(
+        model('free-deepseek', 'deepseek-v4.1-flash', { baseUrl: 'http://localhost:9655' }) as any,
+      );
+      expect(provider).toBeInstanceOf(FreeDeepSeekProvider);
     });
 
     it('should create 3D LLM provider for the 3dllm provider id', () => {

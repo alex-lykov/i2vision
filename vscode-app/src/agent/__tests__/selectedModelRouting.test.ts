@@ -265,6 +265,23 @@ describe('selected provider/model routing', () => {
     });
   });
 
+  it('keeps the free-deepseek pick and builds its real provider (T19)', () => {
+    // The free-deepseek profile offers ONE model id; the generic shim cannot
+    // speak that contract, so the pick must reach ProviderFactory unchanged.
+    makeCli().createProviderForType('free-deepseek', 'deepseek-v4.1-flash');
+
+    expect(factoryCalls).toHaveLength(1);
+    expect(factoryCalls[0].provider).toBe('free-deepseek');
+    expect(factoryCalls[0].id).toBe('deepseek-v4.1-flash');
+    expect(factoryCalls[0].options.defaultModel).toBe('deepseek-v4.1-flash');
+  });
+
+  it('falls back to the free-deepseek profile default only when nothing was picked (T19)', () => {
+    makeCli().createProviderForType('free-deepseek');
+    expect(factoryCalls[0].provider).toBe('free-deepseek');
+    expect(factoryCalls[0].id).toBe('deepseek-v4.1-flash');
+  });
+
   it('never sends a composite model id to a proxy transport', () => {
     const cli = makeCli();
     cli.createHTTPProvider = (providerType: string, _baseUrl: string, _cfg: any, modelId: string) =>

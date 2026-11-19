@@ -474,12 +474,10 @@ export class CLI {
     const selectedIsQualified = selected.includes(':') && selected.startsWith(`${type}:`);
     const bare = selectedIsQualified ? selected.slice(type.length + 1) : selected;
     const usable = bare.length > 0 && bare !== 'default';
-    // `free-deepseek` is proxy-only and always speaks the single real model id;
-    // thinking/search travel as request options, so the logical pick can't be sent.
+    // Every provider keeps the selected id; the free-deepseek pick is the
+    // logical model id itself, never swapped for a proxy alias.
     // (`@anchor:free-deepseek-real-model`)
-    const keepSelected = usable && type !== 'free-deepseek';
-
-    const model = keepSelected ? bare : profile.defaultModel;
+    const model = usable ? bare : profile.defaultModel;
     // Open providers (anything outside the `provider:` scheme) keep their id
     // verbatim: a prefix rewrite made createProviderFromConfig() fall through to
     // its proxy default, so a pick like `openai` + `kimi-k2.7-code` was served
@@ -581,13 +579,13 @@ export class CLI {
     // Determine provider type from modelId
     let providerType = '3dllm';
     let baseUrl = config.threeDLlmUrl || 'http://localhost:9655';
-    let actualModelId = config.threeDLlmModel || 'deepseek-v4-pro';
-    
+    let actualModelId = config.threeDLlmModel || getProviderProfile('3dllm').defaultModel;
+
     if (modelId.startsWith('free-deepseek:') || isFreeDeepSeekLogicalModel(modelId)) {
-      // FreeDeepSeek: same proxy as 3dllm but NOT the alias scheme — thinking
-      // and search travel as request options, and the provider substitutes the
-      // model id the proxy serves (the logical id itself is not served).
-      // (`@anchor:free-deepseek-real-model`)
+      // FreeDeepSeek: ONE model (`deepseek-v4.1-flash`) with thinking / search
+      // as request options — never the 3dllm alias scheme. The selected pick
+      // travels verbatim; only a missing id / `default` falls back to the
+      // profile default. (`@anchor:free-deepseek-real-model`)
       providerType = 'free-deepseek';
       baseUrl = config.freeDeepseekUrl || config.threeDLlmUrl || 'http://localhost:9655';
       actualModelId = modelId.startsWith('free-deepseek:') ? modelId.replace('free-deepseek:', '') : modelId;
@@ -746,6 +744,24 @@ export class CLI {
       } as any);
     }
 
+    // free-deepseek speaks ONE model id with thinking / search as request
+    // options — a contract the generic shim below does not implement (it has no
+    // logical-id guard and no typed response shape). Build the real provider.
+    // (`@anchor:free-deepseek-transport`)
+    if (providerType === 'free-deepseek') {
+      return this.providerFactory.createProvider({
+        id: actualModelId,
+        provider: 'free-deepseek',
+        thinkingSupported: true,
+        thinkingMode: 'model',
+        options: {
+          baseUrl,
+          defaultModel: actualModelId,
+          requestedProvider: 'free-deepseek',
+        },
+      } as any);
+    }
+
     // Return a simple HTTP-based provider
     return this.createHTTPProvider(providerType, baseUrl, config, actualModelId);
   }
@@ -827,10 +843,9 @@ export class CLI {
     
     const baseModel = bareModelId(modelId);
     let wireModel = baseModel;
-    // `free-deepseek` is routed through FreeDeepSeekProvider (ProviderFactory),
-    // which sends a proxy-served model id and carries thinking/search as
-    // request options. Never stamp the logical id on the body here.
-    // (`@anchor:free-deepseek-real-model`)
+    // The free-deepseek pick is the logical model id itself — the provider
+    // (`FreeDeepSeekProvider`) decides how it reaches the proxy. Nothing to
+    // translate here. (`@anchor:free-deepseek-real-model`)
 
     const body: any = {
       model: wireModel,

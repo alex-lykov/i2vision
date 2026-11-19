@@ -12,7 +12,8 @@ docs:
 tags:
   - "@task:T19"
 created: 2026-11-19
-commits: []              # appended at close
+commits:                 # appended at close (oldest first)
+  - "c6271f6"
 closed: 2026-11-19
 ---
 

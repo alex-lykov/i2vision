@@ -35,7 +35,7 @@ Format:
   speaks; the legacy alias ids survive only as input presets / migrations and
   are never sent. The transport for free-deepseek goes through
   `ProviderFactory`, so the UI pick and a YAML config obey one implementation.
-- Commit: <sha>
+- Commit: c6271f6
 - Task: tasks/done/T19-restore-the-single-model-contract-for-the-free-deepseek-prov.md
 
 ## 2026-11-19 — T18: a follow-up turn carries the replies it already gave

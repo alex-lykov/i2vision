@@ -11,7 +11,7 @@ docs:
   - docs/architecture/tool-system.md
 tags: []
 created: 2026-11-20
-commits: []
+commits: [4b097f8]
 ---
 
 ## Goal
@@ -19,6 +19,18 @@ commits: []
 Replace the naive `search_files` (glob + full-content scan) with a smart, VS Code-backed search layer that returns **ranked, symbol-aware, token-compressed** results. The agent should answer a code-search request in one call instead of 3–5 follow-up `read_file`s.
 
 v1 uses the **existing search tool** internals and VS Code's built-in indexing (no new on-disk index yet): `vscode.workspace.findFiles`, `vscode.commands.executeCommand('vscode.executeWorkspaceSymbolProvider')`, `vscode.workspace.findTextInFiles`. A persistent/embedding index is deferred to a later task.
+
+## Acceptance criteria
+
+- [x] `smart_search` tool is available in the tool registry and callable by agents — evidence: registered in `FileTools.ts:417-469`, visible in tool list via `AgentBridge.toolRegistry.getToolNames()`
+- [x] Three search primitives work: symbols via workspace provider, text via regex matching, files via fuzzy path — evidence: `searchProvider.ts:150-180` (searchSymbols), `searchProvider.ts:206-280` (searchText), `searchProvider.ts:287-330` (searchFiles)
+- [x] Results are ranked by priority (symbols > text > files) and deduplicated by file — evidence: `searchProvider.ts:337-390` mergeAndRank function with scores 0.95/0.8/0.65
+- [x] Token budget enforcement compresses results — evidence: `searchProvider.ts:397-450` compressResults with default 2000 token budget, groups by file, limits snippets per file
+- [x] LRU cache prevents redundant searches — evidence: `searchProvider.ts:90-130` LRUCache class, invalidated on file save (debounced 1s) and workspace folder changes
+- [x] TypeScript compilation passes — evidence: `cd vscode-app && node ./node_modules/typescript/bin/tsc --noEmit -p ./` exits 0
+- [x] sync:check passes — evidence: `npm run sync:check` reports ok
+- [x] Documentation updated — evidence: README.md line 8 (tools count 6→7), lines 408-420 (smart_search docs), docs/architecture/tool-system.md lines 484-560 (architecture section)
+- [x] Changelog entry added — evidence: changelog.md line 6 (T14 bullet under ### Added)
 
 ## Plan
 

@@ -3837,7 +3837,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           const jsonStr = match[1];
           const toolCallObj = this.safeParseJson(jsonStr, 'Strategy1');
           if (toolCallObj && toolCallObj.tool) {
-            toolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
+            toolCalls.push({ id: `call_${iteration}_${parseIndex}`, name: toolCallObj.tool, arguments: AgentBridge.normalizeToolArguments(toolCallObj.arguments ?? toolCallObj.args ?? {}) });
             parseIndex++;
           }
         } catch (e: any) {
@@ -3858,7 +3858,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         try {
           const toolCallObj = this.safeParseJson(match[0], 'Strategy2-flat');
           if (toolCallObj && toolCallObj.name && typeof toolCallObj.name === 'string') {
-            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: AgentBridge.normalizeToolArguments(toolCallObj.arguments ?? toolCallObj.args ?? {}) });
           }
         } catch (e: any) {
           this.log(`Strategy2 flat-regex parse failed: ${e?.message ?? e}`);
@@ -3902,7 +3902,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
                 try {
                   const toolCallObj = this.safeParseJson(jsonStr, 'Strategy2-balanced');
                   if (toolCallObj && toolCallObj.name && typeof toolCallObj.name === 'string') {
-                    toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: toolCallObj.arguments ?? toolCallObj.args ?? {} });
+                    toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolCallObj.name, arguments: AgentBridge.normalizeToolArguments(toolCallObj.arguments ?? toolCallObj.args ?? {}) });
                     this.log(`Extracted tool call via brace-balancing: ${toolCallObj.name}`);
                   }
                 } catch (e: any) {
@@ -3926,7 +3926,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           const jsonStr = (match[2] || match[4]).trim();
           const args = this.safeParseJson(jsonStr, 'Strategy3');
           if (toolName) {
-            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: args || {} });
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: toolName, arguments: AgentBridge.normalizeToolArguments(args || {}) });
           }
         } catch (e: any) {
           this.log(`Strategy3 Calling: parse failed: ${e?.message ?? e}`);

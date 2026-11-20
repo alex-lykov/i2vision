@@ -4,26 +4,49 @@ export interface CanonicalToolCall {
   arguments: Record<string, unknown>;
 }
 
+/**
+ * Normalize tool-call arguments that may be double-encoded (stringified twice).
+ * Handles: object, single-encoded string, double-encoded string.
+ * @symptom:tool-args-double-encoded
+ */
 function parseArguments(raw: unknown): Record<string, unknown> {
   if (!raw) {
     return {};
   }
 
-  if (typeof raw === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {};
-    } catch {
-      return {};
-    }
-  }
-
+  // Already an object — use as-is.
   if (typeof raw === 'object' && !Array.isArray(raw)) {
     return raw as Record<string, unknown>;
   }
 
+  // String input: may be single or double-encoded JSON.
+  if (typeof raw === 'string') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+
+    // If the first parse yields another string, it's double-encoded — parse again.
+    if (typeof parsed === 'string') {
+      try {
+        const reparsed: unknown = JSON.parse(parsed);
+        return reparsed && typeof reparsed === 'object' && !Array.isArray(reparsed)
+          ? (reparsed as Record<string, unknown>)
+          : {};
+      } catch {
+        return {};
+      }
+    }
+
+    // Single parse yielded an object — good.
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  }
+
+  // Arrays and other types are not valid argument shapes.
   return {};
 }
 

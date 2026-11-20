@@ -5,7 +5,7 @@ AI-powered coding assistant with agent-based automation, integrated directly int
 ## Features
 
 - **5 Pre-configured Agents**: Coding, Logic, Flow, Structure, Vision
-- **6 Built-in Tools**: read_file, write_file, list_directory, search_files, run_command, get_file_context
+- **7 Built-in Tools**: read_file, write_file, list_directory, search_files, smart_search, run_command, get_file_context
 - **Real-time Streaming**: Watch tool calls execute in real-time
 - **Smart Loop Detection**: Prevents infinite loops with intelligent nudging
 - **Plan Detection**: Forces tool execution when LLM describes plans
@@ -403,6 +403,19 @@ Parameters:
 - pattern: string (regex)
 - path: string (optional, default: workspace root)
 - file_pattern: string (optional, e.g., "*.ts")
+```
+
+### smart_search
+```
+Smart search across workspace using symbols, text, and filenames. Returns ranked, token-efficient results with line numbers for direct editing. Use this instead of search_files for faster, more precise code navigation.
+
+Parameters:
+- query: string (symbol name, text pattern, or filename)
+- limit: number (optional, max results to return, default: 15)
+- budget: number (optional, token budget for results, default: 2000)
+- include: string[] (optional, glob patterns to include, e.g., ["**/*.ts"])
+- exclude: string[] (optional, glob patterns to exclude, e.g., ["**/node_modules/**"])
+- isRegex: boolean (optional, treat query as regex for text search, default: false)
 ```
 
 ### run_command

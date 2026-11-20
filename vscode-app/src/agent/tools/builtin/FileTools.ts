@@ -1,5 +1,7 @@
 import { ToolDefinition } from '../ToolTypes';
 import { BinaryFileDetector } from '../../../tools/utils/BinaryFileDetector';
+import * as vscode from 'vscode';
+import { smartSearch, formatSmartSearchResults, initializeSearchProvider } from '../../../searchProvider';
 
 /**
  * File system tools for reading, writing, and exploring files
@@ -412,6 +414,57 @@ export const fileTools: ToolDefinition[] = [
       return { 
         result: `Modified files (${files.length}):\n${files.map(f => `  - ${f}`).join('\n')}` 
       };
+    }
+  },
+  
+  // @stage:search-provider
+  {
+    name: 'smart_search',
+    description: 'Smart search across workspace using symbols, text, and filenames. Returns ranked, token-efficient results with line numbers for direct editing. Use this instead of search_files for faster, more precise code navigation.',
+    category: 'search',
+    isReadOnly: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query (symbol name, text pattern, or filename)' },
+        limit: { type: 'number', description: 'Max results to return (default: 15)' },
+        budget: { type: 'number', description: 'Token budget for results (default: 2000)' },
+        include: { type: 'array', items: { type: 'string' }, description: 'Glob patterns to include (e.g., ["**/*.ts"])' },
+        exclude: { type: 'array', items: { type: 'string' }, description: 'Glob patterns to exclude (e.g., ["**/node_modules/**"])' },
+        isRegex: { type: 'boolean', description: 'Treat query as regex for text search (default: false)' }
+      },
+      required: ['query']
+    },
+    async handler(args, ctx) {
+      const query = args.query;
+      if (!query || typeof query !== 'string') {
+        return {
+          result: 'Error: smart_search requires a "query" parameter (string). Usage: smart_search({"query":"ClassName","limit":10})',
+          error: 'INVALID_ARGS'
+        };
+      }
+
+      try {
+        const options = {
+          limit: args.limit || 15,
+          budget: args.budget || 2000,
+          include: args.include,
+          exclude: args.exclude,
+          isRegex: args.isRegex || false
+        };
+
+        const response = await smartSearch(query, options);
+        const formatted = formatSmartSearchResults(response);
+
+        return {
+          result: formatted
+        };
+      } catch (err: any) {
+        return {
+          result: '',
+          error: `Smart search failed: ${err.message}`
+        };
+      }
     }
   }
 ];

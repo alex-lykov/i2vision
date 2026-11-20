@@ -15,6 +15,7 @@ import { registerDebugCommands } from './agent/ToolCallDebugger';
 import { AgentSettingsManager } from './agent/AgentSettings';
 import { SettingsWebviewHost } from './agent/settings/view/SettingsWebviewHost';
 import { setUserYieldPhrases } from './agent/UserYieldDetector';
+import { initializeSearchProvider } from './searchProvider';
 
 /**
  * Extension context
@@ -95,6 +96,9 @@ export async function activate(context: vscode.ExtensionContext) {
             showCollapseAll: true
         });
         context.subscriptions.push(treeView);
+
+        // Initialize smart search provider with cache invalidation
+        initializeSearchProvider(context);
 
         // NON-BLOCKING CLI check - moved to background to prevent extension host hang
         // This was causing "Extension host is unresponsive" errors

@@ -8,7 +8,7 @@ The tool system provides a declarative, extensible mechanism for AI agents to in
 
 ```
 ToolRegistry (Central Registry)
-├── File Tools (list_directory, read_file, write_file, search_files, get_file_context, revert_file, revert_all, list_snapshots)
+├── File Tools (list_directory, read_file, write_file, search_files, smart_search, get_file_context, revert_file, revert_all, list_snapshots)
 ├── Edit Tools (apply_edits)
 │           get_file_context → FileTools
 ├── Terminal Tools (run_terminal, kill_terminal, list_terminals, list_all_terminals, terminal_status, kill_port)
@@ -480,6 +480,94 @@ describe('ToolPipeline', () => {
   })
 })
 ```
+
+## Smart Search Provider (T14)
+
+The `smart_search` tool replaces naive file scanning with VS Code's built-in indexing and symbol providers. It returns ranked, token-compressed results in a single call instead of requiring multiple `read_file` follow-ups.
+
+### Architecture
+
+```
+smart_search(query, options)
+    ↓
+searchProvider.ts
+    ├─→ searchSymbols() — workspace symbol provider (high priority)
+    ├─→ searchText() — findTextInFiles command (medium priority)
+    └─→ searchFiles() — findFiles fuzzy match (low priority)
+    ↓
+mergeAndRank() — deduplicate by file, normalize scores
+    ↓
+compressResults() — group by file, limit snippets, enforce budget
+    ↓
+formatSmartSearchResults() — token-efficient display with line numbers
+```
+
+### Components
+
+**Three Primitives:**
+
+- **`searchSymbols(query, kind?, limit)`** — Uses `vscode.executeWorkspaceSymbolProvider` to find classes, functions, methods. Highest priority (score 0.95). Returns `{name, kind, file, line, container}`.
+
+- **`searchText(pattern, options)`** — Uses `vscode.workspace.findTextInFiles` for content matching. Medium priority (score 0.8). Returns `{file, line, text, snippet}` with context lines.
+
+- **`searchFiles(query, limit)`** — Uses `vscode.workspace.findFiles` for fuzzy filename matching. Lowest priority (score 0.65 * fuzzy_score). Returns `{file, score}`.
+
+**LRU Cache:**
+
+- Keyed by `(provider, query, workspaceVersion)`
+- Max size: 100 entries
+- Invalidated on file save (debounced 1s) and workspace folder changes
+- Workspace version increments trigger full cache clear
+
+**Ranking & Compression:**
+
+- Merges results from all three sources
+- Deduplicates by file path
+- Caps total results (default 15)
+- Enforces token budget (default 2000 tokens ≈ 8000 chars)
+- Groups by file, limits snippets per file (default 3)
+- Truncates long lines (default 120 chars)
+
+### Integration
+
+The tool is registered in `FileTools.ts` alongside existing file operations. The search provider is initialized in `extension.ts` during activation to set up cache invalidation listeners.
+
+```typescript
+// FileTools.ts
+{
+  name: 'smart_search',
+  description: 'Smart search across workspace using symbols, text, and filenames...',
+  category: 'search',
+  isReadOnly: true,
+  parameters: { ... },
+  async handler(args, ctx) {
+    const response = await smartSearch(query, options);
+    return { result: formatSmartSearchResults(response) };
+  }
+}
+```
+
+### Performance Benefits
+
+- **Single call**: Replaces 3–5 follow-up `read_file` calls with one `smart_search`
+- **Indexed search**: Uses VS Code's built-in file/symbol indexes instead of full filesystem scan
+- **Token-efficient**: Compresses results to fit budget, groups by file, limits snippets
+- **Line numbers**: Results include exact line numbers for direct `apply_edits` targeting
+
+### Caching Strategy
+
+Cache keys incorporate workspace version to ensure stale results are never returned:
+
+```typescript
+getCacheKey(provider: string, query: string): string {
+  return `${provider}:${query}:${lastWorkspaceVersion}`;
+}
+```
+
+Invalidation triggers:
+- File save events (debounced 1 second)
+- Workspace folder changes (immediate)
+- Manual cache clear on extension reload
 
 ## Related Documentation
 

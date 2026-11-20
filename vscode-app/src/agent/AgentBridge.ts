@@ -3636,9 +3636,23 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * (`rateLimit[<provider>]`), falling back to the defaults.
    */
   private getRateLimitSettings() {
-    const all = this.settingsManager?.getSettings().rateLimit;
+    const settings = this.settingsManager?.getSettings();
     const id = this.config?.model?.provider;
-    const rl = (id && all && (all as any)[id]) || {};
+
+    // Read from per-provider rateLimiting config (primary location)
+    let rl: any = {};
+    if (id && settings?.providers && (settings.providers as any)[id]) {
+      rl = (settings.providers as any)[id].rateLimiting || {};
+    }
+
+    // Fallback to legacy top-level rateLimit[providerId] if present
+    if (!rl.delayMs && settings?.rateLimit) {
+      const legacyRl = (settings.rateLimit as any)[id || ''];
+      if (legacyRl) {
+        rl = { ...legacyRl, ...rl };
+      }
+    }
+
     return {
       delayMs: rl.delayMs ?? 3000,
       maxCallsBeforePause: rl.maxCallsBeforePause ?? 10,

@@ -26,7 +26,7 @@ import {promisify} from 'util';
 import * as vscode from 'vscode';
 import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/DomainDetector';
 import {ProviderFactory} from './providers/ProviderFactory';
-import {getProviderProfile, getSearchBackend} from './providers/ProviderProfile';
+import {getProviderProfile, getSearchBackend, parseModelProfiles} from './providers/ProviderProfile';
 import {isFreeDeepSeekLogicalModel} from './providers/3dllm/FreeDeepSeekProvider';
 import {AgentSettingsManager} from './agent/AgentSettings';
 import {LLMProvider} from './types/provider-types';
@@ -110,6 +110,27 @@ function isProfileMatch(profile: any, modelId: string): boolean {
 function bareModelId(modelId: string): string {
   const wanted = (modelId || '').trim();
   return wanted.includes(':') ? wanted.slice(wanted.indexOf(':') + 1) : wanted;
+}
+
+/**
+ * The wire model a picker entry stands for. The agent-tab picker offers one
+ * entry per `modelProfiles` element (its `id`), because several profiles can
+ * share the same wire model while pointing at different endpoints/gateways —
+ * a bare wire id cannot say which of them was chosen. The request must still
+ * carry the profile's own `model`, so it is resolved here, at the one seam
+ * that knows both the provider and the pick. A pick no profile claims (a model
+ * declared only as an id) is sent verbatim. (`@anchor:selected-model-routing`)
+ */
+export function resolveWireModel(providerType: string, modelId: string): string {
+  const picked = (modelId || '').trim();
+  const type = getProviderProfile(providerType).id;
+  if (!picked || !OPENAI_COMPATIBLE_PROVIDERS.has(type)) {
+    return modelId;
+  }
+  const profiles = parseModelProfiles(readProviderSettings(type)?.modelProfiles);
+  const match = profiles.find((entry) => isProfileMatch(entry, picked));
+  const wire = match && typeof match.model === 'string' ? match.model.trim() : '';
+  return wire || bareModelId(picked);
 }
 
 /** The provider entry (`providers.<id>`) of the settings file, if any. */
@@ -655,9 +676,11 @@ export class CLI {
       let options: Record<string, any> = {};
       let profileModel = actualModelId;
       const settings = readAgentSettings() as any;
-      const profiles: any[] = Array.isArray(settings?.providers?.[providerType]?.modelProfiles)
-        ? settings.providers[providerType].modelProfiles
-        : [];
+      // Array in the file, JSON string in the panel (T20). A string block used
+      // to yield no profiles here, so a picked profile fell through to the
+      // sibling-gateway guess instead of its own endpoint/key.
+      // (`@anchor:selected-model-routing`)
+      const profiles: any[] = parseModelProfiles(settings?.providers?.[providerType]?.modelProfiles) as any[];
       // Provider-level request switches (`providers.<id>.model.*`, written by
       // the settings UI). A model profile that pins one of them wins for that
       // model; otherwise the provider value applies to every model the
@@ -1090,13 +1113,19 @@ export class CLI {
       // Get or create the appropriate provider
       const llmProvider = await this.getProvider(modelId, provider);
       const providerName = llmProvider.getProviderName();
-      
+      // A picker entry may name a model profile rather than a wire model, so
+      // the request carries the model the chosen profile declares (several
+      // profiles can share one wire model on different gateways).
+      // (`@anchor:selected-model-routing`)
+      const wireModel = provider ? resolveWireModel(provider, modelId) : modelId;
+
       // The model id here is the one the provider resolves to the wire model
       // (proxies substitute their own); the provider id is the one the agent
       // config actually asked for, so a mis-routed turn is visible in the log.
       // (`@anchor:selected-model-routing`)
       const requested = llmProvider.requestedProvider?.();
-      this.log(`[LLM] ${modelId} | ${providerName}${requested && requested !== providerName ? ` (requested: ${requested})` : ''} | ${messages.length} msg | ${tools?.length || 0} tools | stream=${stream}`);
+      const wireNote = wireModel !== modelId ? ` -> ${wireModel}` : '';
+      this.log(`[LLM] ${modelId}${wireNote} | ${providerName}${requested && requested !== providerName ? ` (requested: ${requested})` : ''} | ${messages.length} msg | ${tools?.length || 0} tools | stream=${stream}`);
 
       // Build prompt string for logging/fallback, but pass structured messages to provider
       const prompt = this.convertMessagesToPrompt(messages);
@@ -1128,7 +1157,7 @@ export class CLI {
       const result = await llmProvider.callAPI({
         prompt: prompt,
         messages: messages,
-        model: modelId,
+        model: wireModel,
         temperature: options?.temperature,
         topP: options?.top_p,
         maxTokens: options?.max_tokens,

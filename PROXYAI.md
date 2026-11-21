@@ -20,10 +20,12 @@ Think and reply in English only. Code, commits and docs in English.
 - At task close, run the Definition of Done from `AGENTS.md` / `tasks/README.md` in one pass, then give a final summary.
 
 ## Tool use
+- Prefer IntelliJSearch if possible
 - Edit files with the Edit tool. If an edit fails or is a noop, re-read the file before retrying.
 - Batch independent reads. Check `git status` once per task, again only after your own edits.
 - On "go on": continue from the last known state, do not re-verify unchanged state.
 - If a tool call fails twice, change approach and say why.
+- After at most 10 tool calls, write your findings and root-cause hypothesis.
 
 ## Debugging and tests
 - Run a single test file, not the whole suite: `cd vscode-app && node ./node_modules/jest/bin/jest.js <path> --verbose`.

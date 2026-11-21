@@ -12,7 +12,8 @@ tags:
   - "@task:T22"
   - "@anchor:provider-list"
 created: 2026-11-21
-commits: []              # append SHAs at close
+commits:                 # appended at close; oldest first
+  - fab1e3c
 closed: 2026-11-21
 ---
 

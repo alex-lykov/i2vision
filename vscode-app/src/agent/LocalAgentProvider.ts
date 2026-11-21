@@ -28,7 +28,12 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile, PROVIDER_PROFILES } from '../providers/ProviderProfile';
+import {
+  getProviderProfile,
+  parseModelProfiles,
+  PROVIDER_PROFILES,
+  splitProviderModelId
+} from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
@@ -36,7 +41,6 @@ import {LocalI2VisionAgent, VslfcLayer} from './LocalI2VisionAgent';
 import {AgentConfig, ContextProfile, TaskContextProfile} from './AgentBridge';
 import {AgentSettingsManager} from './AgentSettings';
 import {buildProviderPrompt} from '../providers/ProviderPromptConfig';
-import {splitProviderModelId} from '../providers/ProviderProfile';
 
 /**
  * LocalAgentProvider - Creates and manages LocalI2VisionAgent instances
@@ -311,11 +315,12 @@ export class LocalAgentProvider {
   private userModelIds(providerId: string): string[] {
     try {
       const settings = this.agentSettings.getSettings() as any;
-      const profiles = settings?.providers?.[providerId]?.modelProfiles;
-      if (!Array.isArray(profiles)) return [];
+      // `modelProfiles` is an array in the file and a JSON string in the panel
+      // (T20); both name the models this provider serves. (`@anchor:provider-list`)
+      const profiles = parseModelProfiles(settings?.providers?.[providerId]?.modelProfiles);
       return profiles
-        .flatMap((p: any) => [p?.id, p?.model])
-        .filter((v: unknown): v is string => typeof v === 'string' && v.length > 0);
+        .flatMap((p) => [p?.id, p?.model])
+        .filter((v): v is string => typeof v === 'string' && v.length > 0);
     } catch {
       return [];
     }

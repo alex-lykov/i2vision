@@ -41,7 +41,7 @@ Format:
   Settings view uses, read it from `this.settingsManager`, de-duplicate the ids,
   and log when a declared-but-unreadable block falls back to the profile list
   instead of falling back silently.
-- Commit: (pending)
+- Commit: fab1e3c
 - Task: tasks/done/T22-agent-tab-model-picker-reads-modelprofiles-as-array-or-json.md
 
 ## 2026-11-19 — T21: a tool call reaches its handler as flat arguments

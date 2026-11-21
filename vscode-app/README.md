@@ -422,16 +422,37 @@ Parameters:
 
 ### smart_search
 ```
-Smart search across workspace using symbols, text, and filenames. Returns ranked, token-efficient results with line numbers for direct editing. Use this instead of search_files for faster, more precise code navigation.
+Search Everywhere across the workspace: symbols (language-server index), text occurrences (VS Code search index) and file names. Returns ranked, token-efficient results with real 1-based line numbers for direct editing. Prefer this over search_files.
 
 Parameters:
 - query: string (symbol name, text pattern, or filename)
+- category: string (optional: all | symbols | files | text, default: all)
+- kind: string (optional, symbol kind filter, e.g. Class, Method, Field)
 - limit: number (optional, max results to return, default: 15)
 - budget: number (optional, token budget for results, default: 2000)
-- include: string[] (optional, glob patterns to include, e.g., ["**/*.ts"])
-- exclude: string[] (optional, glob patterns to exclude, e.g., ["**/node_modules/**"])
-- isRegex: boolean (optional, treat query as regex for text search, default: false)
+- include: string[] (optional, glob patterns to include, e.g. ["**/*.ts"])
+- exclude: string[] (optional, glob patterns to exclude, e.g. ["**/node_modules/**"])
+- isRegex: boolean (optional, treat query as a regex for text search, default: false; literal otherwise)
+- isWordMatch: boolean (optional, whole-word text matches only)
+- caseSensitive: boolean (optional, default: false)
 ```
+
+Text occurrences come from VS Code's own search engine
+(`workspace.findTextInFiles` — the same index as the Search view, honouring
+`search.exclude` / `.gitignore`), symbols from the language servers
+(`executeWorkspaceSymbolProvider`), and file names from an index built once per
+workspace with `findFiles` and then updated from create/delete/rename events.
+Results are ranked IntelliJ-style (camelCase humps, word boundaries, consecutive
+matches; symbols > text > file names) and compressed to the token budget. A
+literal query needs no escaping by the caller: `getTools(` and `[tooling]` are
+searched as text, and only `isRegex: true` treats the query as a pattern (an
+invalid pattern is reported as `INVALID_REGEX` instead of "No results found").
+
+The result cache and the file index are **global per workspace root**, not per
+agent tab: a search result is a pure function of the workspace content, the query
+and the options, so every tab shares one index and one cache. Any file event
+(save, create, delete, rename, workspace-folder change) invalidates it, so a file
+written by an earlier tool call is visible to the next query.
 
 ### run_command
 ```

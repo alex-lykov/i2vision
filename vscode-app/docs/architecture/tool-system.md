@@ -485,93 +485,98 @@ describe('ToolPipeline', () => {
 })
 ```
 
-## Smart Search Provider (T14)
+## Smart Search Provider (T14, rewritten by T25)
 
-The `smart_search` tool replaces naive file scanning with VS Code's built-in indexing and symbol providers. It returns ranked, token-compressed results in a single call instead of requiring multiple `read_file` follow-ups.
+`smart_search` is the agent's Search Everywhere: one query returns ranked
+**symbols**, **text occurrences** and **file names**, each behind the right VS
+Code index. It replaces naive scanning with the editor's own search engine and
+compresses the answer to a token budget, so a "where is X" question costs one
+call instead of several `read_file` follow-ups.
+(`@anchor:smart-search-pipeline`)
 
 ### Architecture
 
 ```
-smart_search(query, options)
+smart_search(query, options)                 src/searchProvider.ts (facade)
     ↓
-searchProvider.ts
-    ├─→ searchSymbols() — workspace symbol provider (high priority)
-    ├─→ searchText() — findTextInFiles command (medium priority)
-    └─→ searchFiles() — findFiles fuzzy match (low priority)
+SearchService.smartSearch()                  src/agent/tools/search/smartSearch.ts
+    ├─→ symbolSearch.ts   executeWorkspaceSymbolProvider  (language servers)
+    ├─→ textSearch.ts     workspace.findTextInFiles       (search index)
+    └─→ fileIndex.ts      findFiles once + fs events      (file-name index)
     ↓
-mergeAndRank() — deduplicate by file, normalize scores
+mergeAndRank()      fuzzyMatch.ts    IntelliJ-style scoring, cross-category dedupe
     ↓
-compressResults() — group by file, limit snippets, enforce budget
+compressResults()   group by file, ±1 line context, token budget
     ↓
-formatSmartSearchResults() — token-efficient display with line numbers
+formatSmartSearchResults()   relative paths, real 1-based line numbers, per-category counts
 ```
+
+Supporting pure modules: `fuzzyMatch.ts` (camelCase humps, word boundaries,
+consecutive runs), `patternEscaping.ts` (literal → regex/glob escaping),
+`resultCache.ts` (generation-based LRU), `types.ts`.
 
 ### Components
 
-**Three Primitives:**
+- **`searchSymbols(query, { kind, limit, caseSensitive })`** — calls
+  `vscode.commands.executeCommand('vscode.executeWorkspaceSymbolProvider')` and
+  normalizes both `SymbolInformation` and nested `DocumentSymbol` shapes.
+  Highest tier (0.95). Only languages with a registered provider contribute.
+- **`searchTextOccurrences(query, options)`** — uses
+  `vscode.workspace.findTextInFiles` (ripgrep-backed, `search.exclude` /
+  `.gitignore` aware, via `useIgnoreFiles`), then opens only the matched files to
+  resolve **real 1-based line numbers** and ±1 line of context. Literal queries
+  are escaped, so `getTools(` and `[tooling]` are searched as text; an invalid
+  pattern under `isRegex: true` throws `InvalidRegexError`, which the tool turns
+  into an `INVALID_REGEX` error result. Middle tier (0.80).
+  The local `@types/vscode` stub has no `findTextInFiles`, so the call goes
+  through one feature-detected adapter; without the API the primitive falls back
+  to a **bounded** scan (2000 files) and reports `truncated` + `usedIndex: false`.
+- **`FileIndex`** — built once per workspace with `findFiles` (cap 20 000,
+  default excludes), then updated incrementally from
+  `onDidCreateFiles` / `onDidDeleteFiles` / `onDidRenameFiles` and a
+  `createFileSystemWatcher('**/*')`. Fuzzy path-segment matching, lowest tier
+  (0.65).
 
-- **`searchSymbols(query, kind?, limit)`** — Uses `vscode.executeWorkspaceSymbolProvider` to find classes, functions, methods. Highest priority (score 0.95). Returns `{name, kind, file, line, container}`.
+### Caching
 
-- **`searchText(pattern, options)`** — Uses `vscode.workspace.findTextInFiles` for content matching. Medium priority (score 0.8). Returns `{file, line, text, snippet}` with context lines.
+Scope: **global per workspace root**, not per agent tab. A result is a pure
+function of (workspace content, query, options), and `AgentTabManager` creates
+one `AgentBridge` per tab, so a session-scoped cache would duplicate the index
+per tab and miss the same query asked elsewhere. Session-only concerns
+(active-file boost, "already shown" suppression, remaining turn budget) are
+applied by the caller after the read and are never stored in an entry.
 
-- **`searchFiles(query, limit)`** — Uses `vscode.workspace.findFiles` for fuzzy filename matching. Lowest priority (score 0.65 * fuzzy_score). Returns `{file, score}`.
+- Key: `` `${root}|${generation}|${category}|${query}|${limit}|${budget}|${optionsDigest}` ``
+  — `limit` is part of the key, so a wider request is never served a narrower
+  cached answer.
+- Invalidation is a **generation bump** (`resultCache.ts`): stale entries become
+  unreachable and die by LRU. There is no O(n) `clear()` on the hot path and no
+  race with an in-flight query — its result is written under the generation it
+  started with.
+- Triggers: file save (debounced 500 ms, covers external editors),
+  create / delete / rename (immediate, and the index is patched incrementally),
+  workspace-folder changes (full reset), `.gitignore` / exclude edits (the
+  watcher's `onDidChange`). A change the extension makes itself can call
+  `invalidateSearchCache()` directly instead of waiting for the debounce.
 
-**LRU Cache:**
+### Tool definition
 
-- Keyed by `(provider, query, workspaceVersion)`
-- Max size: 100 entries
-- Invalidated on file save (debounced 1s) and workspace folder changes
-- Workspace version increments trigger full cache clear
+Registered in `FileTools.ts` (`category: 'search'`, `isReadOnly: true`) and
+therefore offered to every provider: native profiles receive it in `tools[]`,
+prompt-channel profiles in the JSON catalog (`ToolRequestComposer`, T24).
+Visibility is `AgentBridge.isToolUsable()` plus the layer filter, applied on
+**every** `getTools()` branch (`@anchor:tool-visibility-pipeline`).
 
-**Ranking & Compression:**
+Parameters: `query` (required), `category` (`all | symbols | files | text`),
+`kind` (symbol kind), `limit`, `budget`, `include`, `exclude`, `isRegex`,
+`isWordMatch`, `caseSensitive`.
 
-- Merges results from all three sources
-- Deduplicates by file path
-- Caps total results (default 15)
-- Enforces token budget (default 2000 tokens ≈ 8000 chars)
-- Groups by file, limits snippets per file (default 3)
-- Truncates long lines (default 120 chars)
+### Performance benefits
 
-### Integration
-
-The tool is registered in `FileTools.ts` alongside existing file operations. The search provider is initialized in `extension.ts` during activation to set up cache invalidation listeners.
-
-```typescript
-// FileTools.ts
-{
-  name: 'smart_search',
-  description: 'Smart search across workspace using symbols, text, and filenames...',
-  category: 'search',
-  isReadOnly: true,
-  parameters: { ... },
-  async handler(args, ctx) {
-    const response = await smartSearch(query, options);
-    return { result: formatSmartSearchResults(response) };
-  }
-}
-```
-
-### Performance Benefits
-
-- **Single call**: Replaces 3–5 follow-up `read_file` calls with one `smart_search`
-- **Indexed search**: Uses VS Code's built-in file/symbol indexes instead of full filesystem scan
-- **Token-efficient**: Compresses results to fit budget, groups by file, limits snippets
-- **Line numbers**: Results include exact line numbers for direct `apply_edits` targeting
-
-### Caching Strategy
-
-Cache keys incorporate workspace version to ensure stale results are never returned:
-
-```typescript
-getCacheKey(provider: string, query: string): string {
-  return `${provider}:${query}:${lastWorkspaceVersion}`;
-}
-```
-
-Invalidation triggers:
-- File save events (debounced 1 second)
-- Workspace folder changes (immediate)
-- Manual cache clear on extension reload
+- **Single call** replaces 3–5 `read_file` follow-ups with one indexed query.
+- **Indexed text search** instead of sampling a bounded file list.
+- **Token efficiency** — grouped by file, snippets capped, budget enforced.
+- **Actionable lines** — real 1-based numbers, ready for `apply_edits`.
 
 ## Related Documentation
 

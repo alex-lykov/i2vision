@@ -7,6 +7,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Status | Progress | Docs |
 |----|-------|--------|----------|------|
+| T25 | smart_search as IntelliJ-style Search Everywhere (VS Code index + cache) | in-progress | 10% | tasks/T25-implement-smart-search-as-intellij-style-search-everywhere.md |
 | T4 | Fix stale AGENTS.md context reload on new session | blocked | 95% | tasks/T4-fix-stale-agents-md-context-reload-on-new-session.md |
 
 > **T4 is `blocked` (2026-11-13):** the cache-invalidation fix is code-complete and

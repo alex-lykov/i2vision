@@ -919,14 +919,22 @@ export class AgentBridge {
       .filter(t => this.isToolUsable(t));
     this.log(`Tool registry returned ${allTools.length} tools`);
 
+    // Every filter below narrows `allTools`, so the provider gate and the layer
+    // filter apply on every branch — a state-dependent path must never hand the
+    // model a tool the provider cannot execute or the layer cannot use.
+    // (`@anchor:tool-visibility-pipeline`)
+    const toolName = (tool: LLMTool): string => (tool as any).function?.name ?? (tool as any).name;
+    const pick = (names: string[]): LLMTool[] => allTools.filter(t => names.includes(toolName(t)));
+
     if (toolFilter === 'fix_only') {
-      const fixTools = this.toolRegistry.getLLMToolsByName(['apply_edits', 'read_file', 'write_file', 'get_file_context']);
+      const fixTools = pick(['apply_edits', 'read_file', 'write_file', 'get_file_context']);
       this.log(`Tool filter: fix_only (${fixTools.length}/${allTools.length} tools)`);
       return fixTools;
     }
     
     if (toolFilter === 'read_only') {
-      const readTools = this.toolRegistry.getReadOnlyTools();
+      const readNames = new Set(this.toolRegistry.getReadOnlyTools().map(toolName));
+      const readTools = allTools.filter(t => readNames.has(toolName(t)));
       this.log(`Tool filter: read_only (${readTools.length}/${allTools.length} tools)`);
       return readTools;
     }
@@ -934,7 +942,7 @@ export class AgentBridge {
     if (toolFilter === 'action_only') {
       // ACTION-ONLY: only write/edit/execute tools. No read/explore tools.
       // The model has enough information — it must take action now.
-      const actionTools = this.toolRegistry.getLLMToolsByName(['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit', 'get_file_context']);
+      const actionTools = pick(['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit', 'get_file_context']);
       this.log(`Tool filter: action_only (${actionTools.length}/${allTools.length} tools) - forcing action mode (write/edit/execute only, NO reads)`);
       return actionTools;
     }

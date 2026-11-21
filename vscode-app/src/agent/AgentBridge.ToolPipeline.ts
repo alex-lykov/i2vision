@@ -16,6 +16,7 @@ import { ToolContext } from './tools';
 import { ToolResultCompressor } from './ToolResultCompressor';
 import { SessionManagerBridge } from './AgentBridge.SessionManagerBridge';
 import { guardToolCall } from './toolGuard';
+import { invalidateSearchCache } from '../searchProvider';
 
 // -- Shared state exposed by both AgentBridge and ToolPipeline -----------------
 
@@ -224,6 +225,10 @@ export class ToolPipeline {
         (ToolPipeline as any)._lastReadKey = null;
         (ToolPipeline as any)._sameReadCount = 0;
         this.log('READ LIMIT RESET: ' + editedPath + ' edited successfully.');
+        // The extension already knows the workspace changed, so `smart_search`
+        // must not wait for the save debounce (or for the file watcher) to drop
+        // its cached answers. (`@anchor:smart-search-pipeline`)
+        invalidateSearchCache();
       }
 
       this.monitorToolExecution(toolCall, rawResult);

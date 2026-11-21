@@ -1,7 +1,7 @@
 import { ToolDefinition } from '../ToolTypes';
 import { BinaryFileDetector } from '../../../tools/utils/BinaryFileDetector';
 import * as vscode from 'vscode';
-import { smartSearch, formatSmartSearchResults, initializeSearchProvider } from '../../../searchProvider';
+import { smartSearch, formatSmartSearchResults, type SmartSearchOptions } from '../../../searchProvider';
 
 /**
  * File system tools for reading, writing, and exploring files
@@ -420,18 +420,26 @@ export const fileTools: ToolDefinition[] = [
   // @stage:search-provider
   {
     name: 'smart_search',
-    description: 'Smart search across workspace using symbols, text, and filenames. Returns ranked, token-efficient results with line numbers for direct editing. Use this instead of search_files for faster, more precise code navigation.',
+    description: 'Search Everywhere across the workspace: symbols (language-server index), text occurrences (VS Code search index) and file names. Returns ranked, token-efficient results with real 1-based line numbers for direct editing. Prefer this over search_files.',
     category: 'search',
     isReadOnly: true,
     parameters: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Search query (symbol name, text pattern, or filename)' },
+        category: {
+          type: 'string',
+          enum: ['all', 'symbols', 'files', 'text'],
+          description: 'Which part to search (default: all)'
+        },
+        kind: { type: 'string', description: 'Symbol kind filter, e.g. Class, Method, Field (symbols only)' },
         limit: { type: 'number', description: 'Max results to return (default: 15)' },
         budget: { type: 'number', description: 'Token budget for results (default: 2000)' },
         include: { type: 'array', items: { type: 'string' }, description: 'Glob patterns to include (e.g., ["**/*.ts"])' },
         exclude: { type: 'array', items: { type: 'string' }, description: 'Glob patterns to exclude (e.g., ["**/node_modules/**"])' },
-        isRegex: { type: 'boolean', description: 'Treat query as regex for text search (default: false)' }
+        isRegex: { type: 'boolean', description: 'Treat query as a regex for text search (default: false; literal otherwise)' },
+        isWordMatch: { type: 'boolean', description: 'Match whole words only in text search (default: false)' },
+        caseSensitive: { type: 'boolean', description: 'Case-sensitive matching (default: false)' }
       },
       required: ['query']
     },
@@ -445,21 +453,31 @@ export const fileTools: ToolDefinition[] = [
       }
 
       try {
-        const options = {
+        const options: SmartSearchOptions = {
+          category: args.category,
+          kind: args.kind,
           limit: args.limit || 15,
           budget: args.budget || 2000,
           include: args.include,
           exclude: args.exclude,
-          isRegex: args.isRegex || false
+          isRegex: args.isRegex === true,
+          isWordMatch: args.isWordMatch === true,
+          caseSensitive: args.caseSensitive === true
         };
 
-        const response = await smartSearch(query, options);
+        const response = await smartSearch(query, options, (msg: string) => ctx.log(msg));
         const formatted = formatSmartSearchResults(response);
 
         return {
           result: formatted
         };
       } catch (err: any) {
+        if (err?.name === 'InvalidRegexError') {
+          return {
+            result: `Error: ${err.message}. Re-run without isRegex, or fix the pattern.`,
+            error: 'INVALID_REGEX'
+          };
+        }
         return {
           result: '',
           error: `Smart search failed: ${err.message}`

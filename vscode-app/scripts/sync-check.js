@@ -165,7 +165,8 @@ function headingsOf(fileRel) {
     for (const line of fs.readFileSync(abs, 'utf8').split(/\r?\n/)) {
       const h = line.match(/^#{2,3}\s+(.+?)\s*$/);
       if (!h) continue;
-      const slug = h[1].toLowerCase().replace(/[^a-z0-9\s-]/g, '').trim().replace(/\s+/g, '-');
+      // GitHub-style slug: lowercase, drop punctuation, keep `_` and `-`.
+      const slug = h[1].toLowerCase().replace(/[^a-z0-9\s_-]/g, '').trim().replace(/\s+/g, '-');
       set.add(slug);
     }
   }

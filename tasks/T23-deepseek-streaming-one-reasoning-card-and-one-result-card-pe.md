@@ -145,6 +145,28 @@ per step instead of forking/duplicating it.
 
 ## Log
 
+### [2026-11-21] — Live repro: stale `out/` build, duplicate terminal card
+- The 18:52 session showed "reasoning ok, first result ok, final result still
+  split". Root cause: the extension ran `out/` built at 18:29, while the T23
+  sources were edited at 18:40 — `out/agent/AgentTabManager.js` had neither
+  `fullyStreamed` nor `streamed:`, and `out/providers/deepseek/DeepSeekProvider.js`
+  had no `textStreamed`. So the old host still sent `content` on
+  `assistant_response` and the old provider still echoed the whole body on the
+  terminal chunk (visible in the log as one 1992-char `type=text` chunk repeating
+  the answer). The new HTML had already been read from `resources/`, so the two
+  halves of the fix ran against each other: the step card was finalized by the
+  last tool card and the echoed body created a second card.
+- Fix: `npm run compile` (canonical full build) — `out/` now contains
+  `fullyStreamed` / `streamed:` / `textStreamed`; verified with `findstr`.
+- Hardening in `resources/agent-tab.html`: `assistant_response` also skips the
+  fallback card when the timeline already displays that exact text, so a host or
+  provider that still echoes the streamed body cannot split the result again.
+- Note for the live log: with Search on, the official API is sent *only* server
+  tools ("function tools dropped"), so the model emits JSON/DSML tool calls as
+  text. Those text fragments become intermediate result cards (by design in this
+  task) but are not the final answer; the final card carries only the model's
+  last `content`.
+
 ### [2026-11-21] — Implemented (verification green)
 - `src/providers/deepseek/DeepSeekProvider.ts` — `textStreamed` flag; the
   reasoning trace is copied into the answer only on a pure answer turn (no

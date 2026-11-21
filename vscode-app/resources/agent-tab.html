@@ -1023,7 +1023,20 @@ function toggleHistorySidebar() {
           // so nothing is appended here; the existing result card is finalised
           // by finalizeStreamingText below. A non-streaming turn still sends
           // `content` and gets its one card here.
-          if (!message.streamed && !streamingElement && message.content) appendStreamingText(message.content);
+          // Guard against a duplicate: a host/provider that still echoes the
+          // streamed body on the terminal message would append a second card
+          // and split the result into two pieces. Skip when the timeline
+          // already displays that exact text.
+          if (!message.streamed && !streamingElement && message.content) {
+            const shown = Array.prototype.slice
+              .call(timeline.querySelectorAll('.response-card-body'))
+              .map(function (b) { return b.dataset.rawText || ''; })
+              .join('');
+            const normalized = String(message.content).trim();
+            if (!normalized || shown.indexOf(normalized) === -1) {
+              appendStreamingText(message.content);
+            }
+          }
           // Guard against a duplicate/ghost reasoning card: in streaming mode the
           // reasoning was already rendered by the 'reasoning' handler.
           if (message.reasoning && !reasoningRenderedThisTurn) {

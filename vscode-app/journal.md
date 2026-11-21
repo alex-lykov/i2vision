@@ -17,6 +17,28 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-21 — T24: one tool descriptor, one composer
+- Outcome: how tools and search travel is now declared as facts on
+  `ProviderProfile` (`tooling.functionChannel` / `wireToolShape`,
+  `search.executor` / `coexistWithFunctions`) and resolved once by
+  `composeToolRequest()` in `src/providers/ToolRequestComposer.ts`. `CLI.callLLM`,
+  `DeepSeekProvider`, the proxy providers and `AgentBridge.LLMAdapter` read that
+  result instead of re-deriving it.
+- Behaviour: a native provider (`mistral`, `deepseek`, `openai`) gets the
+  function channel plus the "never write a call as text" rule, not the JSON
+  catalog. Official `deepseek` with Search on sends functions **and**
+  `deepseek_web_search` / `deepseek_read_url` in one `tools[]` (the documented
+  400 only targets other server tools). Prompt providers send no `tools` at all.
+  `web_search` is offered only by a `client` executor.
+- Key decision: keep `getSearchBackend()` and `getTooling()` fallbacks so
+  hand-built profiles and old configs keep working, but make the new descriptors
+  authoritative and validate them at module load.
+- Tests: new `toolRequestComposer.test.ts`, rewritten matrix in
+  `searchRequestComposition.test.ts`, provider suites updated.
+- Pre-existing failure left alone: `no-provider-name-branches.test.ts` fails on
+  `builtinSettings.ts` base-URL defaults that already failed at `HEAD`.
+- Task: tasks/done/T24-refactor-provider-tooling-into-declarative-descriptors-with.md
+
 ## 2026-11-21 — T22: the agent-tab picker reads the settings JSON again
 - Outcome: an OpenAI-compatible provider now offers exactly the model ids its
   `providers.<id>.modelProfiles` declares, instead of the six built-in

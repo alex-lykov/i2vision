@@ -110,7 +110,10 @@ sequenceDiagram
     Note over LLMAdapter: config.providerProfile = getProviderProfile(config.model.provider)
 
     LLMAdapter->>ProviderProfile: getToolRules(profile, tools.length > 0)
-    ProviderProfile-->>LLMAdapter: toolRules = prompt.toolRules || toolPolicy.promptRules
+    ProviderProfile-->>LLMAdapter: toolRules = prompt.toolRules
+
+    LLMAdapter->>ToolRequestComposer: composeToolRequest(profile, tools, searchEnabled)
+    ToolRequestComposer-->>LLMAdapter: { bodyTools, promptCatalog, nativeChannel }
 
     LLMAdapter->>PromptAssembler: build(PromptContext { toolRules, coreRules, ... })
     PromptAssembler-->>LLMAdapter: system/user prompt parts

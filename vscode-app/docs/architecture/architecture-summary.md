@@ -147,7 +147,7 @@ Because the 3D LLM proxy may not always return structured `tool_calls`, `ThreeDL
 ## Configuration and Customization
 
 - Settings (`settings.prompt`, `modelProfiles`) control prompt overrides.
-- `ProviderProfile` stores static per-provider tool rules (`prompt.toolRules` or `toolPolicy.promptRules`).
+- `ProviderProfile` stores static per-provider tool rules (`prompt.toolRules`) and the declarative `tooling` / `search` descriptors (`@anchor:tooling-descriptor`).
 - `AgentSettingsManager` is being migrated to feed user overrides into `AgentBridge.LLMAdapter`, replacing or merging with provider defaults.
 
 This modular design keeps provider-specific quirks (streaming, session sync, tool extraction) behind a common `LLMProvider` interface while centralizing orchestration in `AgentBridge`.

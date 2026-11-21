@@ -137,6 +137,24 @@ describe('FreeDeepSeekProvider.callAPI - options reach the wire, the id does not
     expect(body.search).toBe(false);
   });
 
+  it('AC3: never puts tools on the wire (prompt channel)', async () => {
+    const provider = new FreeDeepSeekProvider('http://localhost:9999');
+
+    await provider.callAPI({
+      model: FREE_DEEPSEEK_REAL_MODEL,
+      messages: [{ role: 'user', content: 'read it' }],
+      search: true,
+      tools: [{ type: 'function', function: { name: 'read_file', parameters: {} } }],
+    } as any);
+
+    // The prompt channel has no `tools[]`: the catalog lives in the system
+    // prompt, composed by `ToolRequestComposer`.
+    // (`@anchor:tooling-descriptor`)
+    const body = sentBody();
+    expect(body.tools).toBeUndefined();
+    expect(body.search).toBe(true);
+  });
+
   it('AC4: a stored legacy id seeds the options but is never sent', async () => {
     const provider = new FreeDeepSeekProvider('http://localhost:9999');
 

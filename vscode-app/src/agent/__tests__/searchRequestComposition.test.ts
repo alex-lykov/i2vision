@@ -6,19 +6,15 @@
  */
 
 /**
- * Aligned web-search capability: the provider PROFILE decides the search shape,
- * never a provider-name branch. `CLI.callLLM` composes it once:
+ * Provider-matrix test for tool/search composition.
  *
- *   - `server-tools` (official DeepSeek) — the API declares/executes
- *     `deepseek_web_search`; the provider receives `search: true` + the
- *     `serverTools` names and drops function tools.
- *   - `proxy-sources` (free-deepseek / 3dllm) — the proxy searches; it receives
- *     the boolean `search_enabled` and keeps function tools.
- *   - `none` — the toggle is ignored entirely.
+ * The provider PROFILE declares facts (`tooling` + `search.executor`); one
+ * composer turns them into the request shape. This file asserts, per profile:
+ *   - what `bodyTools` carries (function tools, server tools, none);
+ *   - whether the prompt catalog is present;
+ *   - which search flags travel.
  *
- * And the client `web_search` function tool is never offered, because no
- * supported backend performs search client-side (`@anchor:client-search-deferred`).
- * (`@anchor:server-side-search`) (`@anchor:search-capability`)
+ * (`@anchor:tooling-descriptor`) (`@anchor:search-capability`)
  */
 
 const logSpy = jest.fn();
@@ -58,30 +54,85 @@ import { LLMAdapter } from '../AgentBridge.LLMAdapter';
 import {
   getProviderProfile,
   getSearchBackend,
+  getSearchExecutor,
+  getTooling,
+  NATIVE_TOOL_CHANNEL_RULE,
   SEARCH_TURN_RULE_BEGIN,
   SEARCH_TURN_RULE_END,
+  SERVER_TOOL_NAMES,
   stripSearchTurnRule,
   wrapSearchTurnRule,
 } from '../../providers/ProviderProfile';
+import { composeToolRequest } from '../../providers/ToolRequestComposer';
 
 const READ_FILE_TOOL = { type: 'function', function: { name: 'read_file', parameters: {} } } as any;
 
+const SERVER_DECLARATIONS = [
+  { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+  { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+];
+
 describe('search capability is provider-profile data', () => {
-  it('declares a backend for every search-capable provider and none for the rest', () => {
+  it('maps every executor onto its legacy backend view', () => {
     expect(getSearchBackend(getProviderProfile('free-deepseek'))).toBe('proxy-sources');
     expect(getSearchBackend(getProviderProfile('3dllm'))).toBe('proxy-sources');
     expect(getSearchBackend(getProviderProfile('deepseek'))).toBe('server-tools');
     expect(getSearchBackend(getProviderProfile('ollama'))).toBe('none');
     expect(getSearchBackend(getProviderProfile('mistral'))).toBe('none');
+    expect(getSearchBackend(getProviderProfile('inception'))).toBe('none');
   });
 
-  it('gives the server-tools backend an explicit server-tool list', () => {
-    const tools = getProviderProfile('deepseek').search?.serverTools ?? [];
-    expect(tools).toEqual(expect.arrayContaining(['deepseek_web_search', 'deepseek_read_url']));
+  it('gives the server executor an explicit server-tool list', () => {
+    const profile = getProviderProfile('deepseek');
+    expect(profile.search?.serverTools).toEqual(expect.arrayContaining([...SERVER_TOOL_NAMES]));
+    expect(getSearchExecutor(profile)).toBe('server');
+    expect(profile.search?.coexistWithFunctions).toBe(true);
   });
 });
 
-describe('CLI.callLLM composes the search request from the profile', () => {
+describe('composer matrix: body tools, prompt catalog, search flags', () => {
+  it('proxy / prompt channel: no wire tools, full catalog, boolean search only', () => {
+    const composed = composeToolRequest(getProviderProfile('free-deepseek'), [READ_FILE_TOOL], true);
+    expect(composed.bodyTools).toBeUndefined();
+    expect(composed.promptCatalog).toEqual([READ_FILE_TOOL]);
+    expect(composed.nativeChannel).toBe(false);
+    expect(composed.searchFlags).toEqual({ search_enabled: true, search: true });
+  });
+
+  it('server / native channel: functions and server tools share tools[]', () => {
+    const profile = getProviderProfile('deepseek');
+    const composed = composeToolRequest(profile, [READ_FILE_TOOL], true);
+    expect(composed.bodyTools).toEqual([READ_FILE_TOOL, ...SERVER_DECLARATIONS]);
+    expect(composed.promptCatalog).toEqual([]);
+    expect(composed.nativeChannel).toBe(true);
+    expect(composed.searchFlags.search_enabled).toBe(true);
+    expect(composed.searchFlags.search).toBe(true);
+    expect(composed.searchFlags.serverTools).toEqual([...SERVER_TOOL_NAMES]);
+  });
+
+  it('server / native channel on a non-search turn: functions only', () => {
+    const composed = composeToolRequest(getProviderProfile('deepseek'), [READ_FILE_TOOL], false);
+    expect(composed.bodyTools).toEqual([READ_FILE_TOOL]);
+    expect(composed.searchFlags).toEqual({ search_enabled: false });
+  });
+
+  it('native / no search: functions on the wire, empty catalog', () => {
+    const composed = composeToolRequest(getProviderProfile('mistral'), [READ_FILE_TOOL], false);
+    expect(composed.bodyTools).toEqual([READ_FILE_TOOL]);
+    expect(composed.promptCatalog).toEqual([]);
+    expect(composed.nativeChannel).toBe(true);
+    expect(composed.searchFlags).toEqual({ search_enabled: false });
+  });
+
+  it('prompt / no search: catalog present, nothing on the wire', () => {
+    const composed = composeToolRequest(getProviderProfile('ollama'), [READ_FILE_TOOL], false);
+    expect(composed.bodyTools).toBeUndefined();
+    expect(composed.promptCatalog).toEqual([READ_FILE_TOOL]);
+    expect(composed.searchFlags).toEqual({ search_enabled: false });
+  });
+});
+
+describe('CLI.callLLM composes the request from the profile', () => {
   let cli: CLI;
   let seen: any[];
 
@@ -110,27 +161,29 @@ describe('CLI.callLLM composes the search request from the profile', () => {
     return seen[0];
   }
 
-  it('proxy-sources: search turn marker + boolean flag, function tools kept', async () => {
+  it('proxy: search flags travel, no tools[] on the wire (prompt channel)', async () => {
     const req = await run('free-deepseek', true);
     expect(req.search_enabled).toBe(true);
     expect(req.search).toBe(true);
     expect(req.serverTools).toBeUndefined();
-    expect(req.tools).toEqual([READ_FILE_TOOL]);
+    expect(req.tools).toBeUndefined();
   });
 
-  it('server-tools: declares server tools and marks the turn as a search turn', async () => {
+  it('server: one tools[] carries functions and server tools', async () => {
     const req = await run('deepseek', true);
     expect(req.search).toBe(true);
-    expect(req.serverTools).toEqual(
-      expect.arrayContaining(['deepseek_web_search', 'deepseek_read_url'])
-    );
+    expect(req.search_enabled).toBe(true);
+    expect(req.tools).toEqual([READ_FILE_TOOL, ...SERVER_DECLARATIONS]);
+    expect(req.serverTools).toEqual([...SERVER_TOOL_NAMES]);
   });
 
-  it('none: the search toggle is not forwarded at all', async () => {
+  it('none: the search toggle is not forwarded and no tools are hidden', async () => {
     const req = await run('ollama', true);
     expect(req.search_enabled).toBe(false);
     expect(req.search).toBeUndefined();
     expect(req.serverTools).toBeUndefined();
+    // Prompt channel: tools are taught in the prompt, never sent as `tools`.
+    expect(req.tools).toBeUndefined();
   });
 
   it('search off: no backend gets a search turn', async () => {
@@ -183,13 +236,18 @@ describe('prepareMessages injects the search-turn capability block', () => {
     return msgs as Array<{ role: string; content: string }>;
   }
 
+  function allText(msgs: Array<{ role: string; content: string }>) {
+    return msgs.map(m => m.content).join('\n');
+  }
+
   function systemText(msgs: Array<{ role: string; content: string }>) {
     return msgs.filter(m => m.role === 'system').map(m => m.content).join('\n');
   }
 
-  it('server-tools: states that web search is on this turn', async () => {
+  it('server: states that web search is on this turn', async () => {
     const adapter = new LLMAdapter(new CLI('C:/ws', { appendLine: () => undefined }), diag);
-    const system = systemText(await prepared(adapter, 'deepseek', true));
+    const msgs = await prepared(adapter, 'deepseek', true);
+    const system = systemText(msgs);
     expect(system).toContain(SEARCH_TURN_RULE_BEGIN);
     expect(system).toContain('deepseek_web_search');
     expect(system.toLowerCase()).toContain('web search is on');
@@ -199,22 +257,30 @@ describe('prepareMessages injects the search-turn capability block', () => {
     expect(system).not.toContain('must not be emitted as function calls');
   });
 
-  it('scopes the tool-call protocol to the listed function tools on a search turn', async () => {
+  it('AC5: a native provider gets the native-channel rule, not the text catalog', async () => {
     const adapter = new LLMAdapter(new CLI('C:/ws', { appendLine: () => undefined }), diag);
-    const msgs = await prepared(adapter, 'deepseek', true);
-    const all = msgs.map(m => m.content).join('\n');
-    // The catalog is a session-level part placed in the first user message.
-    expect(all).toContain('Web search is separate and needs no function call');
+    const text = allText(await prepared(adapter, 'deepseek', true));
+    expect(text).toContain(NATIVE_TOOL_CHANNEL_RULE);
+    expect(text).not.toContain('AVAILABLE TOOLS (JSON format)');
+    expect(text).not.toContain('Output ONLY:');
   });
 
-  it('proxy-sources: states the same capability for the proxy backend', async () => {
+  it('scopes the text catalog to the listed function tools on a prompt-channel search turn', async () => {
+    const adapter = new LLMAdapter(new CLI('C:/ws', { appendLine: () => undefined }), diag);
+    const msgs = await prepared(adapter, 'free-deepseek', true);
+    const text = allText(msgs);
+    expect(text).toContain('AVAILABLE TOOLS (JSON format)');
+    expect(text).toContain('Web search is separate and needs no function call');
+  });
+
+  it('proxy: states the same capability for the proxy backend', async () => {
     const adapter = new LLMAdapter(new CLI('C:/ws', { appendLine: () => undefined }), diag);
     const system = systemText(await prepared(adapter, 'free-deepseek', true));
     expect(system).toContain(SEARCH_TURN_RULE_BEGIN);
     expect(system.toLowerCase()).toContain('web search is on');
   });
 
-  it('none: a provider without a backend never claims web access', async () => {
+  it('none: a provider without an executor never claims web access', async () => {
     const adapter = new LLMAdapter(new CLI('C:/ws', { appendLine: () => undefined }), diag);
     const system = systemText(await prepared(adapter, 'ollama', true));
     expect(system).not.toContain(SEARCH_TURN_RULE_BEGIN);

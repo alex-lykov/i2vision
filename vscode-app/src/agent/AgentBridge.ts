@@ -70,7 +70,8 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
-import {getProviderProfile, getSearchBackend, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
+import {getProviderProfile, getSearchExecutor, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
+import {isWebSearchUsableForProvider} from '../providers/ToolRequestComposer';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
 export interface ContextProfile {
@@ -943,31 +944,16 @@ export class AgentBridge {
 
   /**
    * Drop tools the current provider cannot actually execute. `web_search` is a
-   * **client-side** search tool. Every backend we currently support performs
-   * search server-side:
-   *   - `proxy-sources` — the proxy runs the search and bakes the answer into
-   *     the response text; it never emits a `sources` array the client can
-   *     surface, so a client `web_search` call can only return a dead end.
-   *     (T13 curl probe: neither streaming nor non-streaming responses carry
-   *     `sources`/`search_results`/`annotations`.)
-   *   - `server-tools` — the provider API runs its own server tools; the model
-   *     cannot call a `web_search` function because the request carries no
-   *     function tools alongside `deepseek_web_search` (400).
-   *   - `none` — no search at all.
-   * Offering the tool in any of these cases only makes the model call a no-op,
-   * read "no data", and loop until the misbehavior reset. Keep the registry
-   * entry (the capability model in T12 needs a declared `web_search`), but do
-   * NOT offer it to the model. Only a genuine client-side backend (none yet)
-   * would make it usable. (`@anchor:server-side-search`)
+   * **client-side** search tool: it is offered only when the provider profile's
+   * search executor actually runs on the client. A `server` / `proxy` executor
+   * performs the search outside the agent loop, and `none` has no search at
+   * all, so offering the tool there only makes the model call a no-op.
+   * (`@anchor:server-side-search`) (`@anchor:search-capability`)
    */
   private isToolUsable(tool: LLMTool): boolean {
     const name = (tool as any).function?.name ?? (tool as any).name;
     if (name === 'web_search') {
-      // No supported backend performs search client-side; hide it everywhere.
-      // (A future client-side backend would compare
-      // `getSearchBackend(getProviderProfile(...))` against its kind here.)
-      // (`@anchor:client-search-deferred`)
-      return false;
+      return isWebSearchUsableForProvider(this.config.model.provider);
     }
     return true;
   }
@@ -2031,15 +2017,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                   };
                 }
                 const profile = getProviderProfile(this.config.model.provider);
-                const backend = getSearchBackend(profile);
-                // Search card is shown for both `proxy-sources` and
-                // `server-tools`; `none` gets no card.
-                if (backend === 'none') break;
-                // `server-tools` search is API-decided: the model may not have
+                const executor = getSearchExecutor(profile);
+                // Search card is shown for every executor that actually
+                // searches; `none` gets no card.
+                if (executor === 'none') break;
+                // A server-side search is API-decided: the model may not have
                 // searched at all this turn. Without real sources there is
                 // nothing to show, and a "no citations" card would claim a
                 // search that never happened — render nothing instead.
-                if (backend === 'server-tools' && sources.length === 0) break;
+                if (executor === 'server' && sources.length === 0) break;
                 const query = (() => {
                   for (let mi = messages.length - 1; mi >= 0; mi--) {
                     const m: any = messages[mi];
@@ -2179,10 +2165,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           // and the chunks are delivered. Only real citations produce a card.
           // (`@verify:2026-11-16`)
           if (terminalSearchChunk && !searchCardsEmitted && this.config.model.searchEnabled) {
-            const backend = getSearchBackend(getProviderProfile(this.config.model.provider));
+            const executor = getSearchExecutor(getProviderProfile(this.config.model.provider));
             const sources: Array<{ title?: string; url?: string; snippet?: string }> =
               Array.isArray((terminalSearchChunk as any).sources) ? (terminalSearchChunk as any).sources : [];
-            if (backend === 'server-tools' && sources.length > 0) {
+            if (executor === 'server' && sources.length > 0) {
               const query = (() => {
                 for (let mi = messages.length - 1; mi >= 0; mi--) {
                   const m: any = messages[mi];

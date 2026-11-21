@@ -21,10 +21,12 @@ import {LLMProviderCapabilities} from '../types/provider-types';
 import {
   getSearchTurnRule,
   getToolRules,
+  NATIVE_TOOL_CHANNEL_RULE,
   ProviderProfile,
   stripSearchTurnRule,
   wrapSearchTurnRule,
 } from '../providers/ProviderProfile';
+import {composeToolRequest} from '../providers/ToolRequestComposer';
 import {Diagnostics} from './AgentBridge.Diagnostics';
 import {PromptConfig} from './prompt/PromptConfig';
 import {assemblePrompt, defaultPromptParts} from './prompt/PromptAssembler';
@@ -426,6 +428,15 @@ export class LLMAdapter {
       ? undefined
       : ([config.projectContext, modelProfile?.projectContextText || promptCfg?.projectContextText].filter(Boolean).join('\n\n') || undefined);
     const toolProtocolEnabled = modelProfile?.toolProtocolEnabled ?? promptCfg?.toolProtocolEnabled;
+    // The composer owns the channel decision: a prompt-channel provider is
+    // taught the text-JSON catalog, a native provider is told to use the
+    // function channel instead, and nothing else gets either.
+    // (`@anchor:tooling-descriptor`)
+    const composed = config.providerProfile
+      ? composeToolRequest(config.providerProfile, tools, config.searchEnabled)
+      : undefined;
+    const nativeChannel = composed?.nativeChannel ?? false;
+    const catalogTools = composed?.promptCatalog ?? tools;
     // Search turns state the provider's web capability explicitly. Without it
     // the model reasons from the workspace tool catalog (file / git / terminal /
     // build) and answers "I have no web access" although the request carries
@@ -435,15 +446,21 @@ export class LLMAdapter {
     const searchTurnRule = config.providerProfile
       ? getSearchTurnRule(config.providerProfile, config.searchEnabled)
       : undefined;
-    let toolProtocol = toolProtocolEnabled === false
-      ? ''
-      : this.formatToolsForSystemPrompt(tools);
-    if (searchTurnRule && toolProtocol) {
+    let toolProtocol = '';
+    if (toolProtocolEnabled !== false) {
+      if (nativeChannel) {
+        // The endpoint has a real function channel: the model must not write a
+        // call as text. There is no text catalog to teach.
+        toolProtocol = tools.length > 0 ? NATIVE_TOOL_CHANNEL_RULE : '';
+      } else if (catalogTools.length > 0) {
+        toolProtocol = this.formatToolsForSystemPrompt(catalogTools);
+      }
+    }
+    if (searchTurnRule && toolProtocol && !nativeChannel) {
       // The catalog ends with "do not describe a tool call in prose". On a
-      // search turn the search is decided by the model without a function call
-      // (server-tools) or by the service (proxy-sources), so that sentence is
-      // what made the model refuse to answer at all. Scope it to the listed
-      // function tools. (`@anchor:search-capability`)
+      // server/proxy search turn the search is decided outside the function
+      // channel, so that sentence is what made the model refuse to answer at
+      // all. Scope it to the listed function tools. (`@anchor:search-capability`)
       toolProtocol = `${toolProtocol}\n\nThe rule above applies to the function tools listed here. Web search is separate and needs no function call.`;
     }
     const providerPromptOverrides = config.providerPromptRules?.[config.provider];

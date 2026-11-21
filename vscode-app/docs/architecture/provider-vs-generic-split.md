@@ -43,9 +43,19 @@ A free provider does not delete the cost-cap code; it sets `pricing = null` so t
 
 ```ts
 interface ProviderProfile {
-  id: ProviderId; // 'mistral' | 'ollama' | 'deepseek' | '3dllm'
+  id: ProviderId; // 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai'
   modelDefaults: { temperature; maxTokens; topP; stop? };
-  toolPolicy: { mode: 'native' | 'prompt'; promptRules? };
+  /** One fact per axis; consumers never branch on a provider name. */
+  tooling: {
+    functionChannel: 'native' | 'prompt' | 'none';
+    wireToolShape: 'openai-functions' | 'none';
+  };
+  search?: {
+    executor: 'server' | 'proxy' | 'client' | 'none';
+    serverTools?: ('deepseek_web_search' | 'deepseek_read_url')[];
+    coexistWithFunctions?: boolean;
+    systemRule?: string;
+  };
   prompt?: { systemRole?; toolRules? };
   sessionPolicy: { compactionThreshold; resetOnProviderChange };
   pricing: { inputPer1k: number; outputPer1k: number } | null; // null = free

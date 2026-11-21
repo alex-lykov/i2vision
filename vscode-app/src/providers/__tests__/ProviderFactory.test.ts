@@ -21,7 +21,7 @@ import { DeepSeekProvider } from '../deepseek/DeepSeekProvider';
 import { ThreeDLlmProvider } from '../3dllm/ThreeDLlmProvider';
 import { FreeDeepSeekProvider } from '../3dllm/FreeDeepSeekProvider';
 import { MistralProvider } from '../mistral/MistralProvider';
-import { getProviderProfile } from '../ProviderProfile';
+import { getProviderProfile, getSearchExecutor, getTooling, validateProviderProfiles } from '../ProviderProfile';
 import {
   DEEPSEEK_DEFAULT_MODEL,
   DEEPSEEK_MAX_CONTEXT_LENGTH,
@@ -149,7 +149,25 @@ describe('ProviderFactory', () => {
       expect(profile.id).toBe('deepseek');
       expect(profile.defaultModel).toBe(DEEPSEEK_DEFAULT_MODEL);
       expect(profile.maxContextLength).toBe(DEEPSEEK_MAX_CONTEXT_LENGTH);
-      expect(profile.toolPolicy.mode).toBe('native');
+      // One descriptor owns both facts; there is no second switch to disagree.
+      expect(getTooling(profile)).toEqual({
+        functionChannel: 'native',
+        wireToolShape: 'openai-functions',
+      });
+    });
+
+    it('AC7: every profile is internally consistent', () => {
+      // Validation runs at module load; this pins the matrix so an inconsistent
+      // descriptor fails a test instead of degrading mid-turn.
+      expect(validateProviderProfiles()).toEqual([]);
+      for (const provider of ['mistral', 'ollama', 'deepseek', 'free-deepseek', '3dllm', 'inception', 'openai']) {
+        const profile = getProviderProfile(provider);
+        const tooling = getTooling(profile);
+        expect(tooling.functionChannel === 'native').toBe(tooling.wireToolShape === 'openai-functions');
+        if (getSearchExecutor(profile) === 'server') {
+          expect(profile.search?.serverTools?.length).toBeGreaterThan(0);
+        }
+      }
     });
 
     it('should not rewrite proxy ids through the deepseek profile aliases', () => {

@@ -2,9 +2,9 @@
 id: T24
 title: "Refactor provider tooling into declarative descriptors with one composer"
 type: chore
-status: pending
+status: done
 priority: P1
-progress: 0
+progress: 100
 docs:
   - README.md#providers
   - changelog.md#unreleased
@@ -12,7 +12,7 @@ tags:
   - "@task:T24"
 created: 2026-11-21
 commits: []              # append SHAs at close
-# closed: YYYY-MM-DD     # uncomment when status: done
+closed: 2026-11-21
 ---
 
 ## Goal
@@ -69,27 +69,27 @@ tool behaviour from a provider name or from a second, unrelated switch.
 
 ### 1. Descriptors (facts only, no behaviour)
 
-- [ ] `ProviderProfile.ts` — add
+- [x] `ProviderProfile.ts` — add
       `interface ProviderTooling { functionChannel: 'native' | 'prompt' | 'none'; wireToolShape: 'openai-functions' | 'none'; }`
       and replace `ProviderToolPolicy` / `toolPolicy` with it. Keep a read-only
       shim `getTooling(profile)` that maps legacy `toolPolicy.mode` so old
       configs keep working for one release.
-- [ ] Widen `ProviderSearchConfig` (`:54-65`) from `backend` to
+- [x] Widen `ProviderSearchConfig` (`:54-65`) from `backend` to
       `executor: 'server' | 'proxy' | 'client' | 'none'` plus
       `coexistsWithFunctions: boolean` (default `false`; `true` only where the
       docs allow functions next to the declared server tools).
-- [ ] Fill the matrix in `PROVIDER_PROFILES`: `deepseek` =
+- [x] Fill the matrix in `PROVIDER_PROFILES`: `deepseek` =
       `native` / `openai-functions` / `server` + `coexistsWithFunctions: true`;
       `free-deepseek`, `3dllm` = `prompt` / `none` / `proxy`; `ollama` =
       `prompt` / `none` / `none`; `mistral`, `openai`, `inception` = `native` /
       `openai-functions` / `none`. Fix the `mistral` contradiction.
-- [ ] Validate the matrix at module load (throw or log when
+- [x] Validate the matrix at module load (throw or log when
       `native` + `none` wire shape, or `server` without `serverTools`), so an
       inconsistent profile fails fast instead of silently degrading.
 
 ### 2. One composer
 
-- [ ] New `src/providers/ToolRequestComposer.ts` exporting
+- [x] New `src/providers/ToolRequestComposer.ts` exporting
       `composeToolRequest(profile, requestedTools, searchWanted)` →
       `{ bodyTools?, promptCatalog, searchFlags }` implementing:
       `prompt` → no `bodyTools`, full catalog;
@@ -100,46 +100,46 @@ tool behaviour from a provider name or from a second, unrelated switch.
       `proxy` → no server tools, `search: true`;
       `client` → `web_search` becomes a real tool in `bodyTools`/catalog;
       `none` → nothing.
-- [ ] `cliIntegration.ts:1142-1179` — replace the hand-built
+- [x] `cliIntegration.ts:1142-1179` — replace the hand-built
       `search_enabled` / `search` / `serverTools` block with a single
       `composeToolRequest(...)` call.
-- [ ] `DeepSeekProvider.ts:242-273` — delete the functions-versus-server-tools
+- [x] `DeepSeekProvider.ts:242-273` — delete the functions-versus-server-tools
       exclusivity; declare exactly what the composer put in `bodyTools`.
-- [ ] `FreeDeepSeekProvider` / `ThreeDLlmProvider` — assert (log once) when
+- [x] `FreeDeepSeekProvider` / `ThreeDLlmProvider` — assert (log once) when
       `request.tools` is non-empty instead of ignoring it silently.
-- [ ] `AgentBridge.LLMAdapter.prepareMessages` (`:419-448`, catalog at
+- [x] `AgentBridge.LLMAdapter.prepareMessages` (`:419-448`, catalog at
       `AgentBridge.LLMAdapter.ts:752-763`) — build the tool protocol section from
       `tooling.functionChannel` + the composer's `promptCatalog`, not from the
       global `toolProtocolEnabled` default. `prompt.toolProtocolEnabled` remains a
       user override that can only *disable* the section, never re-enable it for a
       native provider.
-- [ ] `AgentBridge.isToolUsable` (`:963-973`) — replace the hardcoded
+- [x] `AgentBridge.isToolUsable` (`:963-973`) — replace the hardcoded
       `return false` with `search.executor === 'client'`; delete the
       "deferred" comment once the descriptor expresses it.
 
 ### 3. Prompt parity
 
-- [ ] Add the missing native-channel rule ("emit the call through the function
+- [x] Add the missing native-channel rule ("emit the call through the function
       channel; never write a tool call as text/JSON in `content`") next to
       `formatToolsCompact`, applied whenever `functionChannel === 'native'`.
-- [ ] Keep `SEARCH_TURN_RULES` (`:79-96`) keyed by `executor`, and add a
+- [x] Keep `SEARCH_TURN_RULES` (`:79-96`) keyed by `executor`, and add a
       `client` entry; remove the `server-tools` wording that implies the model
       must not call functions.
 
 ### 4. Tests
 
-- [ ] `src/providers/__tests__/searchRequestComposition.test.ts` — rewrite as a
+- [x] `src/providers/__tests__/searchRequestComposition.test.ts` — rewrite as a
       provider matrix asserting, per profile: body `tools` shape, prompt-catalog
       presence, and the `search` / `search_enabled` flags.
-- [ ] `ProviderFactory.test.ts:152` — replace the `toolPolicy.mode` assertion
+- [x] `ProviderFactory.test.ts:152` — replace the `toolPolicy.mode` assertion
       with internal-consistency checks of the new descriptors.
-- [ ] New `src/providers/__tests__/toolRequestComposer.test.ts` — one case per
+- [x] New `src/providers/__tests__/toolRequestComposer.test.ts` — one case per
       `executor` value, including `server` + `coexistsWithFunctions` (functions
       and server tools in one array) and `client`.
-- [ ] `src/providers/deepseek/__tests__/DeepSeekProvider.test.ts` — pin that a
+- [x] `src/providers/deepseek/__tests__/DeepSeekProvider.test.ts` — pin that a
       turn carrying function tools **and** a search backend declares both in
       `tools[]` and still emits `reasoning_content` round-trip unchanged.
-- [ ] Golden check: no `getProviderProfile(...)`/provider-name branch decides
+- [x] Golden check: no `getProviderProfile(...)`/provider-name branch decides
       tool shape outside `ToolRequestComposer` and `isToolUsable`.
 
 ## Acceptance criteria
@@ -192,6 +192,37 @@ tool behaviour from a provider name or from a second, unrelated switch.
 
 ## Log
 
+### [2026-11-21] — Closed
+- Replaced `toolPolicy` + `transport.nativeToolCalls` with one `tooling`
+  descriptor (`functionChannel` / `wireToolShape`); `nativeToolCalls` is now
+  derived in `getProviderCapabilities()` and the `mistral` contradiction is gone.
+- Widened `search` to `executor: 'server' | 'proxy' | 'client' | 'none'` plus
+  `coexistWithFunctions`; kept `getSearchBackend()` as the derived legacy view
+  and `getTooling()` maps old `toolPolicy.mode` configs.
+- Added `src/providers/ToolRequestComposer.ts` (`composeToolRequest`,
+  `isWebSearchUsable`) and wired `CLI.callLLM`, `DeepSeekProvider`,
+  `FreeDeepSeekProvider`, `ThreeDLlmProvider`, `AgentBridge.LLMAdapter` and
+  `AgentBridge.isToolUsable` through it.
+- Official `deepseek` now sends functions + `deepseek_web_search` /
+  `deepseek_read_url` in one `tools[]`; prompt-channel providers send no `tools`
+  at all and log once if a direct caller passes some.
+- Prompt parity: `native` providers get `NATIVE_TOOL_CHANNEL_RULE` instead of the
+  text-JSON catalog; `SEARCH_TURN_RULES` keyed by `executor` incl. `client`.
+- Descriptor validation at module load (`validateProviderProfiles()`), asserted
+  by `ProviderFactory.test.ts`.
+- Tests: new `toolRequestComposer.test.ts`; rewritten
+  `searchRequestComposition.test.ts`; updated `DeepSeekProvider.test.ts`,
+  `FreeDeepSeekProvider.test.ts`, `serverSideSearch.test.ts`.
+- Docs: README Providers section, changelog `(T24)`, `docs/architecture/tool-system.md`,
+  `provider-vs-generic-split.md`, `flow-diagram.md`, `architecture-summary.md`,
+  `docs/web-search-card.md`.
+- Tags: no `@task:T24` left in `src`; the long-lived anchor is
+  `@anchor:tooling-descriptor` (+ `@doc:README.md#providers`).
+- Verified: `tsc --noEmit` exit 0; provider/composer/search suites green;
+  `npm run sync:check` → `sync:check ok (… 23 tasks known)`.
+- Pre-existing, out of scope: `no-provider-name-branches.test.ts` fails on
+  `builtinSettings.ts:104-107` base-URL defaults that already failed at `HEAD`.
+
 ### [2026-11-21] — Created
 - scaffolded with `scripts/task-new.js`, then filled from the T23 root-cause
   analysis
@@ -209,12 +240,12 @@ tool behaviour from a provider name or from a second, unrelated switch.
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T24` removed from src
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T24)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green
+- [x] `@task:T24` removed from src
+- [x] `@doc:` anchors valid
+- [x] README updated (if behaviour changed)
+- [x] changelog `(T24)` bullet added
+- [x] sync:check passes
+- [x] moved to `tasks/done/`
+- [x] journal.md updated
+- [x] progress.md updated

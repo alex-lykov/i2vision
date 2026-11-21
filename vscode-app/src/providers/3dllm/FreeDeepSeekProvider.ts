@@ -92,6 +92,8 @@ export class FreeDeepSeekProvider implements LLMProvider {
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000;
   private readonly MAX_RETRY_DELAY_MS: number = 10000;
+  /** The prompt channel has no `tools[]`; report the fact once, never per call. */
+  private warnedUnsupportedTools = false;
 
   constructor(
     baseUrl: string,
@@ -228,8 +230,13 @@ export class FreeDeepSeekProvider implements LLMProvider {
             if (sessionId) {
               body.session_id = sessionId;
             }
-            if (request.tools && request.tools.length > 0) {
-              body.tools = request.tools;
+            // Prompt channel: tools travel in the system prompt, never on the
+            // wire. `ToolRequestComposer` must not hand us `tools`; if a direct
+            // caller does, say so once instead of silently dropping it.
+            // (`@anchor:tooling-descriptor`)
+            if (request.tools && request.tools.length > 0 && !this.warnedUnsupportedTools) {
+              this.warnedUnsupportedTools = true;
+              this.log(`ignoring ${request.tools.length} tools: free-deepseek uses the prompt channel (no tools[] on the wire)`);
             }
 
             this.log(`Sending to ${this.baseUrl}/v1/chat/completions: model=${model}, thinking=${selection.thinking}, search=${selection.search}, messages=${messages.length}`);

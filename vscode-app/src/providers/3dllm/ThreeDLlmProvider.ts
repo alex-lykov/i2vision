@@ -33,6 +33,8 @@ export class ThreeDLlmProvider implements LLMProvider {
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000; // 1 second base delay
   private readonly MAX_RETRY_DELAY_MS: number = 10000; // 10 seconds max delay
+  /** The prompt channel has no `tools[]`; report the fact once, never per call. */
+  private warnedUnsupportedTools = false;
 
   constructor(baseUrl: string, defaultModel: string, errorHandler: ErrorHandler, outputChannel?: any) {
     this.baseUrl = baseUrl;
@@ -122,9 +124,13 @@ export class ThreeDLlmProvider implements LLMProvider {
           max_tokens: request.maxTokens || 4096
         };
 
-        // Forward tools if provided (OpenAI-compatible tools parameter)
-        if (request.tools && request.tools.length > 0) {
-          body.tools = request.tools;
+        // Prompt channel: tools travel in the system prompt, never on the
+        // wire. `ToolRequestComposer` must not hand us `tools`; if a direct
+        // caller does, say so once instead of silently dropping it.
+        // (`@anchor:tooling-descriptor`)
+        if (request.tools && request.tools.length > 0 && !this.warnedUnsupportedTools) {
+          this.warnedUnsupportedTools = true;
+          this.log(`[3D LLM] ignoring ${request.tools.length} tools: 3dllm uses the prompt channel (no tools[] on the wire)`);
         }
 
         // Forward thinking/search toggle if specified (supported by DeepSeek Web API proxy).

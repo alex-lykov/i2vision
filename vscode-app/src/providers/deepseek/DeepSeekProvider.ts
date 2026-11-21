@@ -114,23 +114,6 @@ export class DeepSeekProvider implements LLMProvider {
     });
   }
 
-  /** Server tools the official API exposes for web search. (`@anchor:search-capability`) */
-  private static readonly SERVER_TOOLS = ['deepseek_web_search', 'deepseek_read_url'];
-
-  /**
-   * Resolve which server tools a request should declare. A request opts into
-   * server-tool search via `search: true`; an explicit `serverTools` array
-   * overrides the default set. Returns `[]` for non-search turns. (`@anchor:search-capability`)
-   */
-  private resolveServerTools(request: LLMRequest): string[] {
-    // `search_enabled` is the wire field the adapter sets; `search` is the
-    // typed alias. Either enables a server-tool (search) turn. (`@anchor:search-capability`)
-    const wantSearch = request.search === true || (request as any).search_enabled === true;
-    if (!wantSearch) return [];
-    const declared = (request as any).serverTools;
-    return Array.isArray(declared) && declared.length > 0 ? declared : DeepSeekProvider.SERVER_TOOLS;
-  }
-
   private buildHeaders(): Record<string, string> {
     return {
       'Content-Type': 'application/json',
@@ -239,37 +222,16 @@ export class DeepSeekProvider implements LLMProvider {
               if (request.topP !== undefined) body.top_p = request.topP;
             }
 
-            // Server-tool (search) turns and function-tool turns are MUTUALLY
-            // EXCLUSIVE: the API returns 422/`tools: other tools cannot be used
-            // together with deepseek_web_search…` for a mixed request. So a
-            // search turn declares ONLY the server tools and drops function
-            // tools + tool_choice entirely; a function-tool turn never declares
-            // server tools. (`@anchor:search-capability`)
-            //
-            // Wire shape (api-docs/guides/web_tools → Chat Completions, and
-            // the Messages example): the tool name IS the type —
-            // `{"type":"deepseek_web_search","name":"deepseek_web_search"}`.
-            // There is no `server_tool` wrapper type (the API answers
-            // `tools[0].type: unknown variant 'server_tool', expected
-            // 'function'`), and a duplicate declaration is rejected too.
-            // (`@verify:2026-11-16`)
-            const serverTools = this.resolveServerTools(request);
-            if (serverTools.length > 0) {
-              body.tools = serverTools.map((name) => ({ type: name, name }));
-              // tool_choice cannot force a server tool (400/`cannot be
-              // forced`) — the model decides — so it is NOT sent on a search
-              // turn. (`@anchor:search-capability`)
-              this.log(`search turn: declaring server tools [${serverTools.join(',')}] (function tools dropped)`);
-            } else {
-              // Forward tools if provided (OpenAI-compatible tools parameter).
-              // Note: `tool_choice: required` / named tools are rejected (400)
-              // in thinking mode, so only `auto`/`none` are meaningful there.
-              if (request.tools && request.tools.length > 0) {
-                body.tools = request.tools;
-              }
-              if (request.tool_choice !== undefined) {
-                body.tool_choice = request.tool_choice;
-              }
+            // The request's `tools` array is composed ONCE by
+            // `ToolRequestComposer` from the provider profile: it already
+            // carries function tools, server-tool declarations, or both in the
+            // documented shape. This class only puts it on the wire.
+            // (`@anchor:tooling-descriptor`) (`@anchor:search-capability`)
+            if (request.tools && request.tools.length > 0) {
+              body.tools = request.tools;
+            }
+            if (request.tool_choice !== undefined) {
+              body.tool_choice = request.tool_choice;
             }
 
             // Vision: images travel as content parts; the API has no `vision`

@@ -209,45 +209,48 @@ no server-side search, so the model called a no-op tool in a loop.
   during streaming and guards the `done` fallback with
   `_syntheticSearchCardSent`, so a turn never renders two identical cards.
 
-### 9.2 Generic capability gate (backend model, `@task:T12`)
+### 9.2 Generic capability gate (executor model, `@task:T12`, `@task:T24`)
 
 Search support is profile data, not a provider-name branch. The boolean
-`supportsSearch` is superseded by a declarative backend descriptor on
-`ProviderProfile.search` (`{ backend, serverTools? }`), resolved by
-`getSearchBackend(profile)`:
+`supportsSearch` is superseded by a declarative descriptor on
+`ProviderProfile.search` (`{ executor, serverTools?, coexistWithFunctions? }`),
+resolved by `getSearchExecutor(profile)`; `getSearchBackend(profile)` is the
+legacy name view derived from it:
 
-| backend          | who searches            | client `web_search` tool | request shape                         |
-| ---------------- | ----------------------- | ------------------------ | ------------------------------------- |
-| `proxy-sources`  | the proxy               | never offered            | function tools + `search_enabled: true` + `search: true` |
-| `server-tools`   | the provider's API      | never offered            | `tools:[{type:'deepseek_web_search'}]`, **no** function tools, **no** `tool_choice` |
-| `none`           | nobody                  | never offered            | search toggle not forwarded           |
+| executor | who searches       | client `web_search` tool     | request shape                         |
+| -------- | ------------------ | ---------------------------- | ------------------------------------- |
+| `proxy`  | the proxy          | hidden                       | function catalog in prompt + `search_enabled: true` + `search: true` |
+| `server` | the provider's API | hidden                       | functions **and** server tools in one `tools[]` when `coexistWithFunctions` |
+| `client` | the client         | offered as a real tool       | `web_search` function + `search_enabled: true` |
+| `none`   | nobody             | hidden                       | search toggle not forwarded           |
 
-- The search shape is composed **once**, in `CLI.callLLM`, from the provider
-  profile (`getSearchBackend()` → `search.serverTools`) — not by a provider-name
-  branch. Both backends therefore satisfy the same generic `web_search`
-  capability: `search: true` marks a search turn for either, and
-  `serverTools` is attached only for `server-tools`. A `none` backend gets
-  `search_enabled: false` whatever the toggle says, with a log line saying why.
-  (`@anchor:server-side-search`) (`@task:T12`)
-- The client `web_search` function is **never** offered
-  (`AgentBridge.isToolUsable()` returns `false` for it unconditionally,
-  `@task:T13`): proxy search is performed by the proxy and only baked into the
-  answer text, and a server-tools turn may not carry function tools (400). The
-  registry entry stays so the capability model has a declared tool and the card
-  can render.
+- The search shape is composed **once**, by `composeToolRequest()` in
+  `src/providers/ToolRequestComposer.ts`, from the profile facts
+  (`tooling.functionChannel`, `tooling.wireToolShape`, `search.executor`,
+  `search.coexistWithFunctions`) — not by a provider-name branch. A `none`
+  executor gets `search_enabled: false` whatever the toggle says, with a log
+  line saying why. (`@anchor:server-side-search`) (`@task:T12`)
+- The client `web_search` function is offered only by a `client` executor
+  (`AgentBridge.isToolUsable()` consults `isWebSearchUsable(profile)`). Proxy
+  search is performed by the proxy and baked into the answer text, and a
+  server-tool turn's search is API-decided; offering the tool there could only
+  return a dead end. The registry entry stays so the capability model has a
+  declared tool and the card can render.
 - The synthetic card on `done` is emitted when search is enabled **and** the
-  backend is not `none` — for `proxy-sources` always (with a truthful
-  "no structured citations" fallback), for `server-tools` only when real
-  citations were returned, because there the search is API-decided and an empty
-  card would claim a search that never happened.
+  executor is not `none` — for `proxy` always (with a truthful
+  "no structured citations" fallback), for `server` only when real citations
+  were returned, because there the search is API-decided and an empty card would
+  claim a search that never happened.
 
-#### 9.2.1 Server tools are mutually exclusive with function tools
+#### 9.2.1 Server tools share `tools[]` with function tools
 
-A `server-tools` turn declares ONLY the server tools and drops function tools
-and `tool_choice` entirely; a function-tool turn never declares server tools.
-The per-request switch currently keys off `search_enabled` (see §6 open
-question 3.2 for where it may move). `tool_choice` is never sent on a search
-turn — the model decides whether to search.
+The Chat Completions API accepts functions and the web tools in one list
+(api-docs `create-chat-completion`); the documented 400 only targets *other
+server tools*. With `coexistWithFunctions: true` (official `deepseek`) a search
+turn declares the function tools first and the server-tool declarations
+(`{"type": name, "name": name}`) after them, so a Search-on turn can still read
+files. A backend that forbids the mix sets `coexistWithFunctions: false` and the
+composer declares the server tools only.
 
 #### 9.2.2 Reply shape + history round-trip
 

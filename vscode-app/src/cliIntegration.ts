@@ -26,7 +26,8 @@ import {promisify} from 'util';
 import * as vscode from 'vscode';
 import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/DomainDetector';
 import {ProviderFactory} from './providers/ProviderFactory';
-import {getProviderProfile, getSearchBackend, parseModelProfiles} from './providers/ProviderProfile';
+import {getProviderProfile, parseModelProfiles} from './providers/ProviderProfile';
+import {composeToolRequest} from './providers/ToolRequestComposer';
 import {isFreeDeepSeekLogicalModel} from './providers/3dllm/FreeDeepSeekProvider';
 import {AgentSettingsManager} from './agent/AgentSettings';
 import {LLMProvider} from './types/provider-types';
@@ -193,8 +194,8 @@ export interface LLMOptions {
   thinkingExplicit?: boolean;
   search_enabled?: boolean;
   /**
-   * Server-tool names to declare on a search turn (`backend === 'server-tools'`).
-   * Composed from the provider profile by `CLI.callLLM`, never by a
+   * Server-tool names to declare on a search turn (`search.executor === 'server'`).
+   * Composed from the provider profile by `ToolRequestComposer`, never by a
    * provider-name branch. (`@anchor:search-capability`)
    */
   serverTools?: string[];
@@ -1130,27 +1131,21 @@ export class CLI {
       // Build prompt string for logging/fallback, but pass structured messages to provider
       const prompt = this.convertMessagesToPrompt(messages);
 
-      // Search capability is provider PROFILE data, not a provider-name branch.
-      // Resolve which backend satisfies the generic `web_search` capability and
-      // compose its request shape once, so every provider gets the same seam:
-      //   - `server-tools`: the API declares/executes the search. The provider
-      //     must receive the tool names and a `search: true` turn marker.
-      //   - `proxy-sources`: the proxy searches server-side; a plain boolean
-      //     flag is the whole request shape.
-      //   - `none`: search is not attached at all, whatever the toggle says.
-      // (`@anchor:server-side-search`) (`@anchor:search-capability`)
+      // The provider PROFILE decides how tools and search travel. One composer
+      // turns those facts plus this turn's tools into the request shape, so no
+      // consumer re-derives tool behaviour from a provider name.
+      // (`@anchor:tooling-descriptor`) (`@anchor:search-capability`)
       const searchProfile = provider ? getProviderProfile(provider) : undefined;
-      const searchBackend = searchProfile ? getSearchBackend(searchProfile) : 'none';
       // A switch pinned in the model profile / provider settings describes the
       // endpoint, so it outranks the agent's own toggle.
       const pinnedSearch = llmProvider.searchPreference?.();
       const searchRequested = pinnedSearch ?? (options?.search_enabled === true);
-      const searchWanted = searchRequested && searchBackend !== 'none';
-      const serverTools = searchBackend === 'server-tools'
-        ? (searchProfile?.search?.serverTools ?? options?.serverTools ?? [])
-        : [];
-      if (searchRequested && searchBackend === 'none') {
-        this.log(`[LLM] search toggle ignored: provider ${provider} declares no search backend`);
+      const composed = searchProfile
+        ? composeToolRequest(searchProfile, tools, searchRequested)
+        : { bodyTools: tools, promptCatalog: [], nativeChannel: false, searchFlags: { search_enabled: false } };
+      if (searchRequested && searchProfile && composed.searchFlags.serverTools === undefined
+          && composed.searchFlags.search === undefined) {
+        this.log(`[LLM] search toggle ignored: provider ${provider} declares no search executor`);
       }
 
       // Call the provider with structured messages (preferred) and flat prompt as fallback
@@ -1164,18 +1159,15 @@ export class CLI {
         stream: stream,
         thinking_enabled: options?.thinking_enabled,
         thinkingExplicit: options?.thinkingExplicit,
-        search_enabled: searchBackend === 'none' ? false : searchRequested,
-        // `search: true` is the backend-agnostic "this is a search turn" marker:
-        // DeepSeekProvider turns it into server-tool declarations, the proxy
-        // providers map it onto their alias + `search_enabled` flags.
-        ...(searchWanted ? { search: true } : {}),
-        ...(searchWanted && serverTools.length > 0 ? { serverTools } : {}),
+        search_enabled: composed.searchFlags.search_enabled,
+        ...(composed.searchFlags.search ? { search: true } : {}),
+        ...(composed.searchFlags.serverTools ? { serverTools: composed.searchFlags.serverTools } : {}),
         user: options?.user,
         timeoutSeconds: options?.timeoutSeconds,
         onToken: options?.onToken,
         onReasoning: options?.onReasoning,
         onActivity: options?.onActivity,
-        tools: tools
+        tools: composed.bodyTools
       });
 
       // Streaming providers (e.g. 3d-llm) return an AsyncGenerator of chunks

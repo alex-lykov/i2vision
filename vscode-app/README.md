@@ -244,8 +244,8 @@ provider; they are part of the generated provider schema, so a provider added to
 `PROVIDER_PROFILES` gets them too. What each one can actually do depends on the
 profile: **Thinking** is honoured where the profile declares
 `supportsThinking`, and the **Search** switch is ignored (with a
-`search toggle ignored: provider <p> declares no search backend` line in the
-log) where `getSearchBackend(profile) === 'none'`. The switches are stored
+`search toggle ignored: provider <p> declares no search executor` line in the
+log) where `getSearchExecutor(profile) === 'none'`. The switches are stored
 per provider as `providers.<id>.model.searchEnabled` / `.thinkingEnabled` /
 `.stream`, and a model profile may pin any of them for its own models
 (`modelProfiles[].searchEnabled`, `.thinkingEnabled`, `.stream`, `.maxOutputTokens`);
@@ -257,23 +257,35 @@ they choose `stream`, `enable_thinking` and `max_tokens` in the request body, so
 turning streaming off for a model whose endpoint answers only in one piece is a
 per-profile decision, not a code change.
 
-Web search is one capability with two backends, selected by the profile and
-composed once in `CLI.callLLM`:
+Web search is one capability whose shape comes from the provider profile and is
+composed once by `composeToolRequest()` (`src/providers/ToolRequestComposer.ts`):
 
-- `proxy-sources` (`free-deepseek`, `3dllm`) — the proxy runs the search and
-  bakes the result into the answer text; the request carries
-  `search_enabled: true`.
-- `server-tools` (`deepseek`) — the API declares and runs
-  `deepseek_web_search` / `deepseek_read_url`; a search turn declares only those
-  server tools (function tools are dropped for that turn, as the API rejects
-  mixing them).
+- `proxy` (`free-deepseek`, `3dllm`) — the proxy runs the search and bakes the
+  result into the answer text; the request carries `search_enabled: true` and
+  nothing on the tool array (the prompt teaches the JSON tool protocol).
+- `server` (`deepseek`) — the API declares and runs
+  `deepseek_web_search` / `deepseek_read_url`. Because the Chat Completions API
+  accepts functions and server tools in the same list
+  (`search.coexistWithFunctions: true`), a search turn declares the function
+  tools **and** the server tools together, so a Search-on turn can still read
+  files and run commands.
+- `client` — the profile may execute a real `web_search` function tool; the
+  client offers it to the model.
+- `none` (`ollama`, `mistral`, `inception`, `openai`) — no search at all.
 
-In both cases the client-side `web_search` function is **not** offered to the
-model — it has no client backend to run, so calling it could only return a dead
-end. The settings panel renders descriptors only and has no per-provider
-enabling logic, so the Search switch stays clickable on a provider with no
-search backend (`none`); the toggle is logged as ignored and the turn proceeds
-without search, rather than being silently dropped.
+The model-facing shape follows the profile's `tooling` descriptor, not a global
+default: a `native` provider receives its tools through the function-calling
+channel and is told never to write a call as text, while a `prompt` provider is
+taught the text-JSON catalog. `prompt.toolProtocolEnabled` remains a user
+override that can only disable that section.
+
+The client-side `web_search` function is offered only by a `client` executor —
+every other backend hides it, because it has no client-side search to run and
+calling it could only return a dead end. The settings panel renders descriptors
+only and has no per-provider enabling logic, so the Search switch stays
+clickable on a provider with no search backend (`none`); the toggle is logged as
+ignored and the turn proceeds without search, rather than being silently
+dropped.
 Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
 them under the tab's Model selector; fixed-list providers (`mistral`,
 `deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.

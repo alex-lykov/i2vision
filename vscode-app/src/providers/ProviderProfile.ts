@@ -9,7 +9,7 @@ export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '
  */
 export type ProviderProfileCapabilities = Pick<
   LLMProviderCapabilities,
-  'streaming' | 'nativeToolCalls' | 'structuredMessages' | 'sessionManagement'
+  'streaming' | 'structuredMessages' | 'sessionManagement'
   | 'contextCompaction' | 'authRequired' | 'chatEndpoint' | 'healthEndpoint'
   | 'maxContextLength' | 'pricing' | 'defaultModel' | 'staleModelAliases'
 >;
@@ -21,9 +21,21 @@ export interface ProviderModelSettings {
   stop?: string[];
 }
 
-export interface ProviderToolPolicy {
-  mode: 'native' | 'prompt';
-  promptRules?: string;
+/**
+ * How client function tools reach the model. One fact, one field — previously
+ * split across `toolPolicy.mode` (unread) and `transport.nativeToolCalls`
+ * (capabilities only), which is how a native provider ended up being taught the
+ * text-JSON protocol. (`@anchor:tooling-descriptor`)
+ * (`@doc:README.md#providers`)
+ */
+export type FunctionChannel = 'native' | 'prompt' | 'none';
+
+/** What the endpoint's `tools[]` array may carry. */
+export type WireToolShape = 'openai-functions' | 'none';
+
+export interface ProviderTooling {
+  functionChannel: FunctionChannel;
+  wireToolShape: WireToolShape;
 }
 
 export interface ProviderPromptPolicy {
@@ -37,24 +49,41 @@ export interface ProviderSessionPolicy {
 }
 
 /** Which search implementation a provider profile exposes. (`@anchor:search-capability`) */
-export type SearchBackendKind = 'proxy-sources' | 'server-tools' | 'none';
+export type SearchBackendKind = 'proxy-sources' | 'server-tools' | 'client' | 'none';
+
+/**
+ * Who performs a search for this provider. This is the authoritative field;
+ * `SearchBackendKind` is the legacy view derived from it by
+ * `getSearchBackend()`. (`@anchor:tooling-descriptor`)
+ */
+export type SearchExecutor = 'server' | 'proxy' | 'client' | 'none';
 
 /** Server-tool names a provider may declare in `tools`. (`@anchor:search-capability`) */
 export type ProviderServerToolName = 'deepseek_web_search' | 'deepseek_read_url';
 
+/** The web tools the official DeepSeek API exposes. (`@anchor:search-capability`) */
+export const SERVER_TOOL_NAMES: ProviderServerToolName[] = ['deepseek_web_search', 'deepseek_read_url'];
+
 /**
  * Declarative search capability. (`@anchor:search-capability`)
  *
- * - `proxy-sources` — the proxy runs the search and returns `sources` on the
- *   response (client just renders them).
- * - `server-tools`  — the provider's API runs its own server tools; the model
- *   decides when to search and the request must not carry function tools.
- * - `none`          — the provider cannot search at all; `web_search` is hidden.
+ * - `server` — the provider's API runs its own server tools; the model decides
+ *   when to search and the request declares the names in `tools`.
+ * - `proxy`  — the proxy runs the search and returns `sources` on the response
+ *   (the client just renders them).
+ * - `client` — the client executes a real `web_search` function tool.
+ * - `none`   — the provider cannot search at all; `web_search` is hidden.
  */
 export interface ProviderSearchConfig {
-  backend: SearchBackendKind;
-  /** Only meaningful when `backend === 'server-tools'`. */
+  executor: SearchExecutor;
+  /** Only meaningful when `executor === 'server'`. */
   serverTools?: ProviderServerToolName[];
+  /**
+   * Whether function tools may share `tools[]` with the declared server tools.
+   * The Chat Completions API allows it; the `server_tool`-only backends do not.
+   * (`@anchor:tooling-descriptor`)
+   */
+  coexistWithFunctions?: boolean;
   /**
    * One-line capability statement injected into the prompt **only on search
    * turns**. Without it the model reasons from the workspace tool catalog
@@ -65,10 +94,11 @@ export interface ProviderSearchConfig {
 }
 
 /**
- * What the model is told on a turn where search is enabled. Phrased to fit both
- * backends: on `proxy-sources` the provider searches for the answer itself, on
- * `server-tools` the model's own search tool runs on the API side. Either way
- * the model must not answer "I have no web access".
+ * What the model is told on a turn where search is enabled. Keyed by the
+ * provider's search `executor`: on `proxy` the provider searches for the answer
+ * itself, on `server` the model's own server tool runs on the API side, on
+ * `client` the model must call the `web_search` function. Either way the model
+ * must not answer "I have no web access".
  *
  * Phrasing matters: the workspace tool rules say "use only tools that are
  * currently available", and that sentence is what made a search turn answer
@@ -76,38 +106,90 @@ export interface ProviderSearchConfig {
  * positively instructs the model to answer web-fact questions itself instead of
  * deferring to the user. (`@anchor:search-capability`)
  */
-export const SEARCH_TURN_RULES: Record<Exclude<SearchBackendKind, 'none'>, string> = {
-  'server-tools':
+export const SEARCH_TURN_RULES: Record<Exclude<SearchExecutor, 'none'>, string> = {
+  server:
     'WEB SEARCH IS ON for this turn. The service has already enabled web search ' +
-    '(`deepseek_web_search`, `deepseek_read_url`) for this request: searching needs ' +
-    'no function call from you and no confirmation from the user, and the service ' +
-    'decides when it runs. So when the question depends on current facts ' +
+    '(`deepseek_web_search`, `deepseek_read_url`) for this request: the search ' +
+    'runs on the service side without asking the user for confirmation, and the ' +
+    'service decides when it runs. So when the question depends on current facts ' +
     '(weather, prices, news, releases, documentation changes), answer it — never ' +
     'reply that you have no web access and never tell the user to check a site ' +
     'themselves. Thinking is enabled this turn, so search runs as deep thinking ' +
     'search over several steps; state what you searched for and cite the URLs.',
-  'proxy-sources':
+  proxy:
     'WEB SEARCH IS ON for this turn: the service runs the search for this request ' +
     'and returns the findings with the answer — it needs no function call from you ' +
     'and no confirmation from the user. When the question depends on current ' +
     'facts (weather, prices, news, releases, documentation changes), answer it ' +
     'from that search; never reply that you have no web access and never tell the ' +
     'user to check a site themselves.',
+  client:
+    'WEB SEARCH IS ON for this turn: use the `web_search` function tool to look ' +
+    'up current facts (weather, prices, news, releases, documentation changes) ' +
+    'before answering, and cite the URLs you used. Never reply that you have no ' +
+    'web access.',
 };
 
 /**
+ * Instruction for providers that HAVE a native function channel. Without it the
+ * model falls back to the text-JSON habit it learned from the proxy prompt and
+ * writes tool calls into `content` — the fragments T23 had to sanitise.
+ * (`@anchor:tooling-descriptor`)
+ */
+export const NATIVE_TOOL_CHANNEL_RULE =
+  'Tools are provided through the function-calling channel. Emit every tool ' +
+  'call through that channel. Never write a tool call as text, JSON, XML or ' +
+  'DSML inside your answer.';
+
+/**
+ * The provider's tool descriptor. `tooling` is authoritative; the fallback keeps
+ * hand-built profile objects (tests, external configs) working and maps the two
+ * legacy switches onto the same facts. (`@anchor:tooling-descriptor`)
+ */
+export function getTooling(profile: ProviderProfile): ProviderTooling {
+  if (profile.tooling) return profile.tooling;
+  const legacyMode = (profile as any).toolPolicy?.mode as 'native' | 'prompt' | undefined;
+  if (legacyMode === 'native') return { functionChannel: 'native', wireToolShape: 'openai-functions' };
+  if (legacyMode === 'prompt') return { functionChannel: 'prompt', wireToolShape: 'none' };
+  return (profile.transport as any)?.nativeToolCalls
+    ? { functionChannel: 'native', wireToolShape: 'openai-functions' }
+    : { functionChannel: 'prompt', wireToolShape: 'none' };
+}
+
+/** Who performs search for this provider. */
+export function getSearchExecutor(profile: ProviderProfile): SearchExecutor {
+  if (profile.search) return profile.search.executor;
+  return profile.supportsSearch ? 'proxy' : 'none';
+}
+
+/** True when the provider advertises any search backend at all. */
+export function canSearch(profile: ProviderProfile): boolean {
+  return getSearchExecutor(profile) !== 'none';
+}
+
+/**
  * Resolve a profile's search backend. `undefined` / legacy `supportsSearch`
- * fall back to the pre-T12 semantics so old configs keep working. (`@anchor:search-capability`)
+ * fall back to the pre-T12 semantics so old configs keep working.
+ * (`@anchor:search-capability`)
  */
 export function getSearchBackend(profile: ProviderProfile): SearchBackendKind {
-  if (profile.search) return profile.search.backend;
-  return profile.supportsSearch ? 'proxy-sources' : 'none';
+  switch (getSearchExecutor(profile)) {
+    case 'server': return 'server-tools';
+    case 'proxy': return 'proxy-sources';
+    case 'client': return 'client';
+    default: return 'none';
+  }
 }
 
 export interface ProviderProfile {
   id: ProviderId;
   modelDefaults: ProviderModelSettings;
-  toolPolicy: ProviderToolPolicy;
+  /**
+   * Authoritative tool descriptor: how function tools reach the model and what
+   * the endpoint's `tools[]` may carry. `getTooling()` reads this; no consumer
+   * branches on a provider name. (`@anchor:tooling-descriptor`)
+   */
+  tooling: ProviderTooling;
   prompt?: ProviderPromptPolicy;
   sessionPolicy: ProviderSessionPolicy;
   /**
@@ -169,7 +251,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: ['mistral-tiny', 'mistral-small', 'mistral-medium', 'mistral-large', 'mistral-embed'],
     transport: {
       streaming: false,
-      nativeToolCalls: true,
       structuredMessages: false,
       sessionManagement: false,
       contextCompaction: false,
@@ -179,8 +260,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     },
     pricing: null,
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1, stop: [] },
-    toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
-    prompt: { toolRules: TOOL_RULES_COMMON },
+    // Native function channel: `choice.message.tool_calls` (MistralProvider).
+    // No search backend, so `web_search` is not offered.
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
+    prompt: {},
     sessionPolicy: { compactionThreshold: 0.8, resetOnProviderChange: RESET_SESSION },
   },
   ollama: {
@@ -189,7 +273,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     maxContextLength: 128000,
     transport: {
       streaming: false,
-      nativeToolCalls: false,
       structuredMessages: false,
       sessionManagement: false,
       contextCompaction: false,
@@ -199,7 +282,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     },
     pricing: null,
     modelDefaults: { temperature: 0.8, maxTokens: 2048, topP: 0.9 },
-    toolPolicy: { mode: 'prompt', promptRules: TOOL_RULES_COMMON },
+    // Ollama has no function channel: tools travel in the prompt.
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: TOOL_RULES_COMMON },
     sessionPolicy: { compactionThreshold: 0.75, resetOnProviderChange: RESET_SESSION },
   },
@@ -218,14 +303,21 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // the client — decides when to use it. (`@anchor:search-capability`)
     supportsThinking: true,
     supportsSearch: false,
-    search: { backend: 'server-tools', serverTools: ['deepseek_web_search', 'deepseek_read_url'] },
+    // Server tools AND function tools may share `tools[]` on Chat Completions
+    // (api-docs `create-chat-completion`: "A list of tools the model may call:
+    // functions, and the web tools …"). The 400 in the docs targets *other
+    // server tools*, not functions. (`@anchor:tooling-descriptor`)
+    search: {
+      executor: 'server',
+      serverTools: [...SERVER_TOOL_NAMES],
+      coexistWithFunctions: true,
+    },
     maxContextLength: 1000000,
     // Must stay in sync with DeepSeekProvider.getCapabilities(): native
     // tool_calls, structured messages, stateless, `/chat/completions`.
     // (`@anchor:deepseek-official-routing`)
     transport: {
       streaming: true,
-      nativeToolCalls: true,
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
@@ -247,7 +339,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       'deepseek-vision': 'deepseek-flash',
     },
     modelDefaults: { temperature: 1, maxTokens: 8192, topP: 1 },
-    toolPolicy: { mode: 'native' },
+    // Native function channel: streamed `delta.tool_calls` and the terminal
+    // `message.tool_calls`. (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
@@ -265,11 +359,10 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     supportsThinking: true,
     supportsSearch: true,
     // The proxy executes the search and emits `sources`. (`@anchor:search-capability`)
-    search: { backend: 'proxy-sources' },
+    search: { executor: 'proxy' },
     maxContextLength: 64000,
     transport: {
       streaming: true,
-      nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
       structuredMessages: true,
       sessionManagement: true,
       contextCompaction: true,
@@ -299,7 +392,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
-    toolPolicy: { mode: 'prompt', promptRules: '' },
+    // Prompt channel: the proxy prompt-emulates tools; no `tools[]` on the wire.
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },  // toolCallingFormat comes from the proxy profile
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
@@ -311,10 +406,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // the search itself, emitting `sources`. (`@anchor:search-capability`)
     supportsThinking: true,
     supportsSearch: true,
-    search: { backend: 'proxy-sources' },
+    search: { executor: 'proxy' },
     transport: {
       streaming: true,
-      nativeToolCalls: false,  // Proxy prompt-emulates tools; inject into system prompt
       structuredMessages: true,
       sessionManagement: true,
       contextCompaction: true,
@@ -325,7 +419,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     staleModelAliases: { 'deepseek-web-v3': 'deepseek-chat' },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
-    toolPolicy: { mode: 'prompt', promptRules: '' },
+    // Prompt channel: the proxy prompt-emulates tools; no `tools[]` on the wire.
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },  // Empty - toolCallingFormat in 3dllm.yaml is sufficient
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
@@ -338,7 +434,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // OpenAI-compatible, no auth, streaming SSE; no provider-side session.
     transport: {
       streaming: true,
-      nativeToolCalls: false,
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
@@ -348,7 +443,9 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     },
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 4096, topP: 0.95 },
-    toolPolicy: { mode: 'prompt', promptRules: '' },
+    // Inception only text-parses tool calls (`extractToolCallFromText`); it does
+    // not read `choices[].message.tool_calls`. (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
@@ -360,7 +457,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-mini'],
     transport: {
       streaming: true,
-      nativeToolCalls: true,
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
@@ -377,11 +473,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // No search backend: the client-side `web_search` tool has nothing to run
     // here, so an enabled toggle is reported and dropped by `CLI.callLLM`
     // rather than sent as a flag no endpoint understands.
-    search: { backend: 'none' },
+    search: { executor: 'none' },
     // Pricing per 1M tokens (gpt-4o-mini): $0.15 in / $0.60 out.
     pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 },
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
-    toolPolicy: { mode: 'native' },
+    // Native function channel. (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
   },
@@ -551,7 +648,7 @@ export function getToolRules(profile: ProviderProfile, toolsEnabled: boolean): s
   if (!toolsEnabled) {
     return undefined;
   }
-  return profile.prompt?.toolRules ?? profile.toolPolicy.promptRules;
+  return profile.prompt?.toolRules;
 }
 
 /**
@@ -561,9 +658,49 @@ export function getToolRules(profile: ProviderProfile, toolsEnabled: boolean): s
  */
 export function getSearchTurnRule(profile: ProviderProfile, searchEnabled: boolean): string | undefined {
   if (!searchEnabled) return undefined;
-  const search = profile.search;
-  if (!search || search.backend === 'none') return undefined;
-  return search.systemRule ?? SEARCH_TURN_RULES[search.backend];
+  const executor = getSearchExecutor(profile);
+  if (executor === 'none') return undefined;
+  return profile.search?.systemRule ?? SEARCH_TURN_RULES[executor];
+}
+
+/**
+ * Validate the tooling/search descriptors so an inconsistent profile fails at
+ * load instead of degrading silently mid-turn. Returns the problems found; the
+ * module logs them and the test suite asserts the list is empty.
+ * (`@anchor:tooling-descriptor`)
+ */
+export function validateProviderProfiles(): string[] {
+  const problems: string[] = [];
+  for (const [id, profile] of Object.entries(PROVIDER_PROFILES) as [string, ProviderProfile][]) {
+    const tooling = getTooling(profile);
+    if (tooling.functionChannel === 'native' && tooling.wireToolShape !== 'openai-functions') {
+      problems.push(`${id}: native function channel needs 'openai-functions' wire shape`);
+    }
+    if (tooling.functionChannel !== 'native' && tooling.wireToolShape === 'openai-functions') {
+      problems.push(`${id}: 'openai-functions' wire shape without a native function channel`);
+    }
+    const executor = getSearchExecutor(profile);
+    if (executor === 'server' && !(profile.search?.serverTools?.length)) {
+      problems.push(`${id}: server executor without serverTools`);
+    }
+    if (executor !== 'server' && profile.search?.serverTools?.length) {
+      problems.push(`${id}: serverTools declared for a non-server executor`);
+    }
+    if (executor === 'client' && tooling.wireToolShape !== 'openai-functions') {
+      problems.push(`${id}: client search executor needs a function-tool wire shape`);
+    }
+    if (profile.search?.coexistWithFunctions && tooling.wireToolShape !== 'openai-functions') {
+      problems.push(`${id}: coexistWithFunctions needs a function-tool wire shape`);
+    }
+  }
+  return problems;
+}
+
+/** Logged once at module load; `validateProviderProfiles()` is the source. */
+const PROFILE_PROBLEMS = validateProviderProfiles();
+if (PROFILE_PROBLEMS.length > 0) {
+  // eslint-disable-next-line no-console
+  console.warn('[ProviderProfile] inconsistent tooling/search descriptors:\n' + PROFILE_PROBLEMS.join('\n'));
 }
 
 /** Stable marker around the search-turn rule so re-injection can replace it. */

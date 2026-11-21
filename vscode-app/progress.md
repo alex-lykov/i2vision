@@ -22,6 +22,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T24 | One provider tool descriptor and one tool-request composer | 2026-11-21 | tasks/done/T24-refactor-provider-tooling-into-declarative-descriptors-with.md |
 | T22 | Agent-tab model picker reads `modelProfiles` as array or JSON string | 2026-11-21 | tasks/done/T22-agent-tab-model-picker-reads-modelprofiles-as-array-or-json.md |
 | T19 | Restore the single-model contract for the free-deepseek provider | 2026-11-19 | tasks/done/T19-restore-the-single-model-contract-for-the-free-deepseek-prov.md |
 | T20 | Align provider settings JSON with the provider profiles | 2026-11-19 | tasks/done/T20-align-provider-settings-json-with-the-provider-profiles.md |
@@ -65,6 +66,7 @@ gantt
     T20 settings reconcile :done, 2026-11-19, 1d
     T21 tool arg normalize :done, 2026-11-19, 1d
     T22 model picker json :done, 2026-11-21, 1d
+    T24 tooling composer :done, 2026-11-21, 1d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

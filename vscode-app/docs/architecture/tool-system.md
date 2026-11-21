@@ -174,23 +174,27 @@ type ToolFilter = 'all' | 'fix_only' | 'read_only' | 'action_only'
 |------|-------------|------------|-------|
 | `web_search` | Web search capability (executed by the provider, never client-side) | `query: string` | All |
 
-`web_search` is **declared** (registry entry, card metadata) but **never
-offered** to the model: `AgentBridge.isToolUsable()` returns `false` for it, and
-its handler returns an explicit `NO_RESULTS:` marker instead of a fake success,
-because no supported backend runs search client-side. The search itself is
-provider-profile data — `getSearchBackend(profile)`:
+`web_search` is **declared** (registry entry, card metadata) but offered only
+when the profile's search executor is `client`: `AgentBridge.isToolUsable()`
+consults `isWebSearchUsable(profile)`. Its handler returns an explicit
+`NO_RESULTS:` marker instead of a fake success, because no shipped backend runs
+search client-side. The search itself is provider-profile data —
+`getSearchExecutor(profile)` / `getSearchBackend(profile)`:
 
-- `proxy-sources` (free-deepseek, 3dllm) — the proxy searches and bakes the
-  result into the answer text; request carries `search_enabled: true`.
-- `server-tools` (official DeepSeek) — the API declares/runs
-  `deepseek_web_search` / `deepseek_read_url`; that turn carries no function
-  tools.
+- `proxy` (free-deepseek, 3dllm) — the proxy searches and bakes the result into
+  the answer text; request carries `search_enabled: true`.
+- `server` (official DeepSeek) — the API declares/runs `deepseek_web_search` /
+  `deepseek_read_url`; with `coexistWithFunctions: true` the same `tools[]`
+  also carries the function tools.
+- `client` — `web_search` is a real function tool the client executes.
+- `none` — no search; the toggle is logged as ignored.
 
-`CLI.callLLM` composes both shapes once from the profile (`search: true` for a
-search turn, `serverTools` for `server-tools`), so the agent loop needs no
-provider-name branch. Citations arrive as `sources` on the stream and are
-rendered as a search card — see [`docs/web-search-card.md`](../web-search-card.md).
-(`@anchor:server-side-search`)
+`CLI.callLLM` composes every shape once through `composeToolRequest()`, which
+reads only the `tooling` descriptor (`functionChannel` / `wireToolShape`) and
+`search.executor`. It returns `bodyTools` (what goes on the wire), `promptCatalog`
+(tools taught in prose, prompt channel only) and the search flags, so the agent
+loop and the provider classes contain no provider-name branch for tool shape.
+(`@anchor:tooling-descriptor`) (`@anchor:server-side-search`)
 
 ## Custom Tools
 

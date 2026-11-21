@@ -458,19 +458,23 @@ describe('DeepSeekProvider streaming', () => {
   });
 });
 
-describe('DeepSeekProvider server-tool search turn (aligned web-search capability)', () => {
+describe('DeepSeekProvider server-tool search turn (composer-owned tools)', () => {
   let fetchSpy: jest.SpyInstance;
 
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  it('declares only the server tools and drops function tools + tool_choice', async () => {
+  it('AC4: declares function tools AND server tools in one tools[] array', async () => {
     fetchSpy = jest
       .spyOn(globalThis as any, 'fetch')
       .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
 
-    // Exactly the shape `CLI.callLLM` composes for `backend === 'server-tools'`.
+    // Exactly the shape `ToolRequestComposer` produces for the `deepseek`
+    // profile: the function tool first, then the documented server-tool
+    // declarations (`{"type": name, "name": name}` — the name IS the type).
+    // (`@anchor:tooling-descriptor`)
+    const fnTools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
     await newProvider().callAPI({
       prompt: 'weather in Brussels?',
       model: 'deepseek-flash',
@@ -479,24 +483,24 @@ describe('DeepSeekProvider server-tool search turn (aligned web-search capabilit
       search_enabled: true,
       search: true,
       serverTools: ['deepseek_web_search', 'deepseek_read_url'],
-      tools: [{ type: 'function', function: { name: 'read_file', parameters: {} } }],
+      tools: [
+        ...fnTools,
+        { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+        { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+      ],
       tool_choice: 'auto',
     } as any);
 
     const body = sentBody(fetchSpy);
-    // The tool NAME is the type (api-docs/guides/web_tools); there is no
-    // `server_tool` wrapper — the API answers 422 "unknown variant". The
-    // documented declaration also carries `name` (Messages example).
     expect(body.tools).toEqual([
+      ...fnTools,
       { type: 'deepseek_web_search', name: 'deepseek_web_search' },
       { type: 'deepseek_read_url', name: 'deepseek_read_url' },
     ]);
-    // Mixing server tools with function tools is a 400/422.
-    expect(JSON.stringify(body.tools)).not.toContain('read_file');
-    expect(body).not.toHaveProperty('tool_choice');
+    expect(body.tool_choice).toBe('auto');
   });
 
-  it('falls back to the default server-tool set when none is passed', async () => {
+  it('sends the composed tools verbatim without re-deriving them', async () => {
     fetchSpy = jest
       .spyOn(globalThis as any, 'fetch')
       .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
@@ -509,8 +513,8 @@ describe('DeepSeekProvider server-tool search turn (aligned web-search capabilit
       search: true,
     } as any);
 
-    const types = (sentBody(fetchSpy).tools as any[]).map((t) => t.type);
-    expect(types).toEqual(['deepseek_web_search', 'deepseek_read_url']);
+    // No `tools` composed -> no `tools` field; the class does not invent one.
+    expect(sentBody(fetchSpy)).not.toHaveProperty('tools');
   });
 
   it('keeps function tools on a non-search turn', async () => {

@@ -112,7 +112,7 @@ export class ProviderPromptBuilder {
     }
 
     // Append provider-specific tool rules from ProviderProfile
-    const toolRules = profile.prompt?.toolRules ?? profile.toolPolicy.promptRules;
+    const toolRules = profile.prompt?.toolRules;
     if (toolRules) {
       prompt += '\n\n## TOOL RULES (PROVIDER-SPECIFIC)\n';
       prompt += toolRules;

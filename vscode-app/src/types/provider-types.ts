@@ -248,7 +248,7 @@ export interface LLMProvider {
   listModels?(): Promise<string[]>;
 }
 
-import { getProviderProfile } from '../providers/ProviderProfile';
+import { getProviderProfile, getTooling } from '../providers/ProviderProfile';
 
 /**
  * Returns LLMProviderCapabilities for a given provider string.
@@ -258,10 +258,14 @@ import { getProviderProfile } from '../providers/ProviderProfile';
 export function getProviderCapabilities(provider: string): LLMProviderCapabilities {
   // Capabilities are profile data, not a provider-name switch: the profile is
   // the single inventory, so adding or retuning a provider never needs an edit
-  // here. (`@anchor:provider-list`)
+  // here. `nativeToolCalls` is derived from the tooling descriptor so the two
+  // cannot disagree. (`@anchor:provider-list`) (`@anchor:tooling-descriptor`)
   const profile = getProviderProfile(provider);
   return {
     ...profile.transport,
+    // One fact, one owner: the function channel decides whether the endpoint
+    // returns structured tool calls.
+    nativeToolCalls: getTooling(profile).functionChannel === 'native',
     maxContextLength: profile.maxContextLength,
     pricing: profile.pricing,
     defaultModel: profile.defaultModel,

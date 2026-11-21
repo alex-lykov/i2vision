@@ -48,6 +48,8 @@ jest.mock(
 
 import { CLI } from '../../cliIntegration';
 import { parseSearchCardResult } from '../SearchCardResult';
+import { getProviderProfile } from '../../providers/ProviderProfile';
+import { isWebSearchUsable } from '../../providers/ToolRequestComposer';
 
 describe('normalizeSearchSources', () => {
   const cli = new CLI('C:/ws', { appendLine: logSpy });
@@ -94,12 +96,18 @@ describe('normalizeSearchSources', () => {
 });
 
 describe('web_search availability follows the provider profile', () => {
-  // `AgentBridge.isToolUsable()` returns false for `web_search` for every
-  // backend (no supported backend searches client-side; `@anchor:client-search-deferred`), so there
-  // is no provider/option combination to mirror here. The request composition
-  // per backend is pinned in `searchRequestComposition.test.ts`.
-  it('is never offered as a client-side tool', () => {
-    expect(true).toBe(true);
+  // `AgentBridge.isToolUsable()` delegates to this descriptor-driven helper:
+  // only a `client` search executor offers the function tool; every other
+  // executor hides it. The request composition per backend is pinned in
+  // `searchRequestComposition.test.ts`. (`@anchor:search-capability`)
+  it('is offered only by a client executor', () => {
+    expect(isWebSearchUsable(getProviderProfile('deepseek'))).toBe(false);
+    expect(isWebSearchUsable(getProviderProfile('free-deepseek'))).toBe(false);
+    expect(isWebSearchUsable(getProviderProfile('ollama'))).toBe(false);
+    expect(isWebSearchUsable({
+      ...getProviderProfile('ollama'),
+      search: { executor: 'client' },
+    })).toBe(true);
   });
 });
 

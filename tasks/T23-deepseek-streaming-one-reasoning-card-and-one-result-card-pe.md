@@ -11,7 +11,8 @@ docs:
 tags:
   - "@task:T23"
 created: 2026-11-21
-commits: []              # append SHAs at close
+commits:                 # appended at close (DoD #6); oldest first
+  - "bc14065"
 # closed: YYYY-MM-DD     # uncomment when status: done
 ---
 
@@ -165,9 +166,11 @@ per step instead of forking/duplicating it.
 - verification: `node ./node_modules/jest/bin/jest.js src/providers/deepseek` →
   1 suite / 23 tests passed; `node ./node_modules/typescript/bin/tsc --noEmit
   -p ./` → exit 0; `npm run sync:check` → ok.
+- committed as `bc14065` (`fix(T23): one reasoning card and one result card per
+  DeepSeek step`): 7 files, +196/−29.
 - remaining before close: manual repro on the official DeepSeek provider
-  (streaming on and off), then commit, `git mv` to `tasks/done/`, journal and
-  progress updates.
+  (streaming on and off), then `git mv` to `tasks/done/`, journal and progress
+  updates.
 
 ### [2026-11-21] — Started
 - created task file with `scripts/task-new.js`

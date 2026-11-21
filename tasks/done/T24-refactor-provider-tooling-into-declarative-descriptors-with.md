@@ -11,7 +11,8 @@ docs:
 tags:
   - "@task:T24"
 created: 2026-11-21
-commits: []              # append SHAs at close
+commits:
+  - edb115f
 closed: 2026-11-21
 ---
 
@@ -144,32 +145,32 @@ tool behaviour from a provider name or from a second, unrelated switch.
 
 ## Acceptance criteria
 
-- [ ] AC1 — `ProviderProfile` no longer exposes two switches for one fact:
+- [x] AC1 — `ProviderProfile` no longer exposes two switches for one fact:
       `toolPolicy.mode` and `transport.nativeToolCalls` are replaced by one
       `tooling` descriptor, and `getProviderCapabilities()` derives
       `nativeToolCalls` from it (evidence: file diff + `ProviderFactory.test.ts`).
-- [ ] AC2 — A single `composeToolRequest()` is the only place that decides
+- [x] AC2 — A single `composeToolRequest()` is the only place that decides
       `bodyTools` / prompt catalog / search flags; `cliIntegration.ts`,
       `DeepSeekProvider` and `AgentBridge` contain no provider-name branch for
       tool shape (evidence: `search_files("getSearchBackend")` and a review of
       `cliIntegration.ts:1142-1179`).
-- [ ] AC3 — `free-deepseek` behaviour is unchanged: no `tools` on the wire, JSON
+- [x] AC3 — `free-deepseek` behaviour is unchanged: no `tools` on the wire, JSON
       catalog injected, `search` + `search_enabled` sent only when the toggle is
       on (evidence: existing `FreeDeepSeekProvider` tests still green +
       composer matrix case).
-- [ ] AC4 — Official `deepseek` with Search on declares function tools **and**
+- [x] AC4 — Official `deepseek` with Search on declares function tools **and**
       `deepseek_web_search` / `deepseek_read_url` in `tools[]` in one request
       (evidence: `DeepSeekProvider.test.ts` body assertion).
-- [ ] AC5 — A `native` provider never receives the text-JSON catalog; it receives
+- [x] AC5 — A `native` provider never receives the text-JSON catalog; it receives
       the native-channel rule instead (evidence: `searchRequestComposition`
       matrix + `prepareMessages` unit test).
-- [ ] AC6 — `web_search` visibility is descriptor-driven:
+- [x] AC6 — `web_search` visibility is descriptor-driven:
       `executor === 'client'` offers it, every other executor hides it
       (evidence: `AgentBridge.isToolUsable` diff + test).
-- [ ] AC7 — Descriptors are validated at load; an inconsistent profile
+- [x] AC7 — Descriptors are validated at load; an inconsistent profile
       (e.g. `native` + `wireToolShape: 'none'`) fails a test rather than
       degrading at runtime (evidence: `ProviderFactory.test.ts`).
-- [ ] AC8 — `tsc --noEmit`, the provider/composer jest suites and `sync:check`
+- [x] AC8 — `tsc --noEmit`, the provider/composer jest suites and `sync:check`
       exit 0 (evidence: pasted output).
 
 ## Risks and non-goals

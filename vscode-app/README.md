@@ -277,6 +277,9 @@ without search, rather than being silently dropped.
 Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
 them under the tab's Model selector; fixed-list providers (`mistral`,
 `deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.
+A provider's `modelProfiles` in `.vscode/i2-vision-settings.json` wins over that
+built-in list for the agent-tab Model selector — whether it is stored as a JSON
+array or as a JSON string, the same two forms the Settings panel accepts.
 
 **Official DeepSeek (`provider: deepseek`)** — follows
 <https://api-docs.deepseek.com/>:

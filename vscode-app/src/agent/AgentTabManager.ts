@@ -10,7 +10,7 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile, getSearchBackend, PROVIDER_PROFILES } from '../providers/ProviderProfile';
+import { getProviderProfile, getSearchBackend, parseModelProfiles, PROVIDER_PROFILES } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
@@ -1313,44 +1313,54 @@ export class AgentTabManager {
   }
 
   /**
-   * Model ids for the picker. The profile decides: a fixed `models` list is
-   * used as-is, a profile without one discovers its models at runtime (Ollama,
-   * the 3dllm proxy). An explicitly empty list means no picker.
-   * (`@anchor:provider-list`)
+   * Model ids for the picker. A provider's settings JSON wins: every
+   * `modelProfiles` entry becomes one picker entry, identified by its `id`
+   * (falling back to its `model`). The profile id — not the wire model — is the
+   * identity, because several profiles may send the same wire model to
+   * different endpoints/gateways. A provider with no `modelProfiles` uses its
+   * profile's fixed `models` list; a profile without one discovers its models
+   * at runtime (Ollama, the 3dllm proxy). An explicitly empty list means no
+   * picker. (`@anchor:provider-list`) (`@anchor:selected-model-routing`)
    */
   private async fetchProviderModels(providerId: string): Promise<string[]> {
     const profile = getProviderProfile(providerId);
-    
-    // First, try to load models from JSON configuration (modelProfiles)
+
+    // First, use the profiles the settings JSON declares for this provider.
+    // `modelProfiles` is an array in the file and a JSON string in the panel,
+    // so both forms are parsed the same way the Settings view parses them.
+    // (`@anchor:provider-list`)
     const declared: string[] = [];
+    let hasDeclaredProfiles = false;
     try {
-      const extension = vscode.extensions.getExtension('i2vision') as any;
-      const settings = AgentSettingsManager.getInstance(extension?.extensionContext).getSettings();
-      const providerConfig = (settings.providers as any)?.[providerId];
-      
-      if (providerConfig?.modelProfiles && Array.isArray(providerConfig.modelProfiles)) {
-        // Extract unique model IDs from profiles
-        const modelIds = new Set<string>();
-        for (const profile of providerConfig.modelProfiles) {
-          if (profile.model && typeof profile.model === 'string') {
-            modelIds.add(profile.model);
+      const providerConfig = (this.settingsManager.getSettings().providers as any)?.[providerId];
+      if (providerConfig?.modelProfiles !== undefined) {
+        hasDeclaredProfiles = true;
+        const ids = new Set<string>();
+        for (const entry of parseModelProfiles(providerConfig.modelProfiles)) {
+          const id = [entry.id, entry.model].find(
+            (value): value is string => typeof value === 'string' && value.trim().length > 0
+          );
+          if (id) {
+            ids.add(id.trim());
           }
         }
-        
-        // Return models from JSON if found
-        if (modelIds.size > 0) {
-          declared.push(...modelIds);
-        }
+        declared.push(...ids);
       }
     } catch (error) {
       // If settings access fails, fall through to profile.models
       this.log('Warning: Failed to load model profiles from settings: ' + (error instanceof Error ? error.message : String(error)));
     }
 
-    // Fallback to hardcoded profile.models
     if (declared.length > 0) {
       return declared;
     }
+    if (hasDeclaredProfiles) {
+      // Never let an unreadable/malformed `modelProfiles` masquerade as "no
+      // profiles declared": say why the hardcoded list is used instead.
+      this.log(`modelProfiles for ${providerId} declared no model ids; using the provider profile list`);
+    }
+
+    // Fallback to hardcoded profile.models
     if (profile.models) {
       return [...profile.models];
     }

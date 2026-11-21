@@ -17,6 +17,33 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-21 — T22: the agent-tab picker reads the settings JSON again
+- Outcome: an OpenAI-compatible provider now offers exactly the model ids its
+  `providers.<id>.modelProfiles` declares, instead of the six built-in
+  `gpt-4o` / `gpt-4o-mini` / `gpt-4-turbo` / `gpt-3.5-turbo` / `o1` / `o1-mini`
+  entries in `PROVIDER_PROFILES.openai.models`. The same function feeds
+  `changeProvider()`, so a switch to `openai` now picks its default model from
+  the declared list too.
+- Root cause: `AgentTabManager.fetchProviderModels()` gated the JSON branch on
+  `Array.isArray(providerConfig.modelProfiles)`, while T20 made the field legal
+  as an array *or* a JSON string. A string value skipped the branch without
+  throwing, left the collected list empty, and fell through silently to the
+  hardcoded profile list. Reproduced with a temporary test: array → declared
+  ids, string → the six hardcoded ids.
+- Also found: the block was read through
+  `vscode.extensions.getExtension('i2vision')` — the publisher id, so it
+  returned `undefined` — and a second `getInstance()`; it only worked because
+  the tab manager's constructor had already created the singleton.
+- Saw the shipped `out/agent/AgentTabManager.js` carrying a `parseModelProfiles`
+  variant that the committed `src` did not have, so a rebuild would have
+  reintroduced the bug; `out/` is now rebuilt from source.
+- Key decision: parse the field with the same `parseModelProfiles()` helper the
+  Settings view uses, read it from `this.settingsManager`, de-duplicate the ids,
+  and log when a declared-but-unreadable block falls back to the profile list
+  instead of falling back silently.
+- Commit: (pending)
+- Task: tasks/done/T22-agent-tab-model-picker-reads-modelprofiles-as-array-or-json.md
+
 ## 2026-11-19 — T21: a tool call reaches its handler as flat arguments
 - Outcome: every tool call is normalized before a handler sees it. Whether the
   payload arrives as an object, a JSON string, or a single

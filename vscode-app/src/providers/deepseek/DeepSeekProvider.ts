@@ -365,6 +365,9 @@ export class DeepSeekProvider implements LLMProvider {
     let buffer = '';
     let fullContent = '';
     let fullReasoning = '';
+    // @task:T23 — set once any `content` delta was forwarded; the terminal
+    // chunk must then not repeat the body.
+    let textStreamed = false;
     let usage: any = undefined;
     let finishReason: string | undefined;
     // Server-tool calls + citations streamed by a search turn. Collected in
@@ -416,6 +419,7 @@ export class DeepSeekProvider implements LLMProvider {
       }
       if (delta?.content) {
         fullContent += delta.content;
+        textStreamed = true;
         out.text = delta.content;
       }
       if (delta?.reasoning_content) {
@@ -540,10 +544,32 @@ export class DeepSeekProvider implements LLMProvider {
       annotations.length > 0 ? annotations : undefined,
     );
     terminal.done = true;
+    // @task:T23 — the agent loop reads a FLAT camelCase `toolCalls` channel
+    // (`AgentBridge` stream drain). This response carries the OpenAI-style
+    // nested `tool_calls`; without the flat mirror the loop saw no tool call,
+    // fell back to parsing prose out of `responseText` and rendered bogus
+    // tool cards between answer fragments.
+    const hasToolCalls = Array.isArray(terminal.tool_calls) && terminal.tool_calls.length > 0;
+    if (hasToolCalls) {
+      terminal.toolCalls = terminal.tool_calls
+        .map((tc: any) => ({
+          id: tc.id,
+          name: tc.function?.name ?? '',
+          arguments: tc.function?.arguments ?? '{}',
+        }))
+        .filter((tc: any) => !!tc.name);
+    }
+    // @task:T23 — content was already yielded delta-by-delta. The loop appends
+    // every `chunk.text` to its answer buffer, so repeating the body on the
+    // terminal chunk rendered the whole answer twice in the result card.
+    if (textStreamed) terminal.text = '';
     // Search turns (declared server tools) sometimes answer entirely inside
     // `reasoning_content` and send an empty `content`. Yield that text as the
-    // answer instead of leaving the turn blank. (`@verify:2026-11-16`)
-    if (!String(terminal.text || '').trim() && fullReasoning.trim()) {
+    // answer instead of leaving the turn blank — but ONLY on a pure answer
+    // turn. On a thinking-mode TOOL turn `content` is empty by contract, and
+    // copying the trace into `text` made the result card show the same text
+    // as the reasoning card. (`@task:T23`, `@verify:2026-11-16`)
+    if (!hasToolCalls && !textStreamed && !String(terminal.text || '').trim() && fullReasoning.trim()) {
       terminal.text = fullReasoning;
       // Every reasoning delta was already yielded and callers concatenate the
       // `reasoning` channel: repeating the trace here doubled it. Only the

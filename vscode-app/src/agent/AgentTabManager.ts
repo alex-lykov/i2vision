@@ -587,6 +587,11 @@ export class AgentTabManager {
       this._syntheticSearchCardSent = false;
       this.cancelTokenSource = new vscode.CancellationTokenSource();
       let responseText = '';
+      // @task:T23 — characters already forwarded to the webview as
+      // `streaming_text`. When every character was streamed, `assistant_response`
+      // must not carry `content` again: the card already exists and a second
+      // payload appended a duplicate run of the same answer.
+      let streamedChars = 0;
       let hasAgentError = false;
       let startTime = Date.now();
       if (showThinking) this.sendToWebview({ command: 'thinking', message: 'Agent is thinking...', timestamp: Date.now() });
@@ -640,7 +645,10 @@ export class AgentTabManager {
             break;
           case 'text':
             responseText += chunk.text;
-            if (streamingEnabled) this.sendToWebview({ command: 'streaming_text', text: chunk.text, timestamp: chunk.timestamp });
+            if (streamingEnabled) {
+              this.sendToWebview({ command: 'streaming_text', text: chunk.text, timestamp: chunk.timestamp });
+              streamedChars += chunk.text.length;
+            }
             break;
           case 'token_usage':
             {
@@ -736,7 +744,19 @@ export class AgentTabManager {
         this.log(`[turn-end] reasoningLen=${accumulatedReasoning.length} textLen=${responseText.length} tools=${tabState.accumulatedToolCalls.length}`);
         this.log(`[turn-end] reasoningPreview=${JSON.stringify(accumulatedReasoning.slice(0,120))}`);
         this.sendToWebview({ command: 'thinking_done' });
-        this.sendToWebview({ command: 'assistant_response', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, durationMs, timestamp: Date.now() });
+        // @task:T23 — `assistant_response` is the turn-completion signal, not a
+        // second render pass. When the answer was already forwarded as
+        // `streaming_text`, sending `content` again appended a duplicate card
+        // (and, after the longest-paragraph heuristic, a *partial* one).
+        const fullyStreamed = streamingEnabled && streamedChars > 0 && streamedChars >= responseText.length;
+        this.sendToWebview({
+          command: 'assistant_response',
+          content: fullyStreamed ? undefined : cleanedResponse,
+          reasoning: accumulatedReasoning.trim() || undefined,
+          durationMs,
+          streamed: fullyStreamed,
+          timestamp: Date.now(),
+        });
         this.log('Complete: ' + tabState.accumulatedToolCalls.length + ' tools, ' + (Date.now() - tabState.lastActivityAt) + 'ms');
         // @anchor:agent-tasks-registry — mark the execution task complete.
         this.updateTask(taskId, { status: 'completed', detail: `Completed with ${tabState.accumulatedToolCalls.length} tool call(s)`, progress: 100 });
@@ -787,8 +807,9 @@ export class AgentTabManager {
     text = text.replace(/^reasoning:.*$/gim, '');
     text = text.replace(/\bEOS\b\s*/g, '');
     text = text.replace(/tool_call:\s*\{[\s\S]*?\}(?=\n|$|tool_call:)/g, '');
-    const blocks = text.split(/\n\n+/).filter(b => b.trim().length > 20);
-    if (blocks.length > 1) text = blocks.reduce((a, b) => a.length > b.length ? a : b).trim();
+    // @task:T23 — do NOT reduce a multi-paragraph answer to its longest
+    // paragraph. That heuristic dropped every other paragraph, so the final
+    // result card showed a fragment of the answer instead of the answer.
     return text.trim();
   }
 

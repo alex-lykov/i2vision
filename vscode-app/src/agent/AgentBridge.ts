@@ -1773,6 +1773,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       let streamingToolCalls: LLMToolCall[] = [];
       let textBuffer: string[] = [];
       let textAlreadyStreamed = false;
+      // @task:T23 — true once this iteration forwarded at least one non-terminal
+      // `text` delta downstream. A terminal chunk that repeats the body would
+      // append the whole answer a second time.
+      let textDeltasForwarded = false;
       let toolCallDetected = false;
       let streamBuffer = '';
       // Reasoning produced by THIS iteration, kept so it can be attached to the
@@ -1900,10 +1904,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
               thinkingStreamed = true;
             }
-            if (chunk.text && chunk.text.trim().length > 0) {
+            // @task:T23 — a terminal chunk that repeats text already delivered
+            // as deltas would be appended to the answer buffer twice, which
+            // showed the same answer split across duplicate result cards.
+            const terminalEcho = chunk.done === true && textDeltasForwarded;
+            if (chunk.text && chunk.text.trim().length > 0 && !terminalEcho) {
               gotAnything = true;
               responseText += chunk.text;
               textBuffer.push(chunk.text);
+              if (chunk.done !== true) textDeltasForwarded = true;
               // DSML-aware streaming gate: track whether we are inside a DSML
               // block so raw tag filler (</｜｜DSML｜｜>, <｜｜DSML｜｜ invoke> ...) is
               // never forwarded to the webview. See _dsmlDepth/_dsmlFillerRun.

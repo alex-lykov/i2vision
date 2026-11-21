@@ -363,6 +363,70 @@ describe('DeepSeekProvider streaming', () => {
     expect(final.finish_reason).toBe('tool_calls');
   });
 
+  it('keeps reasoning and answer separate on a tool turn and mirrors flat toolCalls', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
+      mockStreamResponse([
+        'data: {"choices":[{"delta":{"reasoning_content":"I should read a.ts"}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_9","function":{"name":"read_file","arguments":"{\\"path\\":\\"a.ts\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+        'data: [DONE]',
+      ]) as any,
+    );
+
+    const gen: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      tools: [{ type: 'function', function: { name: 'read_file', parameters: {} } }],
+    } as any);
+
+    const streamedText: string[] = [];
+    let terminal: any;
+    for await (const chunk of gen) {
+      if (chunk.text) streamedText.push(chunk.text);
+      if (chunk.done === true) terminal = chunk;
+    }
+
+    // T23: the reasoning trace must not be copied into the answer on a tool
+    // turn (thinking-mode tool turns send empty content by contract).
+    expect(streamedText.join('')).toBe('');
+    expect(terminal.text).toBe('');
+    expect(terminal.reasoning).toBeUndefined();
+    // T23: the bridge reads a flat camelCase `toolCalls` channel.
+    expect(terminal.toolCalls).toHaveLength(1);
+    expect(terminal.toolCalls[0].name).toBe('read_file');
+    expect(JSON.parse(terminal.toolCalls[0].arguments)).toEqual({ path: 'a.ts' });
+    expect(terminal.tool_calls[0].function.name).toBe('read_file');
+  });
+
+  it('does not repeat already-streamed content on the terminal chunk', async () => {
+    jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
+      mockStreamResponse([
+        'data: {"choices":[{"delta":{"content":"Hello"}}]}',
+        'data: {"choices":[{"delta":{"content":" world"}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ]) as any,
+    );
+
+    const gen: any = await newProvider().callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+    } as any);
+
+    let streamed = '';
+    let terminal: any;
+    for await (const chunk of gen) {
+      if (chunk.text) streamed += chunk.text;
+      if (chunk.done === true) terminal = chunk;
+    }
+
+    expect(streamed).toBe('Hello world');
+    // T23: repeating the body here doubled the answer in the result card.
+    expect(terminal.text).toBe('');
+  });
+
   it('surfaces non-streamed native tool_calls and reasoning', async () => {
     jest.spyOn(globalThis as any, 'fetch').mockResolvedValue(
       mockJsonResponse({
@@ -643,8 +707,10 @@ describe('DeepSeekProvider server-tool response contract', () => {
 
     // `call_completed` is surfaced as progress text so the stream is not idle.
     expect(streamedText).toContain('Searched: Meteo');
-    expect(terminal).toBeDefined();
-    expect(terminal.text).toBe('Dry today.');
+    // T23: the answer arrived as a delta, so the terminal chunk must not repeat
+    // it (the bridge appends `chunk.text` to its answer buffer).
+    expect(streamedText).toContain('Dry today.');
+    expect(terminal.text).toBe('');
     expect(terminal.server_tool_calls[0].calls[0].name).toBe('deepseek_web_search');
     expect(terminal.annotations).toHaveLength(1);
     expect(terminal.sources).toEqual([{ url: 'https://meteo.example/x', title: 'Meteo', snippet: undefined }]);

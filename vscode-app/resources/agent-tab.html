@@ -1018,7 +1018,12 @@ function toggleHistorySidebar() {
           }
           break;
         case 'assistant_response':
-          if (!streamingElement && message.content) appendStreamingText(message.content);
+          // @task:T23 — completion signal, not a second render pass. When the
+          // host streamed every character it omits `content` (streamed:true),
+          // so nothing is appended here; the existing result card is finalised
+          // by finalizeStreamingText below. A non-streaming turn still sends
+          // `content` and gets its one card here.
+          if (!message.streamed && !streamingElement && message.content) appendStreamingText(message.content);
           // Guard against a duplicate/ghost reasoning card: in streaming mode the
           // reasoning was already rendered by the 'reasoning' handler.
           if (message.reasoning && !reasoningRenderedThisTurn) {
@@ -1388,6 +1393,10 @@ function createToolCardHTML(toolName, args, result, durationMs, isError, toolCal
       if (reasoningElement) {
         finalizeReasoning();
       }
+      // @task:T23 — a tool call ends the step. Reasoning for the NEXT step must
+      // not be anchored above this step's result card (streamingElement is gone
+      // and the anchor would be a card that belongs to the previous step).
+      currentTurnResponseCard = null;
       if (toolName === 'web_search') {
         const q = (args && args.query) || '';
         const sc = document.createElement('div');

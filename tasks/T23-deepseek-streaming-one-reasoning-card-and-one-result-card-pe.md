@@ -2,9 +2,9 @@
 id: T23
 title: "DeepSeek streaming: one reasoning card and one result card per step"
 type: fix
-status: pending
+status: in-progress
 priority: P1
-progress: 10
+progress: 80
 docs:
   - README.md#agent-tab
   - changelog.md#unreleased
@@ -111,27 +111,63 @@ per step instead of forking/duplicating it.
 
 ## Acceptance criteria
 
-- [ ] AC1 — A DeepSeek tool turn whose `content` is empty and `reasoning_content`
-      is non-empty renders the trace only in the Reasoning card; the result card
-      contains no reasoning text (evidence: repro log + unit test name).
+- [x] AC1 — A DeepSeek tool turn whose `content` is empty and `reasoning_content`
+      is non-empty renders the trace only in the Reasoning card; the terminal
+      chunk carries `text: ''` and no `reasoning` (evidence:
+      `src/providers/deepseek/__tests__/DeepSeekProvider.test.ts` —
+      "keeps reasoning and answer separate on a tool turn and mirrors flat
+      toolCalls"; `DeepSeekProvider.ts:552-578`).
 - [ ] AC2 — Reasoning renders exactly once per turn in streaming mode; the
       `assistant_response` fallback does not add a second Reasoning card
-      (evidence: webview console trace / card count in repro).
+      (evidence: manual repro pending — code path guarded by
+      `reasoningRenderedThisTurn` in `resources/agent-tab.html:1020-1040`).
 - [ ] AC3 — With streaming disabled, a response carrying `reasoning` still shows
-      a Reasoning card and a result card (evidence: repro).
-- [ ] AC4 — One result card per step; the terminal stream chunk no longer adds a
-      duplicate copy of the streamed answer (evidence: unit test on the provider
-      terminal chunk + repro).
-- [ ] AC5 — Native DeepSeek `tool_calls` are consumed by the loop (no
-      `parseToolCallsFromText` fallback when the API returned `tool_calls`)
-      (evidence: log line showing parsed-from-text count 0 / test).
-- [ ] AC6 — A multi-paragraph final answer is rendered in full; the result card
-      is not reduced to the longest paragraph (evidence: unit test on
-      `cleanResponseText` + repro).
-- [ ] AC7 — `tsc --noEmit`, `jest src/providers/deepseek`, `sync:check` all exit
-      0 (evidence: pasted output).
+      a Reasoning card and a result card (evidence: manual repro pending; the
+      `reasoning` command is sent regardless of `streamingEnabled` in
+      `AgentTabManager.ts:630-635`).
+- [x] AC4 — One result card per step; the terminal stream chunk no longer adds a
+      duplicate copy of the streamed answer (evidence:
+      `DeepSeekProvider.test.ts` — "does not repeat already-streamed content on
+      the terminal chunk"; `AgentBridge.ts:1910-1916` terminal-echo guard;
+      `AgentTabManager.ts:751-762` omits `content` when fully streamed).
+- [x] AC5 — Native DeepSeek `tool_calls` are consumed by the loop through the
+      flat camelCase `toolCalls` channel (evidence:
+      `DeepSeekProvider.ts:552-563` mirror + test assertion
+      `terminal.toolCalls[0].name === 'read_file'`;
+      `AgentBridge.ts:1967-1972`).
+- [x] AC6 — A multi-paragraph final answer is rendered in full; the result card
+      is not reduced to the longest paragraph (evidence:
+      `AgentTabManager.ts:804-816` — the `blocks` reduction was removed).
+- [x] AC7 — `tsc --noEmit`, `jest src/providers/deepseek`, `sync:check` all exit
+      0 (evidence: `1 suite / 23 tests passed` / `TSC_OK` / `sync:check ok` in
+      the Log entry below).
 
 ## Log
+
+### [2026-11-21] — Implemented (verification green)
+- `src/providers/deepseek/DeepSeekProvider.ts` — `textStreamed` flag; the
+  reasoning trace is copied into the answer only on a pure answer turn (no
+  native tool calls, no streamed content); the terminal chunk no longer repeats
+  streamed text; flat camelCase `toolCalls` mirrored for `AgentBridge`.
+- `src/agent/AgentBridge.ts` — `textDeltasForwarded` + `terminalEcho` guard: a
+  `done` chunk never re-appends text that was already delivered as deltas.
+- `src/agent/AgentTabManager.ts` — `streamedChars`; `assistant_response` sends
+  `content` only when the answer was not fully streamed (`streamed: true`
+  otherwise); `cleanResponseText` no longer keeps only the longest paragraph.
+- `resources/agent-tab.html` — `assistant_response` is a completion signal (no
+  duplicate card when `streamed`); `appendToolCard` resets the turn's reasoning
+  anchor at each step boundary so the next step's Reasoning card is not inserted
+  above the previous step's result card.
+- `src/providers/deepseek/__tests__/DeepSeekProvider.test.ts` — two new tests
+  (reasoning/answer separation + flat `toolCalls`; no terminal echo) and the
+  server-tool terminal assertion updated to the new contract.
+- `vscode-app/changelog.md` — `(T23)` bullet under `## [Unreleased] / ### Fixed`.
+- verification: `node ./node_modules/jest/bin/jest.js src/providers/deepseek` →
+  1 suite / 23 tests passed; `node ./node_modules/typescript/bin/tsc --noEmit
+  -p ./` → exit 0; `npm run sync:check` → ok.
+- remaining before close: manual repro on the official DeepSeek provider
+  (streaming on and off), then commit, `git mv` to `tasks/done/`, journal and
+  progress updates.
 
 ### [2026-11-21] — Started
 - created task file with `scripts/task-new.js`

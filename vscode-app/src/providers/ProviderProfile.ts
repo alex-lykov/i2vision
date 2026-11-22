@@ -1,5 +1,12 @@
-import type { LLMProviderCapabilities } from '../types/provider-types';
-import { DEEPSEEK_MODELS } from './deepseek/DeepSeekModels';
+/*
+ * Copyright (c) 2026. Oleksii Lykov.
+ *
+ * Licensed under the MIT License.
+ * SPDX-License-Identifier: MIT
+ */
+
+import type {LLMProviderCapabilities} from '../types/provider-types';
+import {DEEPSEEK_MODELS} from './deepseek/DeepSeekModels';
 
 export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai';
 
@@ -602,15 +609,22 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
     if (model.stream === undefined) model.stream = profile.transport.streaming;
     block.model = model;
 
-    // A `modelProfiles` entry must name a model this provider serves; keeping a
-    // stale alias there re-pins the picker to an id the profile retired.
+    // A `modelProfiles` entry is a user-defined custom profile: its `model`
+    // field may legitimately name any model served via a custom baseUrl, so
+    // only stale-alias migration is applied here — never the defaultModel
+    // fallback that `reconcileModelId()` uses for the provider's active model.
     if (block.modelProfiles !== undefined) {
       const profiles = parseModelProfiles(block.modelProfiles);
       let profilesChanged = false;
       const fixed = profiles.map((entry) => {
-        const nextModel = reconcileModelId(profile, entry.model);
-        if (nextModel !== entry.model) profilesChanged = true;
-        return nextModel === entry.model ? entry : { ...entry, model: nextModel };
+        const stored = entry.model;
+        const id = typeof stored === 'string' ? stored.trim() : '';
+        let nextModel: unknown = id;
+        if (id && profile.staleModelAliases?.[id]) {
+          nextModel = profile.staleModelAliases[id];
+        }
+        if (nextModel !== stored) profilesChanged = true;
+        return nextModel === stored ? entry : { ...entry, model: nextModel };
       });
       if (profilesChanged) {
         block.modelProfiles = Array.isArray(block.modelProfiles)

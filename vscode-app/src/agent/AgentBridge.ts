@@ -17,11 +17,20 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {CLI, LLMChunk, LLMMessage, LLMResponse, LLMTool, LLMToolCall} from '../cliIntegration';
 import {getProviderCapabilities} from '../types/provider-types';
-import {ProviderFactory} from '../providers/ProviderFactory';
-import { ProviderRateLimiter } from './rateLimiter/ProviderRateLimiter';
+import {ProviderRateLimiter} from './rateLimiter/ProviderRateLimiter';
 import {TerminalManager} from './TerminalManager';
 import {AgentSettingsManager} from './AgentSettings';
-import {AgentEvent, AgentState, AgentStateMachine, StateContext, ACTION_TOOLS, EXPLORATION_TOOLS, NUDGE_EXPLORATION_TOOLS, isExplorationToolCall, MAX_ACTION_VIOLATIONS, MAX_CONSECUTIVE_TEXT_ONLY,} from './AgentStateMachine';
+import {
+  ACTION_TOOLS,
+  AgentEvent,
+  AgentState,
+  AgentStateMachine,
+  EXPLORATION_TOOLS,
+  isExplorationToolCall,
+  MAX_ACTION_VIOLATIONS,
+  MAX_CONSECUTIVE_TEXT_ONLY,
+  StateContext,
+} from './AgentStateMachine';
 import {
   buildTools,
   CustomToolPluginLoader,
@@ -37,23 +46,6 @@ import {
   VslfcLayer,
   webSearchTools
 } from './tools';
-
-/**
- * Race a promise against a timeout. Rejects with a labelled Error if `ms` elapses first.
- * Used to surface silent hangs in session/proxy calls instead of freezing the agent loop.
- */
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Timeout after ${ms}ms in ${label}`)),
-      ms,
-    );
-    p.then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
-  });
-}
 import {AgentSessionState, ChatMessage} from './ConversationHistoryManager';
 import {createSessionManager, resolveProviderBaseUrl, SessionManager} from './SessionManager';
 import {ToolResultCompressor} from './ToolResultCompressor';
@@ -73,6 +65,23 @@ import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoade
 import {getProviderProfile, getSearchExecutor, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
 import {isWebSearchUsableForProvider} from '../providers/ToolRequestComposer';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
+
+/**
+ * Race a promise against a timeout. Rejects with a labelled Error if `ms` elapses first.
+ * Used to surface silent hangs in session/proxy calls instead of freezing the agent loop.
+ */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timeout after ${ms}ms in ${label}`)),
+      ms,
+    );
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
 
 export interface ContextProfile {
   eager: { currentFile?: boolean; projectMetadata?: boolean; gitStatus?: boolean; gitDiff?: boolean; relatedFiles?: boolean; directoryStructure?: boolean };
@@ -1885,9 +1894,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           let thinkingStreamed = false;
           let _chunkDiagCount = 0;
           for await (const chunk of streamResponse) {
-            if (_chunkDiagCount++ < 5) {
-              this.log(`[STREAM-DIAG] chunk#${_chunkDiagCount} keys=${Object.keys(chunk as any).join(',')} reasoningLen=${(chunk as any).reasoning?.length ?? 0} textLen=${(chunk as any).text?.length ?? 0} toolCalls=${Array.isArray((chunk as any).toolCalls) ? (chunk as any).toolCalls.length : 0}`);
-            }
+            // if (_chunkDiagCount++ < 5) {
+            //   this.log(`[STREAM-DIAG] chunk#${_chunkDiagCount} keys=${Object.keys(chunk as any).join(',')} reasoningLen=${(chunk as any).reasoning?.length ?? 0} textLen=${(chunk as any).text?.length ?? 0} toolCalls=${Array.isArray((chunk as any).toolCalls) ? (chunk as any).toolCalls.length : 0}`);
+            // }
             if (chunk.reasoning) {
               // Reasoning is real streamed output: mark the stream as productive so a
               // reasoning-only turn does not trigger the non-streaming fallback and

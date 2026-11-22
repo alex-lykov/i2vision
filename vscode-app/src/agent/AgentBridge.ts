@@ -285,6 +285,10 @@ export class AgentBridge {
   // DeepSeek misbehavior detection (text responses that look like tool calls)
   private _consecutiveTextResponsesWithoutToolCalls: number = 0;
   
+  // Track consecutive empty responses (proxy parse failures) to bound retry loop
+  private _consecutiveEmptyResponses: number = 0;
+  private static readonly MAX_CONSECUTIVE_EMPTY_RESPONSES = 3;
+  
   // ACTION mode protocol violation tracking — now managed by state machine context
   // (consecutiveActionViolations). This counter is removed; use stateMachine.context.consecutiveActionViolations.
   
@@ -1263,6 +1267,7 @@ export class AgentBridge {
       this._llmCallCount = 0; // Reset LLM call counter for new user turn
       this._toolCallHistory = [];
       this._forceActionMode = false; // Fresh start for new message — don't carry over mode
+      this._consecutiveEmptyResponses = 0; // Reset empty-response counter for new user turn
     }
 
     // When the provider doesn't natively handle tool_calls, embed tool definitions
@@ -2316,12 +2321,30 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       }
 
       // CRITICAL: Detect completely empty responses (0 text + 0 tool calls)
-      // This happens when proxy fails to parse DeepSeek's output format
+      // This happens when proxy fails to parse the provider's output format
       if (streamingToolCalls.length === 0 && (!responseText || responseText.trim().length === 0)) {
-        this.log('⚠️ EMPTY RESPONSE: DeepSeek returned nothing (0 text, 0 tool calls) - proxy parsing failure', 'error');
+        this._consecutiveEmptyResponses++;
+        const providerLabel = `${this.config.model.provider}/${this.config.model.id}`;
+        this.log(`⚠️ EMPTY RESPONSE: ${providerLabel} returned nothing (0 text, 0 tool calls) - proxy parsing failure (${this._consecutiveEmptyResponses}/${AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES})`, 'error');
+        
+        // Bound the retry loop: after N consecutive empty responses, stop instead of nudging forever
+        if (this._consecutiveEmptyResponses >= AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES) {
+          const hardStop = `❌ CRITICAL: ${providerLabel} returned empty responses ${this._consecutiveEmptyResponses} times in a row. The proxy is not returning usable output. Stopping to prevent an infinite retry loop.`;
+          messages.push({ role: 'user', content: hardStop, _isNudge: true });
+          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+          if (options.streaming) {
+            if (!textAlreadyStreamed) {
+              for (const textChunk of textBuffer) {
+                yield { type: 'text', text: textChunk, timestamp: Date.now() };
+              }
+            }
+            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+          }
+          return;
+        }
         
         // Force retry with strong nudge
-        const emptyResponseNudge = '❌ ERROR: Your response was empty. The proxy failed to parse your output.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.';
+        const emptyResponseNudge = `❌ ERROR: Your response was empty. The proxy failed to parse your output from ${providerLabel}.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.`;
         
         messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
         this.log('Empty response nudge added - forcing retry');
@@ -2337,6 +2360,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       if (streamingToolCalls.length > 0) {
         (this as any)._unparsedToolCallNudges = 0;
       }
+
+      // Reset empty-response counter on any valid (non-empty) response
+      this._consecutiveEmptyResponses = 0;
 
       // STATE: PLAN → CONSTRAINTS/COMPLETE
       // Classify LLM response and transition state machine

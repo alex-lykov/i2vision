@@ -110,6 +110,18 @@ describe('searchTextOccurrences - index path', () => {
     expect(outcome.hits[0].text).toBe('const x = getTools(1);');
   });
 
+  it('narrows the fallback scan to the include glob', async () => {
+    ws.findTextInFiles = undefined;
+    ws.findFiles = jest.fn(async () => [{ fsPath: '/ws/src/a.ts' }]);
+
+    await searchTextOccurrences('getTools(', { limit: 5, include: ['src/**/*.ts'] });
+
+    const [include, exclude] = ws.findFiles.mock.calls[0];
+    expect(include).toBe('src/**/*.ts');
+    // The default excludes still apply when the caller gave none.
+    expect(exclude).toContain('node_modules');
+  });
+
   it('reports truncation when the scan hits its file cap', async () => {
     ws.findTextInFiles = undefined;
     const uris = Array.from({ length: 2000 }, (_, i) => ({ fsPath: `/ws/f${i}.ts` }));

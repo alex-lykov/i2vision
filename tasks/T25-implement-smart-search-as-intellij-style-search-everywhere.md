@@ -409,6 +409,24 @@ unit-testable without the extension host, and keep
 - no code changes yet; `@task:T25` tags will be planted at each touch point when
   implementation starts
 
+### [2026-11-22] — Verified live, three result-shape defects fixed
+- probe report from a real agent session found: (1) `files` category ignored
+  `include`/`exclude`; (2) a bounded/capped text search printed `Showing N of N`
+  as if exhaustive; (3) hit paths mixed `vscode-app/src/...`, `agent/...` and a
+  bare basename in one response. Note `findTextInFiles` is absent in that host,
+  so only the fallback path was exercised there.
+- fix (3): `workspaceRelativePath()` in `smartSearch.ts` normalizes every row to
+  the owning workspace folder (folder name prefixed in multi-root), replacing the
+  longest-common-prefix rendering that produced basenames.
+- fix (1): new `pathMatching.ts` (pure glob → RegExp, `src/` shorthand for the
+  subtree); `FileIndex.search` takes `include`/`exclude` per query; the fallback
+  scan passes `include` to `findFiles`.
+- fix (2): `SmartSearchResponse.textTruncated` (from `TextSearchOutcome.truncated`)
+  makes `formatSmartSearchResults` print `≥N` and `text scan incomplete`.
+- tests: `fileIndex.test.ts` (include/exclude, single build), `textSearch.test.ts`
+  (include forwarded to the fallback), `smartSearch.test.ts` (path normalization,
+  multi-root prefix, lower-bound header). `tsc --noEmit` and the 3 suites green.
+
 ## Definition of Done
 
 See `tasks/README.md#definition-of-done`.

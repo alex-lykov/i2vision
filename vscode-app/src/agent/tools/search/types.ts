@@ -89,6 +89,12 @@ export interface SmartSearchResponse {
   cached?: boolean;
   /** True when the VS Code text index was used (false on the scan fallback). */
   usedIndex?: boolean;
+  /**
+   * True when the text category stopped early (bounded scan file cap or the
+   * per-category hit cap), so `perCategory.text` / `totalFound` are lower
+   * bounds rather than exact totals.
+   */
+  textTruncated?: boolean;
 }
 
 /** Result of one text-search primitive call. */

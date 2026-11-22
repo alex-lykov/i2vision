@@ -448,6 +448,18 @@ literal query needs no escaping by the caller: `getTools(` and `[tooling]` are
 searched as text, and only `isRegex: true` treats the query as a pattern (an
 invalid pattern is reported as `INVALID_REGEX` instead of "No results found").
 
+`include` / `exclude` are workspace-relative globs applied to **every**
+category, including the file-name index and the bounded scan fallback; a bare
+directory (`src/agent/`) means its whole subtree. Result paths are always
+relative to the workspace root that owns the file (the folder name is prefixed
+in a multi-root workspace), so the line numbers can be handed to `apply_edits`
+without guessing the anchor.
+
+When the text search stops early — the scan fallback hit its file cap, or the
+per-category hit limit was reached — the header marks the count as a lower
+bound (`≥N text hit(s)`, `Showing K of ≥N matches`, `text scan incomplete`)
+instead of presenting a partial answer as an exhaustive "N of N".
+
 The result cache and the file index are **global per workspace root**, not per
 agent tab: a search result is a pure function of the workspace content, the query
 and the options, so every tab shares one index and one cache. Any file event

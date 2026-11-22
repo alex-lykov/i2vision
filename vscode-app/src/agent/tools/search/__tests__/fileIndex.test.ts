@@ -97,6 +97,40 @@ describe('FileIndex', () => {
     expect(byName.get('Bar.ts')?.relativePath).toBe('app/Bar.ts');
   });
 
+  it('applies include globs per query without rebuilding the index', async () => {
+    ws.findFiles = jest.fn(async () => [
+      { fsPath: '/ws/src/agent/tools/search/textSearch.ts' },
+      { fsPath: '/ws/src/agent/bridge/AgentBridge.ts' },
+      { fsPath: '/ws/resources/agent-tab.json' },
+    ]);
+    const index = new FileIndex();
+    await index.ensureBuilt();
+
+    const scoped = index.search('search', { include: ['src/agent/tools/search/'] });
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0].file).toMatch(/textSearch\.ts$/);
+
+    const byGlob = index.search('agent', { include: ['**/*.ts'] });
+    expect(byGlob.length).toBeGreaterThan(0);
+    expect(byGlob.every((hit) => hit.file.endsWith('.ts'))).toBe(true);
+
+    // Still one build: the filter is a query option, not an index state.
+    expect(ws.findFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies exclude globs per query', async () => {
+    ws.findFiles = jest.fn(async () => [
+      { fsPath: '/ws/src/agent/foo.ts' },
+      { fsPath: '/ws/src/agent/__tests__/foo.test.ts' },
+    ]);
+    const index = new FileIndex();
+    await index.ensureBuilt();
+
+    const hits = index.search('foo', { exclude: ['**/*.test.ts'] });
+    expect(hits).toHaveLength(1);
+    expect(hits[0].file).toMatch(/foo\.ts$/);
+  });
+
   it('ignores non-file URIs and honours the file cap', async () => {
     ws.findFiles = jest.fn(async () => Array.from({ length: 3 }, (_, i) => ({ fsPath: `/ws/f${i}.ts` })));
     const index = new FileIndex({ maxFiles: 3 });

@@ -233,7 +233,11 @@ async function searchWithScan(
   try {
     const exclude = excludeGlob
       ?? '**/{node_modules,.git,build,dist,out,bin,target,.gradle,.idea}/**';
-    uris = await vscode.workspace.findFiles('**/*', exclude, FALLBACK_SCAN_FILE_CAP) as unknown as UriLike[];
+    // The fallback has no engine to apply `include` for it, so the glob has to
+    // narrow the file set here — otherwise a scoped query reports hits outside
+    // the requested paths.
+    const include = toIncludeGlob(options.include) ?? '**/*';
+    uris = await vscode.workspace.findFiles(include, exclude, FALLBACK_SCAN_FILE_CAP) as unknown as UriLike[];
   } catch {
     return { hits: [], truncated: false, usedIndex: false };
   }

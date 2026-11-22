@@ -25,6 +25,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { fuzzyMatch } from './fuzzyMatch';
+import { matchesAnyGlob } from './pathMatching';
 import type { FileSearchResult } from './types';
 
 export interface IndexedFile {
@@ -151,17 +152,31 @@ export class FileIndex {
    * Fuzzy file-name search. Matches the file name first and the full relative
    * path second, so `agent/bridge` finds `AgentBridge.ts` while `bridge` finds
    * it too.
+   *
+   * `include` / `exclude` are workspace-relative globs applied **per query**
+   * (the index itself is shared by every caller). `include` limits the result
+   * set; `exclude` removes matches.
    */
-  search(query: string, options: { limit?: number; caseSensitive?: boolean } = {}): FileSearchResult[] {
+  search(
+    query: string,
+    options: { limit?: number; caseSensitive?: boolean; include?: string[]; exclude?: string[] } = {},
+  ): FileSearchResult[] {
     const raw = (query || '').trim();
     if (!raw || this.files.size === 0) return [];
 
     const limit = options.limit ?? 30;
     const caseSensitive = options.caseSensitive === true;
     const needle = caseSensitive ? raw : raw.toLowerCase();
+    const include = (options.include ?? []).filter(Boolean);
+    const exclude = (options.exclude ?? []).filter(Boolean);
     const scored: FileSearchResult[] = [];
 
     for (const entry of this.files.values()) {
+      // The index is shared, so filters are applied per query and compared
+      // case-insensitively on Windows-style drives via the matcher's own rules.
+      if (include.length > 0 && !matchesAnyGlob(entry.relativePath, include)) continue;
+      if (exclude.length > 0 && matchesAnyGlob(entry.relativePath, exclude)) continue;
+
       const nameHaystack = caseSensitive ? entry.fileName : entry.lowerFileName;
       const pathHaystack = caseSensitive ? entry.relativePath : entry.lowerRelativePath;
 

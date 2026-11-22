@@ -22,9 +22,15 @@ jest.mock(
 );
 
 import * as vscode from 'vscode';
-import { SearchService, mergeAndRank, compressResults } from '../smartSearch';
+import {
+  SearchService,
+  mergeAndRank,
+  compressResults,
+  formatSmartSearchResults,
+  workspaceRelativePath,
+} from '../smartSearch';
 import { InvalidRegexError } from '../textSearch';
-import type { RankedSearchResult } from '../types';
+import type { RankedSearchResult, SmartSearchResponse } from '../types';
 
 const ws = vscode.workspace as any;
 const commands = vscode.commands as any;
@@ -91,6 +97,77 @@ describe('mergeAndRank / compressResults', () => {
       { type: 'text', file: '/ws/a.ts', line: 5, text: 'hit', snippet: 'l4\nhit\nl6', score: 0.8 },
     ], 2000);
     expect(compressed[0].snippet).toBe('l4\nhit\nl6');
+  });
+});
+
+describe('formatting', () => {
+  afterEach(() => {
+    ws.workspaceFolders = [];
+  });
+
+  function response(overrides: Partial<SmartSearchResponse> = {}): SmartSearchResponse {
+    return {
+      results: [],
+      truncated: false,
+      totalFound: 0,
+      perCategory: { symbols: 0, text: 0, files: 0 },
+      ...overrides,
+    };
+  }
+
+  it('prints every hit relative to the workspace root, never a bare basename', () => {
+    ws.workspaceFolders = [{ uri: { fsPath: '/ws' } }];
+    const text = formatSmartSearchResults(response({
+      results: [
+        { type: 'text', file: '/ws/vscode-app/src/agent/tools/search/textSearch.ts', line: 5, text: 'a', score: 0.8 },
+        { type: 'text', file: '/ws/agent/tools/search/__tests__/textSearch.test.ts', line: 7, text: 'b', score: 0.8 },
+        { type: 'text', file: '/ws/searchProvider.ts', line: 9, text: 'c', score: 0.8 },
+      ],
+      totalFound: 3,
+      perCategory: { symbols: 0, text: 3, files: 0 },
+    }));
+
+    expect(text).toContain('vscode-app/src/agent/tools/search/textSearch.ts');
+    expect(text).toContain('agent/tools/search/__tests__/textSearch.test.ts');
+    expect(text).toContain('searchProvider.ts');
+    // No anchorless duplicates of the deep files.
+    expect(text).not.toMatch(/^textSearch\.ts$/m);
+  });
+
+  it('prefixes the folder name in a multi-root workspace', () => {
+    ws.workspaceFolders = [{ uri: { fsPath: '/ws/a' } }, { uri: { fsPath: '/ws/b' } }];
+    expect(workspaceRelativePath('/ws/a/core/Foo.ts')).toBe('a/core/Foo.ts');
+    expect(workspaceRelativePath('/ws/b/app/Bar.ts')).toBe('b/app/Bar.ts');
+  });
+
+  it('reports a bounded-scan text count as a lower bound, not "N of N"', () => {
+    ws.workspaceFolders = [{ uri: { fsPath: '/ws' } }];
+    const text = formatSmartSearchResults(response({
+      results: [{ type: 'text', file: '/ws/a.ts', line: 1, text: 'x', score: 0.8 }],
+      totalFound: 4,
+      perCategory: { symbols: 0, text: 4, files: 0 },
+      usedIndex: false,
+      textTruncated: true,
+    }));
+
+    expect(text).toContain('≥4 text hit(s)');
+    expect(text).toContain('Showing 1 of ≥4 matches');
+    expect(text).toContain('text scan incomplete');
+    expect(text).not.toContain('of 4 matches');
+  });
+
+  it('reports an exact count when the text search was complete', () => {
+    ws.workspaceFolders = [{ uri: { fsPath: '/ws' } }];
+    const text = formatSmartSearchResults(response({
+      results: [{ type: 'text', file: '/ws/a.ts', line: 1, text: 'x', score: 0.8 }],
+      totalFound: 1,
+      perCategory: { symbols: 0, text: 1, files: 0 },
+      usedIndex: true,
+    }));
+
+    expect(text).toContain('1 text hit(s)');
+    expect(text).toContain('Showing 1 of 1 matches');
+    expect(text).not.toContain('≥');
   });
 });
 

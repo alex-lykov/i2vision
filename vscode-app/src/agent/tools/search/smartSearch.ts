@@ -191,18 +191,49 @@ export function compressResults(
   };
 }
 
-/** Longest common directory prefix, used to print workspace-relative paths. */
-function commonPrefix(files: string[]): string {
-  if (files.length === 0) return '';
-  let prefix = path.dirname(files[0].split(path.sep).join('/'));
-  for (const file of files.slice(1)) {
-    const normalized = file.split(path.sep).join('/');
-    while (prefix && !normalized.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)) {
-      prefix = prefix.includes('/') ? prefix.slice(0, prefix.lastIndexOf('/')) : '';
-    }
-    if (!prefix) break;
+/** Workspace folder roots, forward-slashed and without a trailing slash. */
+function workspaceRoots(): string[] {
+  const folders = (vscode.workspace.workspaceFolders ?? []) as ReadonlyArray<{ uri?: { fsPath?: string } }>;
+  const roots = folders
+    .map((folder) => folder?.uri?.fsPath)
+    .filter((root): root is string => typeof root === 'string' && root.length > 0);
+  if (roots.length === 0) {
+    const root = currentRoot();
+    if (root) roots.push(root);
   }
-  return prefix;
+  return roots.map((root) => root.split(path.sep).join('/').split('\\').join('/').replace(/\/+$/, ''));
+}
+
+/**
+ * Normalize one result path to workspace-relative form.
+ *
+ * One rule for every hit: strip the owning workspace folder and keep the rest,
+ * so a single response never mixes `src/x.ts`, `x.ts` and a bare basename. If
+ * the path is not under any workspace folder it is returned normalized but
+ * unchanged — never reduced to a basename.
+ */
+export function workspaceRelativePath(file: string, roots: string[] = workspaceRoots()): string {
+  const normalized = String(file ?? '').split(path.sep).join('/').split('\\').join('/');
+  const caseInsensitive = process.platform === 'win32';
+  const haystack = caseInsensitive ? normalized.toLowerCase() : normalized;
+
+  let best: string | undefined;
+  for (const root of roots) {
+    if (!root) continue;
+    const needle = caseInsensitive ? root.toLowerCase() : root;
+    if (haystack === needle || !haystack.startsWith(`${needle}/`)) continue;
+    if (!best || root.length > best.length) best = root;
+  }
+  if (!best) return normalized;
+
+  const relative = normalized.slice(best.length + 1);
+  // With several folders `a/src/x.ts` and `b/src/x.ts` would collide, so the
+  // folder name is kept in front.
+  if (roots.length > 1) {
+    const folder = best.split('/').filter(Boolean).pop();
+    return folder ? `${folder}/${relative}` : relative;
+  }
+  return relative;
 }
 
 /**
@@ -212,7 +243,10 @@ function commonPrefix(files: string[]): string {
  */
 export function formatSmartSearchResults(response: SmartSearchResponse): string {
   const counts = response.perCategory ?? { symbols: 0, text: 0, files: 0 };
-  const header = `Search: ${counts.symbols} symbol(s), ${counts.text} text hit(s), ${counts.files} file(s)`
+  // When the text category stopped early, its count (and therefore the total)
+  // is a lower bound; never present it as an exhaustive "N of N".
+  const textCount = response.textTruncated ? `≥${counts.text}` : `${counts.text}`;
+  const header = `Search: ${counts.symbols} symbol(s), ${textCount} text hit(s), ${counts.files} file(s)`
     + (response.usedIndex === false ? ' [text index unavailable — bounded scan]' : '')
     + (response.cached ? ' [cached]' : '');
 
@@ -220,16 +254,22 @@ export function formatSmartSearchResults(response: SmartSearchResponse): string 
     return `${header}\nNo results found. Try a different query or widen \`category\`/\`include\`.`;
   }
 
-  const prefix = commonPrefix(response.results.map((result) => result.file));
-  const relative = (file: string): string => {
-    const normalized = file.split(path.sep).join('/');
-    if (!prefix) return path.basename(normalized);
-    return normalized.startsWith(`${prefix}/`) ? normalized.slice(prefix.length + 1) : normalized;
-  };
+  const roots = workspaceRoots();
+  const relative = (file: string): string => workspaceRelativePath(file, roots);
+
+  const total = response.textTruncated ? `≥${response.totalFound}` : `${response.totalFound}`;
+  const countNote: string[] = [];
+  if (response.textTruncated) {
+    countNote.push(response.usedIndex === false ? 'text scan incomplete' : 'text results capped');
+  }
 
   const lines: string[] = [];
   lines.push(`${header}`);
-  lines.push(`Showing ${response.results.length} of ${response.totalFound} matches:`);
+  lines.push(
+    `Showing ${response.results.length} of ${total} matches`
+    + (countNote.length ? ` (${countNote.join('; ')})` : '')
+    + ':',
+  );
   lines.push('');
 
   const byFile = new Map<string, RankedSearchResult[]>();
@@ -432,7 +472,12 @@ export class SearchService {
         })
         : Promise.resolve(emptyText),
       wantsFiles
-        ? Promise.resolve(this.index.search(query, { limit: fileLimit, caseSensitive }))
+        ? Promise.resolve(this.index.search(query, {
+          limit: fileLimit,
+          caseSensitive,
+          include: options.include,
+          exclude: options.exclude,
+        }))
         : Promise.resolve([] as FileSearchResult[]),
     ]);
 
@@ -452,6 +497,8 @@ export class SearchService {
       // Only meaningful when the text category actually ran; a symbols-only
       // call must not claim the text index was unavailable.
       usedIndex: wantsText ? textOutcome.usedIndex : true,
+      // A capped hit list (index or fallback) means the text count is a floor.
+      textTruncated: wantsText ? textOutcome.truncated : false,
     };
   }
 }

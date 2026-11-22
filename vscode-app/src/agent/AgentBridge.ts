@@ -1903,10 +1903,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             //   this.log(`[STREAM-DIAG] chunk#${_chunkDiagCount} keys=${Object.keys(chunk as any).join(',')} reasoningLen=${(chunk as any).reasoning?.length ?? 0} textLen=${(chunk as any).text?.length ?? 0} toolCalls=${Array.isArray((chunk as any).toolCalls) ? (chunk as any).toolCalls.length : 0}`);
             // }
             if (chunk.reasoning) {
-              // Reasoning is real streamed output: mark the stream as productive so a
-              // reasoning-only turn does not trigger the non-streaming fallback and
-              // re-request the model (which duplicated the reasoning card).
-              gotAnything = true;
+              // Reasoning is streamed output but does NOT count as productive
+              // content for the empty-response check: a reasoning-only stream
+              // yields no text and no tool calls, so the non-streaming fallback
+              // must still be able to run. (`@anchor:reasoning-not-productive`)
               iterationReasoning += chunk.reasoning;
               yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
               yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
@@ -2321,11 +2321,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       }
 
       // CRITICAL: Detect completely empty responses (0 text + 0 tool calls)
-      // This happens when proxy fails to parse the provider's output format
+      // This happens when the provider fails to return usable output format
       if (streamingToolCalls.length === 0 && (!responseText || responseText.trim().length === 0)) {
         this._consecutiveEmptyResponses++;
         const providerLabel = `${this.config.model.provider}/${this.config.model.id}`;
-        this.log(`⚠️ EMPTY RESPONSE: ${providerLabel} returned nothing (0 text, 0 tool calls) - proxy parsing failure (${this._consecutiveEmptyResponses}/${AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES})`, 'error');
+        this.log(`⚠️ EMPTY RESPONSE: ${providerLabel} returned nothing (0 text, 0 tool calls) - provider output unparseable (${this._consecutiveEmptyResponses}/${AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES})`, 'error');
         
         // Bound the retry loop: after N consecutive empty responses, stop instead of nudging forever
         if (this._consecutiveEmptyResponses >= AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES) {
@@ -4185,6 +4185,30 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this._llmCallCount++;
       this.decayRateLimitBackoff();
       this.providerRateLimiter.reset();
+
+      // Some providers (e.g. OpenAI-compatible gateways with stream pinned in the
+      // model profile) return an AsyncGenerator even when stream=false was
+      // requested. Instead of throwing, drain it into a plain LLMResponse so the
+      // non-streaming fallback path can keep working. (`@anchor:non-stream-generator`)
+      if (result && typeof (result as any)[Symbol.asyncIterator] === 'function') {
+        const gen = result as unknown as AsyncGenerator<LLMChunk>;
+        let content = '';
+        let reasoning = '';
+        let toolCalls: LLMToolCall[] = [];
+        for await (const chunk of gen) {
+          if (chunk.text) content += chunk.text;
+          if (chunk.reasoning) reasoning += chunk.reasoning;
+          if (chunk.toolCalls?.length) {
+            toolCalls = chunk.toolCalls.map((tc: any) => ({
+              id: tc.id,
+              name: tc.name,
+              arguments: AgentBridge.normalizeToolArguments(tc.arguments),
+            }));
+          }
+        }
+        return { content, reasoning, toolCalls } as LLMResponse;
+      }
+
       return result;
     } catch (error: any) {
       if (error?.message && /502|503|429|rate.limit|fetch.failed|connection.refus|connection.reset|network.error|timeout|ECONNREFUSED|ECONNRESET|EAI_AGAIN|socket.hang.up|aborted/i.test(error.message)) {

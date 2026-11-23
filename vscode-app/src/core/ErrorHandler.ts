@@ -6,16 +6,16 @@
 import { ErrorClassifier } from './ErrorClassifier';
 import { RetryStrategy } from './RetryStrategy';
 import { UserFeedbackGenerator } from './UserFeedbackGenerator';
-import { StandardizedError, ErrorContext } from './types';
+import {StandardizedError, ErrorContext, RetryConfig} from './types';
 
 export class ErrorHandler {
   private errorClassifier: ErrorClassifier;
   private retryStrategy: RetryStrategy;
   private userFeedbackGenerator: UserFeedbackGenerator;
 
-  constructor() {
+  constructor(retryConfig?: Partial<RetryConfig>) {
     this.errorClassifier = new ErrorClassifier();
-    this.retryStrategy = new RetryStrategy();
+    this.retryStrategy = new RetryStrategy(retryConfig);
     this.userFeedbackGenerator = new UserFeedbackGenerator();
   }
 

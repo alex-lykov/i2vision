@@ -89,7 +89,10 @@ export class FreeDeepSeekProvider implements LLMProvider {
   private errorHandler: ErrorHandler;
   private outputChannel?: any;
   private readonly REQUEST_TIMEOUT_MS: number = 120000;
-  private readonly MAX_RETRY_ATTEMPTS: number = 3;
+  /** Disabled for free-deepseek: the proxy blocks/auth-fails immediately and
+   *  returns errors to the client, so client-side retries only add latency
+   *  without helping. Set to 0 = exactly one attempt, no retry. */
+  private readonly MAX_RETRY_ATTEMPTS: number = 0;
   private readonly BASE_RETRY_DELAY_MS: number = 1000;
   private readonly MAX_RETRY_DELAY_MS: number = 10000;
   /** The prompt channel has no `tools[]`; report the fact once, never per call. */

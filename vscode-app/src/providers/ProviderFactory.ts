@@ -203,10 +203,13 @@ export class ProviderFactory {
           (model.options?.defaultModel as string) ||
           getProviderProfile('free-deepseek').defaultModel ||
           FREE_DEEPSEEK_REAL_MODEL;
+        // free-deepseek blocks/auth-fails immediately on the proxy side, so
+        // disable client-side retry to avoid pointless extra attempts.
+        const fdErrorHandler = new ErrorHandler({ maxAttempts: 1 });
         const provider = new FreeDeepSeekProvider(
           baseUrl,
           defaultModel,
-          this.errorHandler,
+          fdErrorHandler,
           this.outputChannel,
         );
         provider.validateConfiguration();

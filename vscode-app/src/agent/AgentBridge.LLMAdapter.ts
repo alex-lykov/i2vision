@@ -111,9 +111,16 @@ export function repairToolMessageOrder(
       // The result could not be recovered, so drop the unanswered declaration.
       const unanswered = droppedCalls.filter((tc) => !answered.has(tc.id));
       if (unanswered.length > 0) {
-        out[ownerIdx].tool_calls = (out[ownerIdx].tool_calls ?? []).filter(
+        const remaining = (out[ownerIdx].tool_calls ?? []).filter(
           (tc) => !unanswered.some((d) => d.id === tc.id),
         );
+        if (remaining.length > 0) {
+          out[ownerIdx].tool_calls = remaining;
+        } else {
+          // DeepSeek rejects empty tool_calls arrays (400). Remove the field
+          // entirely when every call was dropped. (`@anchor:empty-tool-calls`)
+          delete out[ownerIdx].tool_calls;
+        }
         repaired++;
         log?.(`repairToolMessageOrder: dropped ${unanswered.length} unanswered tool_calls declaration(s) at #${ownerIdx}`);
       }

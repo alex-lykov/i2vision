@@ -180,7 +180,7 @@ export class DeepSeekProvider implements LLMProvider {
                     role: msg.role,
                     content: msg.content,
                     ...(echoReasoning ? { reasoning_content: reasoning } : {}),
-                    ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
+                    ...(msg.tool_calls && msg.tool_calls.length > 0 ? { tool_calls: msg.tool_calls } : {}),
                     ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
                     // Web-tool steps must be passed back **unchanged** (incl.
                     // `kind` and `signature`, which restores read pages into

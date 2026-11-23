@@ -16,7 +16,7 @@
  *   - Token estimation and message trimming
  */
 
-import {CLI, LLMMessage, LLMResponse, LLMTool} from '../cliIntegration';
+import {CLI, LLMChunk, LLMMessage, LLMResponse, LLMTool, LLMToolCall} from '../cliIntegration';
 import {LLMProviderCapabilities} from '../types/provider-types';
 import {
   getSearchTurnRule,
@@ -382,7 +382,28 @@ export class LLMAdapter {
       timeoutSeconds: config.timeoutSeconds,
       onActivity: (config as any).onActivity
     }, tools, false, config.provider);
-    if (Symbol.asyncIterator in result) throw new Error('Expected non-streaming response but got streaming generator');
+    if (Symbol.asyncIterator in result) {
+      // Providers (e.g. custom OpenAI gateways with stream pinned in the model
+      // profile) return an AsyncGenerator even when stream=false is requested.
+      // Drain it into a plain LLMResponse so the non-streaming fallback path
+      // keeps working instead of throwing. (`@anchor:non-stream-generator`)
+      const gen = result as unknown as AsyncGenerator<LLMChunk>;
+      let content = '';
+      let reasoning = '';
+      let toolCalls: LLMToolCall[] = [];
+      for await (const chunk of gen) {
+        if (chunk.text) content += chunk.text;
+        if (chunk.reasoning) reasoning += chunk.reasoning;
+        if (chunk.toolCalls?.length) {
+          toolCalls = chunk.toolCalls.map((tc: any) => ({
+            id: tc.id,
+            name: tc.name,
+            arguments: tc.arguments,
+          }));
+        }
+      }
+      return { content, reasoning, toolCalls } as LLMResponse;
+    }
     return result as LLMResponse;
   }
 

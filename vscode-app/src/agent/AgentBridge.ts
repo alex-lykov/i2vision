@@ -2091,8 +2091,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
             const plainResponse = await this.callLLM(messages, tools);
             const plain = plainResponse as LLMResponse;
-            responseText = plain.content;
-            this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
+            responseText = plain.content || (plain as any).reasoning || '';
+            this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${((plain as any).reasoning || '').length}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
             this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
             let reasoningText = (plain as any).reasoning || '';
             if (reasoningText) {
@@ -4185,29 +4185,6 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this._llmCallCount++;
       this.decayRateLimitBackoff();
       this.providerRateLimiter.reset();
-
-      // Some providers (e.g. OpenAI-compatible gateways with stream pinned in the
-      // model profile) return an AsyncGenerator even when stream=false was
-      // requested. Instead of throwing, drain it into a plain LLMResponse so the
-      // non-streaming fallback path can keep working. (`@anchor:non-stream-generator`)
-      if (result && typeof (result as any)[Symbol.asyncIterator] === 'function') {
-        const gen = result as unknown as AsyncGenerator<LLMChunk>;
-        let content = '';
-        let reasoning = '';
-        let toolCalls: LLMToolCall[] = [];
-        for await (const chunk of gen) {
-          if (chunk.text) content += chunk.text;
-          if (chunk.reasoning) reasoning += chunk.reasoning;
-          if (chunk.toolCalls?.length) {
-            toolCalls = chunk.toolCalls.map((tc: any) => ({
-              id: tc.id,
-              name: tc.name,
-              arguments: AgentBridge.normalizeToolArguments(tc.arguments),
-            }));
-          }
-        }
-        return { content, reasoning, toolCalls } as LLMResponse;
-      }
 
       return result;
     } catch (error: any) {

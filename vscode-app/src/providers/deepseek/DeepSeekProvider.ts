@@ -128,8 +128,18 @@ export class DeepSeekProvider implements LLMProvider {
     // arrives as a plain boolean (false when never toggled), so passing it
     // here would override the API default on every request. The adapter tells
     // us which one it is via `thinkingExplicit`. (`@anchor:thinking-flag`)
-    const wantThinking = request.thinking ??
+    let wantThinking = request.thinking ??
       (request.thinkingExplicit ? request.thinking_enabled : undefined);
+    const searchTurn = request.search === true || (request as any).search_enabled === true;
+    const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
+    // DeepSeek requires thinking mode ON whenever `tools` are present
+    // (including server tools like `deepseek_web_search`). If the user
+    // explicitly disabled thinking but search/tools are on, force thinking
+    // back on and note it so the request isn't rejected with 400.
+    if (toolsPresent && wantThinking === false) {
+      wantThinking = true;
+      this.log('thinking forced on: tools present (incl. server tools) require thinking mode');
+    }
     const selection: DeepSeekModelSelection = resolveDeepSeekSelection(rawModel, {
       thinking: wantThinking,
       reasoningEffort: request.reasoningEffort ?? request.reasoning_effort,
@@ -167,8 +177,6 @@ export class DeepSeekProvider implements LLMProvider {
             // (`@anchor:reasoning-round-trip`)
             // A server-tool (search) turn also implies `tools` is present, so
             // the reasoning round-trip rule applies to it as well. (`@anchor:search-capability`)
-            const searchTurn = request.search === true || (request as any).search_enabled === true;
-            const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
             let messages = request.messages && request.messages.length > 0
               ? request.messages.map((msg) => {
                   const reasoning = (msg as any).reasoning_content ?? (msg as any).reasoning;
@@ -208,8 +216,9 @@ export class DeepSeekProvider implements LLMProvider {
             };
 
             // Thinking mode: `{type}` toggles it, `reasoning_effort` tunes it.
-            // Our default is thinking OFF, which is not the API default, so the
-            // toggle is always stated explicitly. (`@anchor:thinking-flag`)
+            // The DeepSeek API defaults thinking ON; we mirror that unless the
+            // user explicitly disabled it (and no tools force it back on).
+            // (`@anchor:thinking-flag`)
             body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
             if (selection.reasoningEffort) {
               body.reasoning_effort = selection.reasoningEffort;

@@ -117,11 +117,11 @@ export function resolveDeepSeekSelection(
   const preset = ALIAS_PRESETS[key];
   const resolved: DeepSeekModelId = preset?.model ?? DEEPSEEK_DEFAULT_MODEL;
 
-  // Default OFF: thinking burns completion tokens on every turn (a one-line
-  // answer cost 593 reasoning tokens in the T11 smoke run) and the user turns
-  // it on explicitly. Providers that default to thinking can still pass
-  // `thinking: true` from their own preset.
-  const thinking = opts.thinking ?? preset?.thinking ?? false;
+  // Default ON: thinking is enabled by default in the DeepSeek API (effort
+  // high). `undefined` means "the user never toggled" — keep the API default
+  // rather than overriding it with `false`. Providers that ship their own preset
+  // (e.g. `deepseek-reasoner`) can still force `true` / `false`.
+  const thinking = opts.thinking ?? preset?.thinking ?? true;
   const reasoningEffort = opts.reasoningEffort ?? preset?.reasoningEffort;
   const visionRequested = opts.vision ?? preset?.vision ?? false;
 

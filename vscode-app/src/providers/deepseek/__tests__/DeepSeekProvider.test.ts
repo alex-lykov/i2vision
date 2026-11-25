@@ -165,11 +165,11 @@ describe('DeepSeekProvider request contract', () => {
       stream: false,
     } as any);
 
-    // Thinking defaults off, so the request says so explicitly instead of
-    // relying on the provider default.
+    // Thinking defaults on (API default), so the request says so explicitly
+    // instead of relying on the provider default.
     const body = sentBody(fetchSpy);
     expect(body.model).toBe('deepseek-flash');
-    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body.thinking).toEqual({ type: 'enabled' });
     expect(body).not.toHaveProperty('reasoning_effort');
   });
 
@@ -188,7 +188,7 @@ describe('DeepSeekProvider request contract', () => {
       thinking_enabled: true,
     } as any);
 
-    expect(sentBody(fetchSpy).thinking).toEqual({ type: 'disabled' });
+    expect(sentBody(fetchSpy).thinking).toEqual({ type: 'enabled' });
   });
 
   it('disables thinking when the user turned it off', async () => {

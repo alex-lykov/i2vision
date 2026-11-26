@@ -1293,7 +1293,7 @@ export class AgentTabManager {
       await this.agentProvider.updateConfig(tabState.layer, { thinkingEnabled: enabled });
       if (this.currentAgentBridge) {
         // A user toggle is authoritative from now on — carry that alongside
-        // the value, otherwise the provider's default can win again. (`@task:T27`)
+        // the value, otherwise the provider's default can win again.
         this.currentAgentBridge.updateConfig({ thinkingEnabled: enabled, thinkingExplicit: true });
       }
       this.sendToWebview({ command: 'thinking_changed', enabled });

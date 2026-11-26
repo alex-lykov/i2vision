@@ -13,7 +13,6 @@
  * request fields only (`model`, `messages`, `thinking`, `reasoning_effort`,
  * `tools`, sampling), parses SSE deltas and surfaces BOTH native
  * `tool_calls` and prompt-emulated JSON tool calls. (`@anchor:deepseek-official-routing`)
- * (`@task:T27`)
  *
  * Contract references: Models & Pricing (model ids, context, output cap),
  * Thinking Mode (toggle + effort + reasoning_content round-trip), Chat
@@ -136,7 +135,7 @@ export class DeepSeekProvider implements LLMProvider {
     
     // CRITICAL: DeepSeek API requires thinking mode ON whenever `tools` are present.
     // If tools are present and user didn't explicitly enable thinking, we must enable it.
-    // Only respect explicit disable when NO tools are present. (`@task:T27`)
+    // Only respect explicit disable when NO tools are present.
     if (toolsPresent && wantThinking !== true) {
       wantThinking = true;
     }
@@ -232,10 +231,10 @@ export class DeepSeekProvider implements LLMProvider {
             // Thinking mode: `{type}` toggles it, `reasoning_effort` tunes it.
             // The DeepSeek API defaults thinking ON (effort: high); we mirror that.
             // CRITICAL: When tools are present, thinking MUST be enabled (API requirement).
-            // Only send `thinking: {type: 'disabled'}` when NO tools and user explicitly disabled. (`@task:T27`)
+            // Only send `thinking: {type: 'disabled'}` when NO tools and user explicitly disabled.
             body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
             // When thinking is enabled (including auto-enabled for tools), send reasoning_effort
-            // Default to 'high' (API default) if not explicitly set and thinking is on. (`@task:T27`)
+            // Default to 'high' (API default) if not explicitly set and thinking is on.
             if (selection.thinking) {
               const effort = selection.reasoningEffort ?? 'high';
               if (effort !== 'none') {

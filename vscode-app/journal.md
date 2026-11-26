@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-26 — T27: DeepSeek reasoning effort, vision, auto-enable with tools
+- Outcome: Exposed all user-controllable DeepSeek official API parameters in the agent-tab UI. Renamed "Thinking" → "Reasoning" (matches API terminology), added Reasoning Effort dropdown (low/high/max, visible when Reasoning ON), and Vision checkbox (deepseek-flash only). Fixed critical 400 bug: provider now auto-enables thinking mode when tools are present (API requirement), sends default `reasoning_effort: 'high'`, only sends `thinking: disabled` when no tools + explicit user disable.
+- Key decision: Auto-enable logic lives in DeepSeekProvider.callAPI() - respects explicit user choice only when no tools present. UI controls wired through MVVM: toggle → settings JSON → provider profile → API request body.
+- Commit: 8c4d137
+- Task: tasks/done/T27-deepseek-official-api-reasoning-effort-vision-ui-controls.md
+
 ## 2026-11-21 — T24: one tool descriptor, one composer
 - Outcome: how tools and search travel is now declared as facts on
   `ProviderProfile` (`tooling.functionChannel` / `wireToolShape`,

@@ -109,7 +109,7 @@ export interface AgentConfig {
   templateVariables: Record<string, string>;
   ruleSetKeys?: string[];
   parserTemplateName?: string;
-  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; thinkingExplicit?: boolean; searchEnabled: boolean };
+  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; thinkingExplicit?: boolean; searchEnabled: boolean; reasoningEffort?: string; vision?: boolean };
   llm: { timeoutSeconds: number; modificationTimeoutSeconds: number; finalTurnBonusSeconds: number; maxRetries: number; retryBackoffMs: number[] };
   formattingRules: { rules: string; brief: string; reasoningHeader: string; toolCallHeader: string; eosMarker: string };
   iterationSettings: { maxIterations: number; maxConsecutiveToolCalls: number; enableKickstart: boolean; kickstartMinInvalidOutputs: number };

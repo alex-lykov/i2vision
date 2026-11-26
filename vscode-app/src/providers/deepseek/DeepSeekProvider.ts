@@ -13,6 +13,7 @@
  * request fields only (`model`, `messages`, `thinking`, `reasoning_effort`,
  * `tools`, sampling), parses SSE deltas and surfaces BOTH native
  * `tool_calls` and prompt-emulated JSON tool calls. (`@anchor:deepseek-official-routing`)
+ * (`@task:T27`)
  *
  * Contract references: Models & Pricing (model ids, context, output cap),
  * Thinking Mode (toggle + effort + reasoning_content round-trip), Chat
@@ -132,6 +133,14 @@ export class DeepSeekProvider implements LLMProvider {
       (request.thinkingExplicit ? request.thinking_enabled : undefined);
     const searchTurn = request.search === true || (request as any).search_enabled === true;
     const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
+    
+    // CRITICAL: DeepSeek API requires thinking mode ON whenever `tools` are present.
+    // If tools are present and user didn't explicitly enable thinking, we must enable it.
+    // Only respect explicit disable when NO tools are present. (`@task:T27`)
+    if (toolsPresent && wantThinking !== true) {
+      wantThinking = true;
+    }
+    
     const selection: DeepSeekModelSelection = resolveDeepSeekSelection(rawModel, {
       thinking: wantThinking,
       reasoningEffort: request.reasoningEffort ?? request.reasoning_effort,
@@ -221,13 +230,17 @@ export class DeepSeekProvider implements LLMProvider {
             };
 
             // Thinking mode: `{type}` toggles it, `reasoning_effort` tunes it.
-            // The DeepSeek API defaults thinking ON; we mirror that unless the
-            // user explicitly disabled it. `reasoning_effort` is NOT part of
-            // Chat Completions when it equals 'none' (Responses API only) —
-            // disable thinking via the toggle instead. (`@anchor:thinking-flag`)
+            // The DeepSeek API defaults thinking ON (effort: high); we mirror that.
+            // CRITICAL: When tools are present, thinking MUST be enabled (API requirement).
+            // Only send `thinking: {type: 'disabled'}` when NO tools and user explicitly disabled. (`@task:T27`)
             body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
-            if (selection.reasoningEffort && selection.reasoningEffort !== 'none') {
-              body.reasoning_effort = selection.reasoningEffort;
+            // When thinking is enabled (including auto-enabled for tools), send reasoning_effort
+            // Default to 'high' (API default) if not explicitly set and thinking is on. (`@task:T27`)
+            if (selection.thinking) {
+              const effort = selection.reasoningEffort ?? 'high';
+              if (effort !== 'none') {
+                body.reasoning_effort = effort;
+              }
             }
 
             // Sampling: `temperature` has no effect in thinking mode. `top_p`

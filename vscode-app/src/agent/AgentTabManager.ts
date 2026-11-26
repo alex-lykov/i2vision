@@ -866,6 +866,8 @@ export class AgentTabManager {
         case 'change_model': await this.changeModel(message.model); break;
         case 'change_thinking': await this.changeThinking(message.enabled); break;
         case 'change_search': await this.changeSearch(message.enabled); break;
+        case 'change_reasoning_effort': await this.changeReasoningEffort(message.effort); break;
+        case 'change_vision': await this.changeVision(message.enabled); break;
         case 'fetch_models': await this.fetchAndSendModels(); break;
         case 'open_settings':
           try {
@@ -1284,19 +1286,19 @@ export class AgentTabManager {
     if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
     const tabState = this.tabs.get(this.activeTabId);
     if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
-    this.log('Changing thinking_enabled to ' + enabled + ' for ' + tabState.layer + ' agent...');
+    this.log('Changing reasoning enabled to ' + enabled + ' for ' + tabState.layer + ' agent...');
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.thinkingEnabled = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { thinkingEnabled: enabled });
       if (this.currentAgentBridge) {
         // A user toggle is authoritative from now on — carry that alongside
-        // the value, otherwise the provider's default can win again.
+        // the value, otherwise the provider's default can win again. (`@task:T27`)
         this.currentAgentBridge.updateConfig({ thinkingEnabled: enabled, thinkingExplicit: true });
       }
       this.sendToWebview({ command: 'thinking_changed', enabled });
     } catch (error: any) {
-      this.log('Error changing thinking: ' + error.message);
+      this.log('Error changing reasoning: ' + error.message);
     }
   }
 
@@ -1318,6 +1320,36 @@ export class AgentTabManager {
     }
   }
 
+  private async changeReasoningEffort(effort: string): Promise<void> {
+    if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
+    const tabState = this.tabs.get(this.activeTabId);
+    if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
+    this.log('Changing reasoning_effort to ' + effort + ' for ' + tabState.layer + ' agent...');
+    try {
+      if (this.currentAgentBridge) {
+        this.currentAgentBridge.updateConfig({ reasoningEffort: effort });
+      }
+      this.sendToWebview({ command: 'reasoning_effort_changed', effort });
+    } catch (error: any) {
+      this.log('Error changing reasoning effort: ' + error.message);
+    }
+  }
+
+  private async changeVision(enabled: boolean): Promise<void> {
+    if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
+    const tabState = this.tabs.get(this.activeTabId);
+    if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
+    this.log('Changing vision to ' + enabled + ' for ' + tabState.layer + ' agent...');
+    try {
+      if (this.currentAgentBridge) {
+        this.currentAgentBridge.updateConfig({ vision: enabled });
+      }
+      this.sendToWebview({ command: 'vision_changed', enabled });
+    } catch (error: any) {
+      this.log('Error changing vision: ' + error.message);
+    }
+  }
+
   private async fetchAndSendModels(): Promise<void> {
     if (!this.activeTabId) return;
     const tabState = this.tabs.get(this.activeTabId);
@@ -1326,7 +1358,14 @@ export class AgentTabManager {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       const providerId = agentConfig.model.provider;
       let models = await this.fetchProviderModels(providerId);
-      this.sendToWebview({ command: 'models_list', models, currentModel: agentConfig.model.id, currentProvider: providerId });
+      this.sendToWebview({ 
+        command: 'models_list', 
+        models, 
+        currentModel: agentConfig.model.id, 
+        currentProvider: providerId,
+        reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
+        visionEnabled: agentConfig.model.vision ?? false
+      });
     } catch (error: any) {
       this.log('Error fetching models: ' + error.message);
       this.sendToWebview({ command: 'models_list', models: [], currentModel: '', currentProvider: '', error: error.message });
@@ -1448,6 +1487,8 @@ export class AgentTabManager {
     let currentModel = 'llama3.2:3b';
     let thinkingEnabled = false;
     let searchEnabled = false;
+    let reasoningEffort = 'high';
+    let visionEnabled = false;
     if (this.activeTabId) {
       const tabState = this.tabs.get(this.activeTabId);
       if (tabState) {
@@ -1456,6 +1497,8 @@ export class AgentTabManager {
         currentModel = config.model.id;
         thinkingEnabled = config.model.thinkingEnabled ?? false;
         searchEnabled = config.model.searchEnabled ?? false;
+        reasoningEffort = config.model.reasoningEffort ?? 'high';
+        visionEnabled = config.model.vision ?? false;
       }
     }
     const settings = this.settingsManager.getSettings();
@@ -1484,6 +1527,11 @@ export class AgentTabManager {
     html = html.replace(/{showThinking}/g, String(showThinking));
     html = html.replace(/{thinkingChecked}/g, thinkingEnabled ? 'checked' : '');
     html = html.replace(/{searchChecked}/g, searchEnabled ? 'checked' : '');
+    // Reasoning effort dropdown selected options
+    html = html.replace(/{reasoningEffortLow}/g, reasoningEffort === 'low' ? 'selected' : '');
+    html = html.replace(/{reasoningEffortHigh}/g, reasoningEffort === 'high' ? 'selected' : '');
+    html = html.replace(/{reasoningEffortMax}/g, reasoningEffort === 'max' ? 'selected' : '');
+    html = html.replace(/{visionChecked}/g, visionEnabled ? 'checked' : '');
     // Must be replaced LAST and after every other substitution: an unreplaced
     // `{placeholder}` inside the script block is a JS syntax error that kills
     // every handler in the webview (Send button included).

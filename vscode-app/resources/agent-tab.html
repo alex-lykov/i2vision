@@ -366,13 +366,25 @@
             <option value="{currentModel}" selected>{currentModel}</option>
           </select>
         </div>
-        <div class="toggle-group" id="thinkingToggleGroup" title="Enable DeepSeek thinking/reasoning (R1 style)">
-          <input type="checkbox" id="thinkingToggle" onchange="onThinkingToggle()" {thinkingChecked}>
-          <label for="thinkingToggle">Thinking</label>
+        <div class="toggle-group" id="reasoningToggleGroup" title="Enable extended reasoning (DeepSeek official API)">
+          <input type="checkbox" id="reasoningToggle" onchange="onReasoningToggle()" {thinkingChecked}>
+          <label for="reasoningToggle">Reasoning</label>
+        </div>
+        <div class="selector-group" id="reasoningEffortGroup" style="display:none;">
+          <label for="reasoningEffort">Effort:</label>
+          <select id="reasoningEffort" onchange="onReasoningEffortChange()">
+            <option value="low" {reasoningEffortLow}>Low</option>
+            <option value="high" {reasoningEffortHigh}>High</option>
+            <option value="max" {reasoningEffortMax}>Max</option>
+          </select>
         </div>
         <div class="toggle-group" id="searchToggleGroup" title="Enable web search for up-to-date information">
           <input type="checkbox" id="searchToggle" onchange="onSearchToggle()" {searchChecked}>
           <label for="searchToggle">Search</label>
+        </div>
+        <div class="toggle-group" id="visionToggleGroup" title="Enable vision (image input) - deepseek-flash only" style="display:none;">
+          <input type="checkbox" id="visionToggle" onchange="onVisionToggle()" {visionChecked}>
+          <label for="visionToggle">Vision</label>
         </div>
       </div>
       <div class="context-meter-row" id="contextMeterRow">
@@ -486,8 +498,12 @@
     const tokenText = document.getElementById('tokenText');
     const providerSelect = document.getElementById('providerSelect');
     const modelSelect = document.getElementById('modelSelect');
-    const thinkingToggle = document.getElementById('thinkingToggle');
+    const reasoningToggle = document.getElementById('reasoningToggle');
+    const reasoningEffort = document.getElementById('reasoningEffort');
+    const reasoningEffortGroup = document.getElementById('reasoningEffortGroup');
     const searchToggle = document.getElementById('searchToggle');
+    const visionToggle = document.getElementById('visionToggle');
+    const visionToggleGroup = document.getElementById('visionToggleGroup');
     const autoScrollToggle = document.getElementById('autoScrollToggle');
 
     let streamingElement = null;
@@ -932,19 +948,34 @@ function toggleHistorySidebar() {
     function onProviderChange() {
       const provider = providerSelect.value;
       vscode.postMessage({ command: 'change_provider', provider: provider });
+      vscode.postMessage({ command: 'fetch_models' });
     }
     
     function onModelChange() {
       const model = modelSelect.value;
       vscode.postMessage({ command: 'change_model', model: model });
+      // Update vision toggle visibility based on model
+      const currentProvider = providerSelect.value;
+      const isDeepSeekFlash = currentProvider === 'deepseek' && model === 'deepseek-flash';
+      visionToggleGroup.style.display = isDeepSeekFlash ? '' : 'none';
     }
 
-    function onThinkingToggle() {
-      vscode.postMessage({ command: 'change_thinking', enabled: thinkingToggle.checked });
+    function onReasoningToggle() {
+      vscode.postMessage({ command: 'change_thinking', enabled: reasoningToggle.checked });
+      // Show/hide reasoning effort dropdown
+      reasoningEffortGroup.style.display = reasoningToggle.checked ? '' : 'none';
+    }
+
+    function onReasoningEffortChange() {
+      vscode.postMessage({ command: 'change_reasoning_effort', effort: reasoningEffort.value });
     }
 
     function onSearchToggle() {
       vscode.postMessage({ command: 'change_search', enabled: searchToggle.checked });
+    }
+
+    function onVisionToggle() {
+      vscode.postMessage({ command: 'change_vision', enabled: visionToggle.checked });
     }
     
     function openSettings() {
@@ -1054,11 +1085,13 @@ function toggleHistorySidebar() {
         case 'error': appendErrorMessage(message.error); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
         case 'stopped': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); appendStoppedMessage(); break;
         case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
-        case 'provider_changed': providerSelect.value = message.provider; thinkingToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
+        case 'provider_changed': providerSelect.value = message.provider; reasoningToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
         case 'model_changed': modelSelect.value = message.model; break;
-        case 'thinking_changed': thinkingToggle.checked = message.enabled; break;
+        case 'thinking_changed': reasoningToggle.checked = message.enabled; reasoningEffortGroup.style.display = message.enabled ? '' : 'none'; break;
         case 'search_changed': searchToggle.checked = message.enabled; break;
-        case 'models_list': populateModelDropdown(message.models, message.currentModel, message.currentProvider); break;
+        case 'reasoning_effort_changed': reasoningEffort.value = message.effort; break;
+        case 'vision_changed': visionToggle.checked = message.enabled; break;
+        case 'models_list': populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled); break;
         case 'context_title':
           const titleEl = document.getElementById('conversationTitle');
           const titleItem = document.getElementById('conversationTitleItem');
@@ -1113,7 +1146,7 @@ function toggleHistorySidebar() {
       group.title = title;
     }
 
-    function populateModelDropdown(models, currentModel, currentProvider) {
+    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled) {
       // Thinking/search are REQUEST OPTIONS, and only a provider whose profile
       // declares support accepts them (thinking -> thinking_enabled, search ->
       // search_enabled). The host ships that flag map with the HTML, so the
@@ -1123,10 +1156,30 @@ function toggleHistorySidebar() {
       // switch for the official DeepSeek provider made it look like a feature
       // that disappeared. A disabled switch with a tooltip explains why.
       const toggles = TOGGLE_SUPPORT[currentProvider] || {};
-      applyToggleSupport('thinkingToggleGroup', thinkingToggle, toggles.thinking,
+      applyToggleSupport('reasoningToggleGroup', reasoningToggle, toggles.thinking,
         'Extended reasoning for this provider');
       applyToggleSupport('searchToggleGroup', searchToggle, toggles.search,
         'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
+      
+      // Reasoning effort dropdown - only show when reasoning is enabled
+      reasoningEffortGroup.style.display = reasoningToggle.checked ? '' : 'none';
+      
+      // Vision toggle - only for deepseek-flash model (official DeepSeek API)
+      const isDeepSeekFlash = currentProvider === 'deepseek' && currentModel === 'deepseek-flash';
+      visionToggleGroup.style.display = isDeepSeekFlash ? '' : 'none';
+
+      // Update reasoning effort dropdown from message (provider/model change)
+      if (reasoningEffortValue) {
+        const effortOptions = reasoningEffort.querySelectorAll('option');
+        effortOptions.forEach(function(opt) {
+          opt.selected = (opt.value === reasoningEffortValue);
+        });
+      }
+      
+      // Update vision checkbox from message
+      if (visionEnabled !== undefined) {
+        visionToggle.checked = visionEnabled;
+      }
 
       modelSelect.innerHTML = '';
       if (models && models.length > 0) {

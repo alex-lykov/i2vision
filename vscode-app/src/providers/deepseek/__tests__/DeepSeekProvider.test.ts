@@ -166,11 +166,11 @@ describe('DeepSeekProvider request contract', () => {
     } as any);
 
     // Thinking defaults on (API default), so the request says so explicitly
-    // instead of relying on the provider default.
+    // instead of relying on the provider default. Reasoning effort defaults to 'high'.
     const body = sentBody(fetchSpy);
     expect(body.model).toBe('deepseek-flash');
     expect(body.thinking).toEqual({ type: 'enabled' });
-    expect(body).not.toHaveProperty('reasoning_effort');
+    expect(body.reasoning_effort).toBe('high');
   });
 
   it('does not let the plain thinking_enabled flag override the default', async () => {
@@ -227,6 +227,93 @@ describe('DeepSeekProvider request contract', () => {
     } as any);
 
     expect(sentBody(fetchSpy).thinking).toEqual({ type: 'enabled' });
+  });
+
+  // T27: Auto-enable thinking when tools are present (API requirement)
+  it('auto-enables thinking when tools are present even if user disabled it', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    const tools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      tools,
+      stream: false,
+      thinking_enabled: false,
+      thinkingExplicit: true,
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    // Tools present -> thinking MUST be enabled (API requirement)
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    // Default reasoning_effort 'high' should be sent
+    expect(body.reasoning_effort).toBe('high');
+    // Temperature should NOT be sent (thinking mode)
+    expect(body).not.toHaveProperty('temperature');
+  });
+
+  it('enables thinking with default reasoning_effort when tools present and not explicitly set', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    const tools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      tools,
+      stream: false,
+      // No thinking_enabled or thinkingExplicit - user never toggled
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    expect(body.reasoning_effort).toBe('high');
+  });
+
+  it('sends explicit reasoning_effort when tools present and user set it', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    const tools = [{ type: 'function', function: { name: 'read_file', parameters: {} } }];
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      tools,
+      stream: false,
+      reasoningEffort: 'max',
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    expect(body.reasoning_effort).toBe('max');
+  });
+
+  it('disables thinking when no tools and user explicitly disabled', async () => {
+    fetchSpy = jest
+      .spyOn(globalThis as any, 'fetch')
+      .mockResolvedValue(mockJsonResponse({ choices: [{ message: { content: 'ok' } }] }) as any);
+
+    await newProvider('deepseek-flash').callAPI({
+      prompt: 'p',
+      model: 'deepseek-flash',
+      messages: [{ role: 'user', content: 'p' }],
+      stream: false,
+      thinking_enabled: false,
+      thinkingExplicit: true,
+    } as any);
+
+    const body = sentBody(fetchSpy);
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body).not.toHaveProperty('reasoning_effort');
+    // Temperature should be sent (non-thinking mode)
+    expect(body.temperature).toBeUndefined(); // not set in this test
   });
 
   it('clamps max_tokens into 1..393216', async () => {

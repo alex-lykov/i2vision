@@ -2,9 +2,10 @@
 id: T26
 title: "Align DeepSeek thinking/reasoning/web-search with API docs and MVVM UI"
 type: feat
-status: in-progress
+status: done
 priority: P1
-progress: 50
+progress: 100
+closed: 2026-11-26
 docs:
   - README.md#tool-calling
   - README.md#configuration

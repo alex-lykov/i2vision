@@ -132,14 +132,6 @@ export class DeepSeekProvider implements LLMProvider {
       (request.thinkingExplicit ? request.thinking_enabled : undefined);
     const searchTurn = request.search === true || (request as any).search_enabled === true;
     const toolsPresent = (Array.isArray(request.tools) && request.tools.length > 0) || searchTurn;
-    // DeepSeek requires thinking mode ON whenever `tools` are present
-    // (including server tools like `deepseek_web_search`). If the user
-    // explicitly disabled thinking but search/tools are on, force thinking
-    // back on and note it so the request isn't rejected with 400.
-    if (toolsPresent && wantThinking === false) {
-      wantThinking = true;
-      this.log('thinking forced on: tools present (incl. server tools) require thinking mode');
-    }
     const selection: DeepSeekModelSelection = resolveDeepSeekSelection(rawModel, {
       thinking: wantThinking,
       reasoningEffort: request.reasoningEffort ?? request.reasoning_effort,
@@ -203,6 +195,19 @@ export class DeepSeekProvider implements LLMProvider {
             // Sanitize messages before sending (strip XML/file_action contamination).
             messages = this.sanitizeMessages(messages);
 
+            // The API rejects a request whose LAST message is an assistant
+            // message ("to continue it, set `prefix: true`" -> 400). That
+            // happens when the agent drops unanswered tool results from the
+            // history. Continuing an assistant message is never intended here,
+            // so close the turn with a user message instead of failing.
+            {
+              const last: any = messages[messages.length - 1];
+              if (last && last.role === 'assistant' && !(last.tool_calls && last.tool_calls.length > 0)) {
+                this.log('last message is `assistant`; appending a user message so the API does not reject it (400)');
+                messages = [...messages, { role: 'user', content: 'Continue.' }];
+              }
+            }
+
             this.log(`Sending to ${this.baseUrl}${CHAT_PATH}: model=${model}, messages=${messages.length}, roles=[${messages.map((m) => m.role).join(',')}]`);
 
             const useStream = (request as any).stream !== undefined ? (request as any).stream : true;
@@ -217,18 +222,38 @@ export class DeepSeekProvider implements LLMProvider {
 
             // Thinking mode: `{type}` toggles it, `reasoning_effort` tunes it.
             // The DeepSeek API defaults thinking ON; we mirror that unless the
-            // user explicitly disabled it (and no tools force it back on).
-            // (`@anchor:thinking-flag`)
+            // user explicitly disabled it. `reasoning_effort` is NOT part of
+            // Chat Completions when it equals 'none' (Responses API only) —
+            // disable thinking via the toggle instead. (`@anchor:thinking-flag`)
             body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' };
-            if (selection.reasoningEffort) {
+            if (selection.reasoningEffort && selection.reasoningEffort !== 'none') {
               body.reasoning_effort = selection.reasoningEffort;
             }
 
-            // Sampling: documented to have NO effect in thinking mode, so it is
-            // only sent when thinking is off (keeps the request honest).
+            // Sampling: `temperature` has no effect in thinking mode. `top_p`
+            // is ignored for deepseek-v4-pro in thinking mode, but for
+            // deepseek-flash it takes effect in thinking mode (range 0.95–1.0).
+            // Send both only when thinking is off (keeps the request honest).
             if (!selection.thinking) {
               if (request.temperature !== undefined) body.temperature = request.temperature;
               if (request.topP !== undefined) body.top_p = request.topP;
+            }
+
+            // Warn when `tools` are present but a prior assistant turn carries
+            // no reasoning_content: the API requires it back on every prior
+            // assistant turn when tools are sent, otherwise 400. (`@anchor:reasoning-round-trip`)
+            if (toolsPresent) {
+              const missing = messages.filter((m, idx) =>
+                m.role === 'assistant'
+                && idx > 0
+                && idx < messages.length - 1
+                && typeof (m as any).reasoning_content !== 'string'
+                && typeof (m as any).reasoning !== 'string'
+                && (m.content ?? '').trim().length === 0,
+              );
+              if (missing.length > 0) {
+                this.log(`warning: ${missing.length} prior assistant turn(s) lack reasoning_content while tools are present — API may reject with 400`);
+              }
             }
 
             // The request's `tools` array is composed ONCE by
@@ -268,7 +293,7 @@ export class DeepSeekProvider implements LLMProvider {
               const errorText = await response.text().catch(() => '');
               let errorMessage = `DeepSeek API error: ${response.status} ${response.statusText}`;
               if (response.status === 400) {
-                errorMessage = 'DeepSeek API error: 400 Bad Request - check model id, option and reasoning_content round-trip.';
+                errorMessage = 'DeepSeek API error: 400 Bad Request';
               } else if (response.status === 402) {
                 errorMessage = 'DeepSeek API error: 402 Payment Required - insufficient credits.';
               } else if (response.status === 401) {
@@ -276,7 +301,10 @@ export class DeepSeekProvider implements LLMProvider {
               } else if (response.status === 429) {
                 errorMessage = 'DeepSeek API error: 429 Too Many Requests - rate limited.';
               }
-              const err: any = new Error(errorMessage + (errorText ? ` - ${errorText}` : ''));
+              const hint = response.status === 400
+                ? ' (hint: check model id, options, message order and the reasoning_content round-trip)'
+                : '';
+              const err: any = new Error(errorMessage + (errorText ? ` - ${errorText}` : '') + hint);
               err.status = response.status;
               throw err;
             }
@@ -308,8 +336,20 @@ export class DeepSeekProvider implements LLMProvider {
         );
       } catch (error: any) {
         lastError = error;
-        const status = error?.status;
-        const isTransient = status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || !status;
+        // ErrorHandler wraps errors and may drop `status`; recover it from the
+        // wrapped error or from our own "DeepSeek API error: NNN" message.
+        const status: number | undefined =
+          error?.status ?? error?.originalError?.status ?? error?.cause?.status ??
+          (() => {
+            const m = /DeepSeek API error: (\d{3})/.exec(String(error?.message ?? ''));
+            return m ? Number(m[1]) : undefined;
+          })();
+        const looksLikeNetworkError = /fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|aborted|timeout/i
+          .test(String(error?.message ?? '') + ' ' + String(error?.cause?.code ?? ''));
+        // 4xx (400/401/402/422...) are deterministic: repeating the same
+        // request cannot succeed. Only 429, 5xx and network failures retry.
+        const isTransient = status === 429 || (typeof status === 'number' && status >= 500) ||
+          (status === undefined && looksLikeNetworkError);
         if (!isTransient || attempt === this.MAX_RETRY_ATTEMPTS) {
           throw error;
         }

@@ -124,6 +124,18 @@ export function repairToolMessageOrder(
         repaired++;
         log?.(`repairToolMessageOrder: dropped ${unanswered.length} unanswered tool_calls declaration(s) at #${ownerIdx}`);
       }
+      // If the assistant turn is now empty — no content and no tool_calls —
+      // DeepSeek rejects it as the last message. Drop it entirely so the
+      // previous turn becomes the tail of the history. (`@anchor:empty-assistant-turn`)
+      if (
+        out[ownerIdx]?.role === 'assistant'
+        && !(out[ownerIdx].tool_calls ?? []).length
+        && !out[ownerIdx].content
+      ) {
+        out.splice(ownerIdx, 1);
+        repaired++;
+        ownerIdx = -1;
+      }
     }
     ownerIdx = -1;
     answered.clear();

@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-11-26 — T28: Declarative provider capabilities (reasoning, vision, custom params)
+- Outcome: Added `ProviderProfile.capabilities` as single source of truth for what each provider/model supports (reasoning effort levels, vision, custom gateway params). Updated all 7 provider profiles with structured capabilities. Settings reconciliation now validates `reasoningEffort`/`vision`/custom params against declared capabilities. Agent tab UI dynamically shows/hides/enables controls based on capabilities: Reasoning toggle, Effort dropdown (filtered to allowed values), Vision checkbox (per-model overrides). Removed deprecated `supportsThinking` in favor of `capabilities.reasoning.supported`.
+- Key decision: Capabilities are declarative and model-aware (via `modelOverrides`), driving UI generation, settings validation, and provider request building from one place. `AgentTabManager` sends capabilities in `provider_changed`/`models_list` messages; webview reads them dynamically.
+- Commit: <sha>
+- Task: tasks/done/T28-declarative-provider-capabilities-reasoning-vision-custom-params.md
+
 ## 2026-11-26 — T27: DeepSeek reasoning effort, vision, auto-enable with tools
 - Outcome: Exposed all user-controllable DeepSeek official API parameters in the agent-tab UI. Renamed "Thinking" → "Reasoning" (matches API terminology), added Reasoning Effort dropdown (low/high/max, visible when Reasoning ON), and Vision checkbox (deepseek-flash only). Fixed critical 400 bug: provider now auto-enables thinking mode when tools are present (API requirement), sends default `reasoning_effort: 'high'`, only sends `thinking: disabled` when no tools + explicit user disable.
 - Key decision: Auto-enable logic lives in DeepSeekProvider.callAPI() - respects explicit user choice only when no tools present. UI controls wired through MVVM: toggle → settings JSON → provider profile → API request body.

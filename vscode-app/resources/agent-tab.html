@@ -1085,13 +1085,13 @@ function toggleHistorySidebar() {
         case 'error': appendErrorMessage(message.error); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
         case 'stopped': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); appendStoppedMessage(); break;
         case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
-        case 'provider_changed': providerSelect.value = message.provider; reasoningToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; vscode.postMessage({ command: 'fetch_models' }); break;
+        case 'provider_changed': providerSelect.value = message.provider; reasoningToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities); vscode.postMessage({ command: 'fetch_models' }); break;
         case 'model_changed': modelSelect.value = message.model; break;
         case 'thinking_changed': reasoningToggle.checked = message.enabled; reasoningEffortGroup.style.display = message.enabled ? '' : 'none'; break;
         case 'search_changed': searchToggle.checked = message.enabled; break;
         case 'reasoning_effort_changed': reasoningEffort.value = message.effort; break;
         case 'vision_changed': visionToggle.checked = message.enabled; break;
-        case 'models_list': populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled); break;
+        case 'models_list': populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities); break;
         case 'context_title':
           const titleEl = document.getElementById('conversationTitle');
           const titleItem = document.getElementById('conversationTitleItem');
@@ -1146,27 +1146,32 @@ function toggleHistorySidebar() {
       group.title = title;
     }
 
-    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled) {
-      // Thinking/search are REQUEST OPTIONS, and only a provider whose profile
-      // declares support accepts them (thinking -> thinking_enabled, search ->
-      // search_enabled). The host ships that flag map with the HTML, so the
-      // toggles follow the provider inventory instead of a JS allowlist.
-      // (`@anchor:provider-list`)
-      // Unsupported toggles stay VISIBLE but disabled: hiding the "Search"
-      // switch for the official DeepSeek provider made it look like a feature
-      // that disappeared. A disabled switch with a tooltip explains why.
-      const toggles = TOGGLE_SUPPORT[currentProvider] || {};
-      applyToggleSupport('reasoningToggleGroup', reasoningToggle, toggles.thinking,
+    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, capabilities) {
+      // Use capabilities from provider profile for dynamic UI generation
+      const reasoningSupported = capabilities?.reasoning?.supported === true;
+      const visionSupported = capabilities?.vision?.supported === true;
+      const allowedEfforts = capabilities?.reasoning?.allowedEfforts || ['low', 'high', 'max'];
+      const visionModelOverrides = capabilities?.vision?.modelOverrides || {};
+      
+      applyToggleSupport('reasoningToggleGroup', reasoningToggle, reasoningSupported,
         'Extended reasoning for this provider');
-      applyToggleSupport('searchToggleGroup', searchToggle, toggles.search,
+      applyToggleSupport('searchToggleGroup', searchToggle, false,
         'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
       
       // Reasoning effort dropdown - only show when reasoning is enabled
       reasoningEffortGroup.style.display = reasoningToggle.checked ? '' : 'none';
       
-      // Vision toggle - only for deepseek-flash model (official DeepSeek API)
-      const isDeepSeekFlash = currentProvider === 'deepseek' && currentModel === 'deepseek-flash';
-      visionToggleGroup.style.display = isDeepSeekFlash ? '' : 'none';
+      // Update allowed efforts in dropdown based on capabilities
+      if (reasoningSupported) {
+        const effortOptions = reasoningEffort.querySelectorAll('option');
+        effortOptions.forEach(function(opt) {
+          opt.disabled = !allowedEfforts.includes(opt.value);
+        });
+      }
+      
+      // Vision toggle - use capabilities with model overrides
+      const visionForModel = visionModelOverrides[currentModel] !== false && visionSupported;
+      visionToggleGroup.style.display = visionForModel ? '' : 'none';
 
       // Update reasoning effort dropdown from message (provider/model change)
       if (reasoningEffortValue) {

@@ -23,6 +23,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T28 | Declarative provider capabilities (reasoning, vision, custom params) | 2026-11-26 | tasks/done/T28-declarative-provider-capabilities-reasoning-vision-custom-params.md |
 | T27 | DeepSeek official API: reasoning effort, vision, auto-enable with tools | 2026-11-26 | tasks/done/T27-deepseek-official-api-reasoning-effort-vision-ui-controls.md |
 | T24 | One provider tool descriptor and one tool-request composer | 2026-11-21 | tasks/done/T24-refactor-provider-tooling-into-declarative-descriptors-with.md |
 | T22 | Agent-tab model picker reads `modelProfiles` as array or JSON string | 2026-11-21 | tasks/done/T22-agent-tab-model-picker-reads-modelprofiles-as-array-or-json.md |

@@ -286,6 +286,35 @@ only and has no per-provider enabling logic, so the Search switch stays
 clickable on a provider with no search backend (`none`); the toggle is logged as
 ignored and the turn proceeds without search, rather than being silently
 dropped.
+
+### Declarative Provider Capabilities
+
+Each provider profile declares its capabilities in `ProviderProfile.capabilities`:
+a single source of truth for what the provider/model supports. This drives UI
+generation, settings validation, and provider request building.
+
+**Reasoning** (`capabilities.reasoning`):
+- `supported` — whether the provider accepts a reasoning/effort toggle
+- `defaultEffort` — default effort level (`none` | `low` | `high` | `max`)
+- `allowedEfforts` — array of effort levels the provider accepts
+- `modelOverrides` — per-model allowed effort levels
+
+**Vision** (`capabilities.vision`):
+- `supported` — whether the provider supports image input
+- `modelOverrides` — per-model vision support (default true for supported)
+
+**Custom Parameters** (`capabilities.customParams`):
+- For OpenAI-compatible gateways (Inception, OpenAI) that accept extra request
+  fields like `thinking`, `enable_thinking`, `reasoning_effort`
+- Each param declares `type` (boolean/string/number), `default`, and optional
+  `models` list restricting which models accept it
+
+The agent tab's Model dropdown reads these capabilities at runtime: when the
+provider changes, a `provider_changed` message carries the full capability
+object, and `populateModelDropdown()` enables/disables the Reasoning toggle,
+filters the Effort dropdown options, and shows/hides the Vision checkbox
+according to the active model's capabilities.
+
 Providers whose models are discovered at runtime (Ollama, the 3dllm proxy) list
 them under the tab's Model selector; fixed-list providers (`mistral`,
 `deepseek`, `free-deepseek`, `inception`) ship a `models` list in the profile.

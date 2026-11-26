@@ -72,12 +72,18 @@ export function buildProviderOptions(selectedProvider: string): string {
  * Flag map for the agent-tab thinking/search toggles, keyed by profile id.
  * A toggle is only offered for a provider whose profile accepts that request
  * option, so the UI matches what the provider actually honours.
+ * Now derives from `profile.capabilities.reasoning.supported` and
+ * `profile.search.executor` instead of deprecated `supportsThinking`.
  * (`@anchor:provider-list`)
  */
 export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean }> {
   const map: Record<string, { thinking: boolean; search: boolean }> = {};
   for (const [id, profile] of Object.entries(PROVIDER_PROFILES)) {
-    map[id] = { thinking: profile.supportsThinking === true, search: getSearchBackend(profile) !== 'none' };
+    const caps = profile.capabilities;
+    map[id] = { 
+      thinking: caps?.reasoning?.supported === true, 
+      search: profile.search?.executor !== 'none' && profile.search?.executor !== undefined 
+    };
   }
   return map;
 }
@@ -1240,12 +1246,16 @@ export class AgentTabManager {
 
       this.log('Provider changed to ' + provider);
       vscode.window.showInformationMessage('Provider changed to ' + provider);
+      const profile = getProviderProfile(provider);
       this.sendToWebview({ 
         command: 'provider_changed', 
         provider, 
         model: defaultModel,
         thinkingEnabled: agentConfig.model.thinkingEnabled ?? false,
-        searchEnabled: agentConfig.model.searchEnabled ?? false
+        searchEnabled: agentConfig.model.searchEnabled ?? false,
+        reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
+        visionEnabled: agentConfig.model.vision ?? false,
+        capabilities: profile.capabilities
       });
     } catch (error: any) {
       this.log('Error changing provider: ' + error.message);
@@ -1358,13 +1368,15 @@ export class AgentTabManager {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       const providerId = agentConfig.model.provider;
       let models = await this.fetchProviderModels(providerId);
+      const profile = getProviderProfile(providerId);
       this.sendToWebview({ 
         command: 'models_list', 
         models, 
         currentModel: agentConfig.model.id, 
         currentProvider: providerId,
         reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
-        visionEnabled: agentConfig.model.vision ?? false
+        visionEnabled: agentConfig.model.vision ?? false,
+        capabilities: profile.capabilities
       });
     } catch (error: any) {
       this.log('Error fetching models: ' + error.message);

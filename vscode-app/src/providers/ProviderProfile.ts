@@ -101,6 +101,49 @@ export interface ProviderSearchConfig {
 }
 
 /**
+ * Reasoning capability for a provider/model. (`@anchor:provider-capabilities`)
+ */
+export type ReasoningEffort = 'none' | 'low' | 'high' | 'max';
+
+export interface ReasoningCapability {
+  supported: boolean;
+  defaultEffort?: ReasoningEffort;
+  allowedEfforts?: ReasoningEffort[];
+  /** Per-model overrides for effort levels. */
+  modelOverrides?: Record<string, { allowedEfforts?: ReasoningEffort[] }>;
+}
+
+/**
+ * Vision capability for a provider/model. (`@anchor:provider-capabilities`)
+ */
+export interface VisionCapability {
+  supported: boolean;
+  /** Per-model overrides for vision support. */
+  modelOverrides?: Record<string, boolean>;
+}
+
+/**
+ * Custom parameter capability for OpenAI-compatible gateways. (`@anchor:provider-capabilities`)
+ */
+export interface CustomParamCapability {
+  type: 'boolean' | 'string' | 'number';
+  default?: any;
+  /** Models that support this param; undefined = all. */
+  models?: string[];
+}
+
+/**
+ * Declarative provider capabilities — single source of truth for what
+ * a provider/model supports. Drives UI generation, settings validation,
+ * and provider request building. (`@anchor:provider-capabilities`)
+ */
+export interface ProviderCapabilities {
+  reasoning?: ReasoningCapability;
+  vision?: VisionCapability;
+  customParams?: Record<string, CustomParamCapability>;
+}
+
+/**
  * What the model is told on a turn where search is enabled. Keyed by the
  * provider's search `executor`: on `proxy` the provider searches for the answer
  * itself, on `server` the model's own server tool runs on the API side, on
@@ -234,6 +277,12 @@ export interface ProviderProfile {
    */
   search?: ProviderSearchConfig;
   /**
+   * Declarative provider capabilities — reasoning, vision, custom params.
+   * Drives UI generation, settings validation, and provider request building.
+   * (`@anchor:provider-capabilities`)
+   */
+  capabilities?: ProviderCapabilities;
+  /**
    * Transport-level facts the agent loop adapts to (streaming, native tool
    * calls, session state, endpoint paths). `capabilities` below is the single
    * source for `getProviderCapabilities()`; `maxContextLength` stays the
@@ -351,6 +400,23 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'high', 'max'],
+        modelOverrides: {
+          'deepseek-v4-pro': { allowedEfforts: ['none', 'low', 'high', 'max'] },
+        },
+      },
+      vision: {
+        supported: true,
+        modelOverrides: {
+          'deepseek-flash': true,
+          'deepseek-v4-pro': false,
+        },
+      },
+    },
   },
   'free-deepseek': {
     id: 'free-deepseek',
@@ -404,6 +470,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },  // toolCallingFormat comes from the proxy profile
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'high', 'max'],
+      },
+    },
   },
   '3dllm': {
     id: '3dllm',
@@ -431,6 +504,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },  // Empty - toolCallingFormat in 3dllm.yaml is sufficient
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'high', 'max'],
+      },
+    },
   },
   // Inception – a generic OpenAI‑compatible endpoint (no auth, streaming SSE)
   'inception': {
@@ -455,6 +535,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
     prompt: { toolRules: '' },
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      customParams: {
+        thinking: { type: 'boolean', default: false },
+        enable_thinking: { type: 'boolean', default: false },
+        reasoning_effort: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+      },
+    },
   },
   // OpenAI – official API with native tool calls, streaming, and vision support
   'openai': {
@@ -488,6 +575,33 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'high', 'max'],
+        modelOverrides: {
+          'o1': { allowedEfforts: ['low', 'high', 'max'] },
+          'o1-mini': { allowedEfforts: ['low', 'high', 'max'] },
+          'o3-mini': { allowedEfforts: ['low', 'high', 'max'] },
+        },
+      },
+      vision: {
+        supported: true,
+        modelOverrides: {
+          'gpt-4o': true,
+          'gpt-4o-mini': true,
+          'gpt-4-turbo': true,
+          'gpt-3.5-turbo': false,
+          'o1': true,
+          'o1-mini': true,
+          'o3-mini': true,
+        },
+      },
+      customParams: {
+        reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+      },
+    },
   },
 };
 
@@ -607,6 +721,43 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
     if (model.thinkingEnabled === undefined) model.thinkingEnabled = false;
     if (model.searchEnabled === undefined) model.searchEnabled = false;
     if (model.stream === undefined) model.stream = profile.transport.streaming;
+    
+    // Validate reasoningEffort against capabilities
+    const caps = profile.capabilities;
+    if (caps?.reasoning?.supported && model.reasoningEffort !== undefined) {
+      const allowed = caps.reasoning.allowedEfforts || ['none', 'low', 'high', 'max'];
+      const modelOverrides = caps.reasoning.modelOverrides?.[model.model];
+      const effectiveAllowed = modelOverrides?.allowedEfforts || allowed;
+      const effort = model.reasoningEffort as ReasoningEffort;
+      if (!effectiveAllowed.includes(effort)) {
+        model.reasoningEffort = caps.reasoning.defaultEffort ?? 'high';
+      }
+    }
+    if (caps?.reasoning?.supported && model.reasoningEffort === undefined) {
+      model.reasoningEffort = caps.reasoning.defaultEffort ?? 'high';
+    }
+    
+    // Validate vision against capabilities
+    if (caps?.vision?.supported && model.vision !== undefined) {
+      const visionOverride = caps.vision.modelOverrides?.[model.model];
+      if (visionOverride === false) {
+        model.vision = false;
+      }
+    }
+    if (caps?.vision?.supported && model.vision === undefined) {
+      model.vision = false; // default off
+    }
+    
+    // Validate customParams against capabilities
+    if (caps?.customParams) {
+      for (const [paramName, paramCap] of Object.entries(caps.customParams)) {
+        const modelSupports = !paramCap.models || paramCap.models.includes(model.model);
+        if (modelSupports && model[paramName] === undefined && paramCap.default !== undefined) {
+          model[paramName] = paramCap.default;
+        }
+      }
+    }
+    
     block.model = model;
 
     // A `modelProfiles` entry is a user-defined custom profile: its `model`

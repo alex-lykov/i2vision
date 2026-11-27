@@ -162,7 +162,7 @@ export type AgentChunk =
   | { type: 'thinkingChunk'; text: string; timestamp: number }
   | { type: 'thinkingComplete'; timestamp: number }
   | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number; synthetic?: boolean }
-  | { type: 'tool_call_completed'; toolName: string; result: string; timestamp: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
+  | { type: 'tool_call_completed'; toolName: string; result: string; error?: string; timestamp: number; durationMs?: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'text'; text: string; timestamp: number }
   | { type: 'done'; outcome: 'success' | 'error'; timestamp: number; iterations?: number; durationMs?: number; tokenUsage?: { prompt: number; completion: number; total: number }; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'iteration_complete'; iteration: number; timestamp: number }
@@ -3067,7 +3067,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
           }
 
           if (options.streaming) {
-            yield { type: 'tool_call_completed', toolName: toolCall.name, result: result.result, timestamp: Date.now() };
+            yield { type: 'tool_call_completed', toolName: toolCall.name, result: result.result, error: result.error, durationMs: durationMs, timestamp: Date.now() };
           }
         } catch (error: any) {
           toolCallObj.error = error.message;

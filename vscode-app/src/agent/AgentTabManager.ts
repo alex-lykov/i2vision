@@ -645,9 +645,9 @@ export class AgentTabManager {
             this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
             break;
           case 'tool_call_completed':
-            const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result };
+            const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
             tabState.accumulatedToolCalls.push(toolCall);
-            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, result: chunk.result, timestamp: chunk.timestamp });
+            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
             break;
           case 'text':
             responseText += chunk.text;

@@ -1014,7 +1014,7 @@ function toggleHistorySidebar() {
           appendToolCard(message.toolName, message.args);
           collapseAllToolCardsExceptLast();
           break;
-        case 'tool_complete': updateToolCard(message.toolName, message.result); collapseAllToolCardsExceptLast(); break;
+        case 'tool_complete': updateToolCard(message.toolName, message.result, message.durationMs, !!message.error); collapseAllToolCardsExceptLast(); break;
         case 'streaming_text':
           // Do NOT null reasoningElement here: doing so forces a brand new reasoning
           // card on every interleaved chunk and, combined with appendStreamingText,
@@ -1502,13 +1502,13 @@ function toggleHistorySidebar() {
       vscode.postMessage({ command: 'open_file', filePath: filePath, viewColumn: 'beside' });
     }
 
-    function updateToolCard(toolName, result, durationMs) {
+    function updateToolCard(toolName, result, durationMs, isError) {
       if (toolName === 'web_search') {
         const scs = timeline.querySelectorAll('.search-card.running');
         const target = scs.length ? scs[scs.length - 1] : null;
         if (target) {
           target.classList.remove('running');
-          target.classList.add('done');
+          target.classList.add(isError ? 'error' : 'done');
           // The result channel has two shapes: a JSON array/`{sources}` list
           // (synthetic cards) and the tool's plain-text result. A text result
           // is NEVER citations — `NO_RESULTS: …` means "no backend", not
@@ -1560,7 +1560,6 @@ function toggleHistorySidebar() {
         }
       }
       if (targetCard) {
-        const isError = !result || result.toLowerCase().includes('error') || result.toLowerCase().includes('failed');
         targetCard.classList.remove('running');
         targetCard.classList.add(isError ? 'error' : 'done', 'collapsed');
         const statusSpan = targetCard.querySelector('.tool-call-status-badge');
@@ -1588,6 +1587,8 @@ function toggleHistorySidebar() {
         const body = targetCard.querySelector('.tool-call-body');
         if (body && result) {
           body.innerHTML = '<div class="tool-card-result"><pre>' + escapeHtml(result.substring(0, 5000)) + '</pre></div><button class="copy-tool-btn" title="Copy result" onclick="copyToolResult(this)" aria-label="Copy tool result"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button>';
+        } else if (body && !result) {
+          body.innerHTML = '<div class="tool-call-body empty">No output</div>';
         }
       }
     }

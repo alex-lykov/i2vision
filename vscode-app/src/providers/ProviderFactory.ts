@@ -284,6 +284,8 @@ export class ProviderFactory {
             thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
             maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
             searchEnabled: model.options?.searchEnabled as boolean | undefined,
+            reasoningEffort: model.options?.reasoningEffort as string | undefined,
+            vision: model.options?.vision as boolean | undefined,
           },
         );
         provider.validateConfiguration();

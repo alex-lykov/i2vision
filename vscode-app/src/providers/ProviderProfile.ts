@@ -103,7 +103,7 @@ export interface ProviderSearchConfig {
 /**
  * Reasoning capability for a provider/model. (`@anchor:provider-capabilities`)
  */
-export type ReasoningEffort = 'none' | 'low' | 'high' | 'max';
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ReasoningCapability {
   supported: boolean;
@@ -196,7 +196,13 @@ export const NATIVE_TOOL_CHANNEL_RULE =
  * hand-built profile objects (tests, external configs) working and maps the two
  * legacy switches onto the same facts. (`@anchor:tooling-descriptor`)
  */
-export function getTooling(profile: ProviderProfile): ProviderTooling {
+export function getTooling(profile: ProviderProfile, modelId?: string): ProviderTooling {
+  // Per-model override takes precedence over profile-level tooling.
+  // Used for reasoning models (e.g. Atria-Dawn) that don't emit native tool
+  // calls on OpenAI-compatible gateways. (`@anchor:model-tooling`)
+  if (modelId && profile.toolingOverrides?.[modelId]) {
+    return profile.toolingOverrides[modelId];
+  }
   if (profile.tooling) return profile.tooling;
   const legacyMode = (profile as any).toolPolicy?.mode as 'native' | 'prompt' | undefined;
   if (legacyMode === 'native') return { functionChannel: 'native', wireToolShape: 'openai-functions' };
@@ -240,6 +246,14 @@ export interface ProviderProfile {
    * branches on a provider name. (`@anchor:tooling-descriptor`)
    */
   tooling: ProviderTooling;
+  /**
+   * Per-model tooling overrides, keyed by modelId. When present, takes
+   * precedence over the profile-level `tooling` for that specific model.
+   * Used for reasoning models (e.g. Atria-Dawn) on OpenAI-compatible
+   * gateways that don't emit native tool calls even though the provider
+   * profile declares a native function channel. (`@anchor:model-tooling`)
+   */
+  toolingOverrides?: Record<string, ProviderTooling>;
   prompt?: ProviderPromptPolicy;
   sessionPolicy: ProviderSessionPolicy;
   /**
@@ -573,6 +587,14 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
     // Native function channel. (`@anchor:tooling-descriptor`)
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
+    // Atria-Dawn is a reasoning model on this OpenAI-compatible gateway that
+    // does not emit native tool calls. Use the prompt channel (text-JSON
+    // catalog) so the model is taught the JSON tool-call format in the system
+    // prompt and `extractToolCallFromText` can recover calls from its text.
+    // (`@anchor:model-tooling`)
+    toolingOverrides: {
+      'Atria-Dawn': { functionChannel: 'prompt', wireToolShape: 'none' },
+    },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
     capabilities: {
@@ -584,6 +606,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
           'o1': { allowedEfforts: ['low', 'high', 'max'] },
           'o1-mini': { allowedEfforts: ['low', 'high', 'max'] },
           'o3-mini': { allowedEfforts: ['low', 'high', 'max'] },
+          'Atria-Dawn': { allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
         },
       },
       vision: {
@@ -596,10 +619,14 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
           'o1': true,
           'o1-mini': true,
           'o3-mini': true,
+          'Atria-Dawn': false,
         },
       },
       customParams: {
         reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+        thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+        enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+        reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
       },
     },
   },

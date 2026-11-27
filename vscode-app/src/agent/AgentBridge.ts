@@ -644,6 +644,8 @@ export class AgentBridge {
     if (updates.thinkingEnabled !== undefined) this.config.model.thinkingEnabled = updates.thinkingEnabled;
     if (updates.thinkingExplicit !== undefined) this.config.model.thinkingExplicit = updates.thinkingExplicit;
     if (updates.searchEnabled !== undefined) this.config.model.searchEnabled = updates.searchEnabled;
+    if (updates.reasoningEffort !== undefined) this.config.model.reasoningEffort = updates.reasoningEffort;
+    if (updates.vision !== undefined) this.config.model.vision = updates.vision;
 
     // Apply provider's declared context window if the YAML config understates it.
     // The proxy doesn't expose the actual model's context window over its API,

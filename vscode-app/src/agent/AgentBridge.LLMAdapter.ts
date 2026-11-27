@@ -473,7 +473,7 @@ export class LLMAdapter {
     // function channel instead, and nothing else gets either.
     // (`@anchor:tooling-descriptor`)
     const composed = config.providerProfile
-      ? composeToolRequest(config.providerProfile, tools, config.searchEnabled)
+      ? composeToolRequest(config.providerProfile, tools, config.searchEnabled, config.modelId)
       : undefined;
     const nativeChannel = composed?.nativeChannel ?? false;
     const catalogTools = composed?.promptCatalog ?? tools;

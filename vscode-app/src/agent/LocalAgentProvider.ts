@@ -858,7 +858,7 @@ export class LocalAgentProvider {
   /**
    * Update configuration for a layer (provider/model changes)
    */
-  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean }): Promise<void> {
+  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean; reasoningEffort?: string; vision?: boolean }): Promise<void> {
     const layerName = layer.toLowerCase();
     const cacheKey = `agent-${layerName}`;
 
@@ -880,6 +880,12 @@ export class LocalAgentProvider {
     if (updates.searchEnabled !== undefined) {
       config.model.searchEnabled = updates.searchEnabled;
     }
+    if (updates.reasoningEffort !== undefined) {
+      config.model.reasoningEffort = updates.reasoningEffort;
+    }
+    if (updates.vision !== undefined) {
+      config.model.vision = updates.vision;
+    }
 
     // Update cache
     this.configCache.set(cacheKey, config);
@@ -887,7 +893,7 @@ export class LocalAgentProvider {
     // Save to YAML file
     await this.saveConfig(layerName, config);
 
-    this.log(`Updated config for ${layerName}: provider=${config.model.provider}, model=${config.model.id}, thinking=${config.model.thinkingEnabled}, search=${config.model.searchEnabled}`);
+    this.log(`Updated config for ${layerName}: provider=${config.model.provider}, model=${config.model.id}, thinking=${config.model.thinkingEnabled}, search=${config.model.searchEnabled}, reasoningEffort=${config.model.reasoningEffort}, vision=${config.model.vision}`);
   }
 
   /**

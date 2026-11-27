@@ -27,6 +27,10 @@ export interface OpenAIRequestDefaults {
   maxOutputTokens?: number;
   /** Search toggle pinned for this endpoint; `CLI` reads it via `searchPreference()`. */
   searchEnabled?: boolean;
+  /** Reasoning effort level for models that support it (e.g., o1, Atria-Dawn). */
+  reasoningEffort?: string;
+  /** Vision enablement for multimodal models. */
+  vision?: boolean;
 }
 
 export class OpenAIProvider implements LLMProvider {
@@ -192,6 +196,25 @@ export class OpenAIProvider implements LLMProvider {
               request.thinking;
             if (thinking !== undefined) {
               body.enable_thinking = thinking;
+            }
+
+            // Reasoning effort for models that support it (e.g., o1, o3-mini, Atria-Dawn)
+            // Accepts multiple spellings: reasoning_effort, reasoningEffort, reasoning
+            const reasoningEffort = this.requestDefaults.reasoningEffort ??
+              options.reasoning_effort ??
+              options.reasoningEffort ??
+              options.reasoning ??
+              request.reasoningEffort;
+            if (reasoningEffort !== undefined) {
+              body.reasoning_effort = reasoningEffort;
+            }
+
+            // Vision enablement for multimodal models
+            const vision = this.requestDefaults.vision ??
+              options.vision ??
+              request.vision;
+            if (vision !== undefined) {
+              body.vision = vision;
             }
 
             // Forward any extra_body parameters if provided

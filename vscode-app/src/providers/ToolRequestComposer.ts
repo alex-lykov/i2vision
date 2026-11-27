@@ -75,8 +75,9 @@ export function composeToolRequest(
   profile: ProviderProfile,
   requestedTools: LLMTool[] | undefined,
   searchWanted: boolean,
+  modelId?: string,
 ): ComposedToolRequest {
-  const tooling = getTooling(profile);
+  const tooling = getTooling(profile, modelId);
   const executor = getSearchExecutor(profile);
   const tools = requestedTools ?? [];
   const nativeChannel =

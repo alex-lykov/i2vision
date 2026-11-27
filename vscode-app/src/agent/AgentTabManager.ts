@@ -1336,6 +1336,9 @@ export class AgentTabManager {
     if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
     this.log('Changing reasoning_effort to ' + effort + ' for ' + tabState.layer + ' agent...');
     try {
+      const agentConfig = this.agentProvider.getConfig(tabState.layer);
+      agentConfig.model.reasoningEffort = effort;
+      await this.agentProvider.updateConfig(tabState.layer, { reasoningEffort: effort });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ reasoningEffort: effort });
       }
@@ -1351,6 +1354,9 @@ export class AgentTabManager {
     if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
     this.log('Changing vision to ' + enabled + ' for ' + tabState.layer + ' agent...');
     try {
+      const agentConfig = this.agentProvider.getConfig(tabState.layer);
+      agentConfig.model.vision = enabled;
+      await this.agentProvider.updateConfig(tabState.layer, { vision: enabled });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ vision: enabled });
       }

@@ -692,6 +692,8 @@ export class CLI {
         searchEnabled: providerModelSettings.searchEnabled,
         thinkingEnabled: providerModelSettings.thinkingEnabled,
         maxOutputTokens: providerModelSettings.maxTokens,
+        reasoningEffort: providerModelSettings.reasoningEffort,
+        vision: providerModelSettings.visionEnabled,
       };
 
       const match = profiles.find((p) => isProfileMatch(p, modelId));
@@ -706,6 +708,8 @@ export class CLI {
           thinkingEnabled: match.thinkingEnabled ?? requestSwitches.thinkingEnabled,
           searchEnabled: match.searchEnabled ?? requestSwitches.searchEnabled,
           stream: match.stream ?? requestSwitches.stream,
+          reasoningEffort: match.reasoningEffort ?? requestSwitches.reasoningEffort,
+          vision: match.visionEnabled ?? requestSwitches.vision,
           customParams: match.customParams,
         };
       } else {
@@ -1141,7 +1145,7 @@ export class CLI {
       const pinnedSearch = llmProvider.searchPreference?.();
       const searchRequested = pinnedSearch ?? (options?.search_enabled === true);
       const composed = searchProfile
-        ? composeToolRequest(searchProfile, tools, searchRequested)
+        ? composeToolRequest(searchProfile, tools, searchRequested, modelId)
         : { bodyTools: tools, promptCatalog: [], nativeChannel: false, searchFlags: { search_enabled: false } };
       if (searchRequested && searchProfile && composed.searchFlags.serverTools === undefined
           && composed.searchFlags.search === undefined) {

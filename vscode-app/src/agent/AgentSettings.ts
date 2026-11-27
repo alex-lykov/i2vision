@@ -132,6 +132,7 @@ export interface AgentSettings {
         /** Stream the response; unset means "the provider's own default". */
         stream?: boolean;
         visionEnabled?: boolean;
+        reasoningEffort?: string;
       };
       rateLimiting?: RateLimitProfile;
       /** Array of model profiles for this provider, each with its own configuration */
@@ -148,6 +149,10 @@ export interface AgentSettings {
         searchEnabled?: boolean;
         /** Per-model override of `providers.<id>.model.stream`. */
         stream?: boolean;
+        /** Per-model reasoning effort level (e.g., 'low', 'high', 'max'). */
+        reasoningEffort?: string;
+        /** Per-model vision enablement. */
+        visionEnabled?: boolean;
         customParams?: Record<string, unknown>;
         url?: {
           baseUrl: string;

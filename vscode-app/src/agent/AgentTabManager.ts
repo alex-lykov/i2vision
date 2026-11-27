@@ -786,6 +786,26 @@ export class AgentTabManager {
         } catch (saveErr) {
           this.log('Failed to save session state after error: ' + (saveErr as Error).message);
         }
+      } else if (this.cancelTokenSource?.token.isCancellationRequested) {
+        // Processing was cancelled by the user (stop_agent). Persist the
+        // accumulated state (partial response, reasoning, tool calls) as an
+        // assistant message so the turn is visible on resume instead of
+        // leaving only the user message in history.
+        const cleanedResponse = this.cleanResponseText(responseText);
+        if (cleanedResponse || accumulatedReasoning.trim() || tabState.accumulatedToolCalls.length > 0) {
+          const assistantMessage: ChatMessage = { role: 'assistant', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, toolCalls: tabState.accumulatedToolCalls.map(tc => ({ toolName: tc.toolName, args: tc.args, result: tc.result })), timestamp: Date.now() };
+          tabState.history.push(assistantMessage);
+          try {
+            tabState.sessionState = this.currentAgentBridge.getSessionState();
+            await this.saveActiveTab();
+            if (settings.agent.autoSaveConversation && this.historyManager) {
+              await this.historyManager.save(this.activeTabId!, tabState.history, tabState.layer, tabState.sessionState);
+            }
+            this.log('Saved cancelled turn state for resume continuity (' + tabState.accumulatedToolCalls.length + ' tool call(s))');
+          } catch (saveErr) {
+            this.log('Failed to save cancelled turn state: ' + (saveErr as Error).message);
+          }
+        }
       }
     } catch (error: any) {
       if (error.name !== 'CancellationError' && !this.cancelTokenSource?.token.isCancellationRequested) {

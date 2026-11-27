@@ -200,8 +200,15 @@ export function getTooling(profile: ProviderProfile, modelId?: string): Provider
   // Per-model override takes precedence over profile-level tooling.
   // Used for reasoning models (e.g. Atria-Dawn) that don't emit native tool
   // calls on OpenAI-compatible gateways. (`@anchor:model-tooling`)
-  if (modelId && profile.toolingOverrides?.[modelId]) {
-    return profile.toolingOverrides[modelId];
+  if (modelId && profile.toolingOverrides) {
+    const exact = profile.toolingOverrides[modelId];
+    if (exact) return exact;
+    // Case-insensitive fallback: model ids arrive in varying casings
+    // (config 'atria-dawn' vs profile key 'Atria-Dawn').
+    const lower = modelId.toLowerCase();
+    for (const [key, value] of Object.entries(profile.toolingOverrides)) {
+      if (key.toLowerCase() === lower) return value;
+    }
   }
   if (profile.tooling) return profile.tooling;
   const legacyMode = (profile as any).toolPolicy?.mode as 'native' | 'prompt' | undefined;

@@ -1944,10 +1944,25 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // Capture reasoning before tool calls
               if (!reasoningCaptured && !toolCallDetected) {
                 streamBuffer += chunk.text;
+                // Detect both `tool_call:` (singular object) and `tool_calls:` (plural array)
+                // prompt-channel formats so the JSON is not forwarded as text.
                 const toolCallIdx = streamBuffer.indexOf('tool_call:');
-                if (toolCallIdx !== -1) {
+                const toolCallsIdx = streamBuffer.indexOf('tool_calls:');
+                let triggerIdx = -1;
+                let triggerLen = 0;
+                if (toolCallIdx !== -1 && toolCallsIdx !== -1) {
+                  triggerIdx = Math.min(toolCallIdx, toolCallsIdx);
+                  triggerLen = triggerIdx === toolCallIdx ? 10 : 11;
+                } else if (toolCallIdx !== -1) {
+                  triggerIdx = toolCallIdx;
+                  triggerLen = 10;
+                } else if (toolCallsIdx !== -1) {
+                  triggerIdx = toolCallsIdx;
+                  triggerLen = 11;
+                }
+                if (triggerIdx !== -1) {
                   toolCallDetected = true;
-                  const beforeToolCall = streamBuffer.substring(0, toolCallIdx).trim();
+                  const beforeToolCall = streamBuffer.substring(0, triggerIdx).trim();
                   // Extract and emit reasoning
                   const reasoningText = this.extractReasoning('reasoning: ' + beforeToolCall);
                   if (reasoningText) {

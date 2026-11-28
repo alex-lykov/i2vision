@@ -994,7 +994,19 @@ function toggleHistorySidebar() {
         case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; reasoningRenderedThisTurn = false; currentTurnResponseCard = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
         case 'user_message': finalizeReasoning(); reasoningRenderedThisTurn = false; currentTurnResponseCard = null; appendUserMessage(message.content); break;
         case 'restored_message': appendRestoredMessage(message.content, message.reasoning, message.toolCalls, message.timestamp); break;
-        case 'thinking': showThinkingIndicator(message.message); break;
+        case 'thinking':
+          // Each "Processing... (step N)" marks a new agent iteration. Finalize
+          // the previous iteration's reasoning and streaming cards so each step
+          // gets its own cards instead of one accumulating card that never closes.
+          if (message.message && message.message.indexOf('Processing... (step') === 0) {
+            finalizeReasoning();
+            if (streamingElement) {
+              finalizeStreamingText(0);
+            }
+            currentTurnResponseCard = null;
+          }
+          showThinkingIndicator(message.message);
+          break;
         case 'thinking_update': updateThinkingIndicator(message.message); break;
         case 'thinking_done': hideThinkingIndicator(); break;
         case 'reasoning':
@@ -1594,7 +1606,15 @@ function toggleHistorySidebar() {
       }
     }
     
+    function stripToolCallJson(text) {
+      return String(text == null ? '' : text)
+        .replace(/tool_calls:\s*\[[\s\S]*?\](?=\n|$|tool_call|tool_calls|$)/g, '')
+        .replace(/tool_call:\s*\{[\s\S]*?\}(?=\n|$|tool_call:)/g, '')
+        .replace(/^tool_calls:\s*/gmi, '');
+    }
+
     function appendStreamingText(text) {
+      text = stripToolCallJson(text);
       if (!streamingElement) {
         streamingElement = document.createElement('div');
         streamingElement.className = 'response-card streaming';

@@ -871,6 +871,7 @@ export class LLMAdapter {
     text = text.replace(/reasoning:\s*/gi, '');
     text = text.replace(/\bEOS\b/gi, '');
     text = text.replace(/tool_call:\s*\{[\s\S]*?\}(?=\n|$|tool_call:)/g, '');
+    text = text.replace(/tool_calls:\s*\[[\s\S]*?\](?=\n|$|tool_call|tool_calls|$)/g, '');
     text = text.replace(/^tool_calls:\s*/gmi, '');
     const blocks = text.split(/\n\n+/).filter(b => b.trim().length > 20);
     if (blocks.length > 1) return blocks.reduce((a, b) => a.length > b.length ? a : b).trim();

@@ -248,12 +248,36 @@
     .history-item-meta{font-size:0.75em;color:var(--vscode-descriptionForeground);margin-bottom:6px;display:flex;gap:8px;align-items:center}
     .history-item-actions{display:flex;gap:6px}
     .history-item-actions .btn-secondary{flex:1;justify-content:center;font-size:0.75em;padding:4px 8px}
+    .btn-secondary{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:1px solid var(--vscode-input-border);border-radius:4px;cursor:pointer;padding:4px 10px;font-size:0.75em}
+    .btn-secondary:hover{background:var(--vscode-button-hoverBackground);color:var(--vscode-button-foreground)}
+    .btn-danger{background:var(--vscode-errorForeground);color:white;border:1px solid var(--vscode-errorForeground);border-radius:4px;cursor:pointer;padding:4px 10px;font-size:0.75em}
+    .btn-danger:hover{opacity:0.9}
+    .btn-danger:disabled{opacity:0.5;cursor:not-allowed}
     .history-item-actions .delete-btn{flex:0 0 32px;min-width:32px;padding:4px;display:flex;align-items:center;justify-content:center;font-size:1.2em;line-height:1;}
     .history-bulk-toolbar{display:flex;align-items:center;gap:8px;padding:8px;margin:0 8px 8px 8px;background:var(--vscode-sideBar-background);border:1px solid var(--vscode-panel-border);border-radius:4px}
     .history-bulk-toolbar .history-bulk-count{font-size:0.75em;color:var(--vscode-descriptionForeground);flex:1}
     .history-bulk-toolbar button{padding:4px 10px;font-size:0.75em}
-    .history-select-checkbox{margin-right:6px;flex:0 0 auto}
+    .history-checkmark{margin-right:6px;flex:0 0 16px;width:16px;height:16px;display:flex;align-items:center;justify-content:center;color:var(--vscode-focusBorder);font-size:14px;font-weight:bold;cursor:pointer}
+    .history-checkmark:hover{background:var(--vscode-list-hoverBackground);border-radius:3px}
+    .history-checkmark-empty{margin-right:6px;flex:0 0 16px;width:16px;height:16px;display:flex;align-items:center;justify-content:center;color:transparent;cursor:pointer}
+    .history-checkmark-empty:hover{color:var(--vscode-descriptionForeground);background:var(--vscode-list-hoverBackground);border-radius:3px}
     .history-item.selected{border-color:var(--vscode-focusBorder);background:var(--vscode-list-activeSelectionBackground);}
+
+    .history-group{margin-bottom:8px}
+    .history-group-header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--vscode-sideBarSectionHeader-background);border:1px solid var(--vscode-sideBar-border);border-radius:4px;cursor:pointer;user-select:none}
+    .history-group-header:hover{background:var(--vscode-list-hoverBackground)}
+    .history-group-header.collapsed .history-group-chevron{transform:rotate(-90deg)}
+    .history-group-chevron{width:16px;height:16px;display:flex;align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);transition:transform 0.15s ease;font-size:10px}
+    .history-group-title{flex:1;font-weight:600;font-size:0.8em;color:var(--vscode-sideBarSectionHeader-foreground);text-transform:uppercase;letter-spacing:0.5px}
+    .history-group-count{font-size:0.7em;color:var(--vscode-descriptionForeground);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);padding:1px 6px;border-radius:10px}
+    .history-group-actions{display:flex;gap:4px}
+    .history-group-actions button{padding:2px 8px;font-size:0.7em;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border:1px solid var(--vscode-input-border);border-radius:3px;cursor:pointer}
+    .history-group-actions button:hover{background:var(--vscode-button-hoverBackground);color:var(--vscode-button-foreground)}
+    .history-group-actions .delete-group-btn:hover{background:var(--vscode-errorForeground);color:white;border-color:var(--vscode-errorForeground)}
+    .history-group.collapsed .history-group-items{display:none}
+
+    .history-group-items{display:flex;flex-direction:column;gap:4px;padding-left:8px}
+
     .history-item-actions .delete-btn:hover{background:var(--vscode-errorForeground);color:white;border-color:var(--vscode-errorForeground);}
     .history-empty{text-align:center;padding:30px 20px;color:var(--vscode-descriptionForeground);font-style:italic;font-size:0.85em}
     .history-refresh-btn{background:transparent;border:none;color:var(--vscode-foreground);cursor:pointer;font-size:1.1em;padding:4px;border-radius:4px;display:flex;align-items:center;justify-content:center;}
@@ -526,14 +550,14 @@
       </span>
       <div style="display:flex;gap:6px;align-items:center">
         <button class="history-refresh-btn" onclick="refreshHistory()" title="Refresh">&#8635;</button>
+        <button id="historySelectToggle" class="btn-secondary" type="button" style="padding:2px 8px;font-size:0.75em" onclick="clearSelection()" title="Clear selection">Clear</button>
         <button class="btn-icon" onclick="toggleHistorySidebar()" title="Close">&#10005;</button>
       </div>
     </div>
     <div class="history-bulk-toolbar" id="historyBulkToolbar" style="display:none;">
-      <button id="historyBulkSelectToggle" class="btn-secondary" type="button">Select</button>
       <span class="history-bulk-count">Selected: <span id="historyBulkCount">0</span></span>
       <button id="historyBulkDeleteBtn" class="btn-danger" type="button" disabled>Delete selected</button>
-      <button id="historyBulkCancelBtn" class="btn-secondary" type="button">Cancel</button>
+      <button id="historyBulkCancelBtn" class="btn-secondary" type="button" onclick="clearSelection()">Cancel</button>
     </div>
     <div class="history-list" id="historyList">
       <div class="history-empty">Loading...</div>
@@ -1135,9 +1159,10 @@ function toggleHistorySidebar() {
     
     // Bulk-selection state for the history list.
     var selectedConvIds = new Set();
-    var bulkSelectMode = false;
     var lastHistoryConversations = null;
     var lastHistoryGroups = null;
+    var lastSelectedIndex = -1; // For shift-click range selection
+    var allHistoryItems = []; // Ordered list of all conversation IDs for shift-click
 
     function refreshHistory() {
       vscode.postMessage({ command: 'fetch_history' });
@@ -1152,10 +1177,6 @@ function toggleHistorySidebar() {
         if (toggleBtn && !toggleBtn.__bound) {
           toggleBtn.__bound = true;
           toggleBtn.addEventListener('click', function() { toggleBulkSelectMode(); });
-        }
-        if (cancelBtn && !cancelBtn.__bound) {
-          cancelBtn.__bound = true;
-          cancelBtn.addEventListener('click', function() { toggleBulkSelectMode(false); });
         }
         if (deleteBtn && !deleteBtn.__bound) {
           deleteBtn.__bound = true;
@@ -1176,20 +1197,60 @@ function toggleHistorySidebar() {
       if (countEl) countEl.textContent = String(selectedConvIds.size);
       var delBtn = document.getElementById('historyBulkDeleteBtn');
       if (delBtn) delBtn.disabled = selectedConvIds.size === 0;
-      toolbar.style.display = bulkSelectMode ? 'flex' : 'none';
+      toolbar.style.display = selectedConvIds.size > 0 ? 'flex' : 'none';
+      // Update clear button text
+      var toggleBtn = document.getElementById('historySelectToggle');
+      if (toggleBtn) toggleBtn.textContent = selectedConvIds.size > 0 ? 'Clear' : 'Select';
     }
 
-    function toggleBulkSelectMode(force) {
-      bulkSelectMode = (typeof force === 'boolean') ? force : !bulkSelectMode;
-      if (!bulkSelectMode) selectedConvIds.clear();
-      var toggleBtn = document.getElementById('historySelectToggle');
-      if (toggleBtn) toggleBtn.textContent = bulkSelectMode ? 'Cancel' : 'Select';
-      // Re-render to show/hide checkboxes and selected highlighting.
-      if (lastHistoryConversations) {
-        renderHistoryList(lastHistoryConversations, lastHistoryGroups);
-      } else {
-        updateBulkToolbar();
+    // Keyboard shortcuts for history sidebar
+    function initHistoryKeyboardShortcuts() {
+      const sidebar = document.getElementById('historySidebar');
+      if (!sidebar) return;
+      sidebar.addEventListener('keydown', function(e) {
+        if (!historySidebarVisible) return;
+        // Ctrl/Cmd + A: Select all
+        if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+          e.preventDefault();
+          if (lastHistoryConversations) {
+            for (const conv of lastHistoryConversations) {
+              selectedConvIds.add(conv.id);
+            }
+            updateBulkToolbar();
+            renderHistoryList(lastHistoryConversations, lastHistoryGroups);
+          }
+        }
+        // Escape: Clear selection
+        if (e.key === 'Escape') {
+          selectedConvIds.clear();
+          lastSelectedIndex = -1;
+          updateBulkToolbar();
+          renderHistoryList(lastHistoryConversations, lastHistoryGroups);
+        }
+        // Delete: Delete selected
+        if (e.key === 'Delete' && selectedConvIds.size > 0) {
+          confirmBulkDelete();
+        }
+        // Arrow keys for navigation (optional - could add later)
+      });
+    }
+    
+    // Initialize keyboard shortcuts when history sidebar opens
+    const originalToggleHistorySidebar = toggleHistorySidebar;
+    toggleHistorySidebar = function() {
+      originalToggleHistorySidebar();
+      if (historySidebarVisible) {
+        initHistoryKeyboardShortcuts();
       }
+    };
+
+    function clearSelection() {
+      selectedConvIds.clear();
+      lastSelectedIndex = -1;
+      var toggleBtn = document.getElementById('historySelectToggle');
+      if (toggleBtn) toggleBtn.textContent = 'Clear';
+      updateBulkToolbar();
+      renderHistoryList(lastHistoryConversations, lastHistoryGroups);
     }
 
     function confirmBulkDelete() {
@@ -1202,16 +1263,37 @@ function toggleHistorySidebar() {
       vscode.postMessage({ command: 'confirm_delete', conversationId: convId });
     }
 
+    // --- History Group Operations ---
+    
+    function toggleHistoryGroup(headerEl) {
+      const groupEl = headerEl.closest('.history-group');
+      if (groupEl) {
+        groupEl.classList.toggle('collapsed');
+      }
+    }
+
+    function selectGroupConversations(groupKey) {
+      if (!lastHistoryConversations) return;
+      const group = lastHistoryGroups?.find(g => g.key === groupKey);
+      if (!group || !group.conversations) return;
+      for (const conv of group.conversations) {
+        selectedConvIds.add(conv.id);
+      }
+      updateBulkToolbar();
+      // Re-render to update checkboxes and highlighting
+      renderHistoryList(lastHistoryConversations, lastHistoryGroups);
+    }
+
     function renderHistoryItem(conv) {
         const date = new Date(conv.updatedAt);
         const timeStr = date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
         const isSelected = selectedConvIds.has(conv.id);
-        const checkbox = bulkSelectMode
-          ? '<input type="checkbox" class="history-select-checkbox" data-conv-id="' + conv.id + '"' + (isSelected ? ' checked' : '') + ' />'
-          : '';
+        const checkmark = isSelected
+          ? '<span class="history-checkmark" data-conv-id="' + conv.id + '">&#10003;</span>'
+          : '<span class="history-checkmark-empty" data-conv-id="' + conv.id + '"></span>';
         return '<div class="history-item' + (isSelected ? ' selected' : '') + '" data-id="' + conv.id + '">' +
           '<div class="history-item-header">' +
-            checkbox +
+            checkmark +
             '<span class="history-item-layer">' + escapeHtml(conv.layer) + '</span>' +
             '<span class="history-item-time">' + timeStr + '</span>' +
           '</div>' +
@@ -1252,14 +1334,21 @@ function toggleHistorySidebar() {
         }
         groups = Object.keys(buckets)
           .filter(function(k) { return buckets[k].length > 0; })
-          .map(function(k) { return { key: k, label: k, conversations: buckets[k] }; });
+          .map(function(k) { return { key: k.toLowerCase().replace(' ', ''), label: k, conversations: buckets[k] }; });
       }
       if (groups && groups.length > 0) {
         // Render grouped timeline with section headers
         html = groups.map(function(group) {
           const items = (group.conversations || []).map(function(conv) { return renderHistoryItem(conv); }).join('');
           return '<div class="history-group" data-group="' + group.key + '">' +
-            '<div class="history-group-header">' + escapeHtml(group.label) + '</div>' +
+            '<div class="history-group-header" data-group="' + group.key + '" onclick="toggleHistoryGroup(this)">' +
+              '<span class="history-group-chevron">▾</span>' +
+              '<span class="history-group-title">' + escapeHtml(group.label) + '</span>' +
+              '<span class="history-group-count">' + (group.conversations || []).length + '</span>' +
+              '<div class="history-group-actions">' +
+                '<button type="button" class="select-group-btn" data-group="' + group.key + '" onclick="event.stopPropagation(); selectGroupConversations(\'' + group.key + '\')" title="Select all in group">Select group</button>' +
+              '</div>' +
+            '</div>' +
             '<div class="history-group-items">' + items + '</div>' +
           '</div>';
         }).join('');
@@ -1268,18 +1357,41 @@ function toggleHistorySidebar() {
       }
       list.innerHTML = html;
       
+      // Build ordered array of all conversation IDs for shift-click range selection
+      allHistoryItems = [];
+      if (groups && groups.length > 0) {
+        for (const group of groups) {
+          if (group.conversations) {
+            for (const conv of group.conversations) {
+              allHistoryItems.push(conv.id);
+            }
+          }
+        }
+      } else if (conversations) {
+        for (const conv of conversations) {
+          allHistoryItems.push(conv.id);
+        }
+      }
+      
       // Re-attach event listeners using delegation on the list container
       list.onclick = function(e) {
         const target = e.target;
-        // Bulk-selection: checkbox toggle
-        if (target.classList && target.classList.contains('history-select-checkbox')) {
+        // Checkmark toggle
+        if (target.classList && target.classList.contains('history-checkmark')) {
           const cbId = target.getAttribute('data-conv-id');
           if (cbId) {
-            if (target.checked) selectedConvIds.add(cbId);
-            else selectedConvIds.delete(cbId);
+            selectedConvIds.delete(cbId);
             updateBulkToolbar();
-            const itemEl = target.closest ? target.closest('.history-item') : null;
-            if (itemEl) itemEl.classList.toggle('selected', target.checked);
+            renderHistoryList(lastHistoryConversations, lastHistoryGroups);
+          }
+          return;
+        }
+        if (target.classList && target.classList.contains('history-checkmark-empty')) {
+          const cbId = target.getAttribute('data-conv-id');
+          if (cbId) {
+            selectedConvIds.add(cbId);
+            updateBulkToolbar();
+            renderHistoryList(lastHistoryConversations, lastHistoryGroups);
           }
           return;
         }
@@ -1306,18 +1418,42 @@ function toggleHistorySidebar() {
           const convId = resumeBtn.getAttribute('data-conv-id');
           console.log('Resume clicked:', convId);
           vscode.postMessage({ command: 'resume_conversation', conversationId: convId });
-        } else if (bulkSelectMode) {
-          // Clicking the item body in select mode toggles selection
+        } else {
+          // Clicking the item body - support shift/ctrl-click for selection
           const itemEl = target.closest ? target.closest('.history-item') : null;
           if (itemEl) {
             const convId = itemEl.getAttribute('data-id');
             if (convId) {
-              if (selectedConvIds.has(convId)) selectedConvIds.delete(convId);
-              else selectedConvIds.add(convId);
-              itemEl.classList.toggle('selected', selectedConvIds.has(convId));
-              const cb = itemEl.querySelector('.history-select-checkbox');
-              if (cb) cb.checked = selectedConvIds.has(convId);
+              const currentIndex = allHistoryItems.indexOf(convId);
+              if (currentIndex === -1) return;
+              
+              const isCtrl = e.ctrlKey || e.metaKey;
+              const isShift = e.shiftKey;
+              
+              if (isShift && lastSelectedIndex !== -1) {
+                // Shift-click: select range from last selected to current
+                const start = Math.min(lastSelectedIndex, currentIndex);
+                const end = Math.max(lastSelectedIndex, currentIndex);
+                for (let i = start; i <= end; i++) {
+                  selectedConvIds.add(allHistoryItems[i]);
+                }
+              } else if (isCtrl) {
+                // Ctrl/Cmd-click: toggle this item
+                if (selectedConvIds.has(convId)) {
+                  selectedConvIds.delete(convId);
+                } else {
+                  selectedConvIds.add(convId);
+                }
+              } else {
+                // Single click: select only this item
+                selectedConvIds.clear();
+                selectedConvIds.add(convId);
+              }
+              
+              lastSelectedIndex = currentIndex;
               updateBulkToolbar();
+              // Re-render to update checkboxes and highlighting
+              renderHistoryList(lastHistoryConversations, lastHistoryGroups);
             }
           }
         }

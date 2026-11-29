@@ -202,7 +202,7 @@
     .message.stopped{background-color:var(--vscode-editorWidget-background);border-left-color:var(--vscode-descriptionForeground);font-style:italic;color:var(--vscode-descriptionForeground)}
     .message.error{background-color:var(--vscode-inputValidation-errorBackground);border-left-color:var(--vscode-errorForeground);color:var(--vscode-errorForeground)}
     .message-avatar{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;border-radius:4px;margin-top:2px}
-    .thinking-indicator{display:flex;align-items:center;gap:10px;padding:10px 12px;background-color:var(--vscode-editor-selectionBackground);border-left:3px solid var(--vscode-progressBarBackground);border-radius:6px;font-style:italic;color:var(--vscode-descriptionForeground)}
+    .thinking-indicator{display:flex;align-items:center;gap:10px;padding:10px 12px;background-color:var(--vscode-editor-selectionBackground);border-left:3px solid var(--vscode-progressBarBackground);border-radius:6px;font-style:italic;color:var(--vscode-descriptionForeground);position:sticky;bottom:0;z-index:10;backdrop-filter:blur(2px)}
     .thinking-indicator .codicon-loading{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 
     /* Task sidebar (hidden off-canvas by default) */
@@ -741,14 +741,15 @@
           reasoningElement = card;
           const firstContent = card.querySelector('.reasoning-card-content');
           if (firstContent) firstContent.dataset.rawText = chunkIn;
-          // Anchor reasoning above this turn's response card. Prefer the open
-          // streaming card; otherwise the current turn's finalized response card
-          // (only if no tool card followed it). Otherwise append at the end so
-          // late reasoning lands after tool cards and before the next result card.
-          let anchor = streamingElement;
+          // Anchor reasoning right above the Processing indicator so Processing
+          // stays the last item at the bottom until streaming replaces it.
+          let anchor = thinkingEl;
           if (!anchor || !timeline.contains(anchor)) {
-            if (currentTurnResponseCard && responseCardIsLast && timeline.contains(currentTurnResponseCard)) {
-              anchor = currentTurnResponseCard;
+            anchor = streamingElement;
+            if (!anchor || !timeline.contains(anchor)) {
+              if (currentTurnResponseCard && responseCardIsLast && timeline.contains(currentTurnResponseCard)) {
+                anchor = currentTurnResponseCard;
+              }
             }
           }
           if (anchor && timeline.contains(anchor)) {

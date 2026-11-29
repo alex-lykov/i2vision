@@ -730,7 +730,7 @@ export class AgentTabManager {
             // accumulatedReasoning, which is persisted as the assistant's
             // `reasoning` and replayed via appendReasoningCard. Doing so produced
             // the "Understanding task: defaultProcessing... (step N)..." blob.
-            this.sendToWebview({ command: 'thinking', message: chunk.message, timestamp: chunk.timestamp });
+            this.sendToWebview({ command: 'thinking', message: chunk.message, iteration: chunk.iteration, timestamp: chunk.timestamp });
             break;
         }
       }

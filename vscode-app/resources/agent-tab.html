@@ -487,15 +487,326 @@
     const visionToggleGroup = document.getElementById('visionToggleGroup');
     const autoScrollToggle = document.getElementById('autoScrollToggle');
 
-    let streamingElement = null;
-    let reasoningElement = null;
-    let thinkingEl = null;
-    // Per-turn tracking. reasoningRenderedThisTurn guards the assistant_response
-    // fallback so a turn's reasoning renders exactly once (not once per SESSION).
-    // currentTurnResponseCard is the response card created during the CURRENT
-    // turn; reasoning is anchored above it instead of above a previous turn's card.
-    let reasoningRenderedThisTurn = false;
-    let currentTurnResponseCard = null;
+    // @anchor:t29-card-lifecycle — Card lifecycle state encapsulated in a single object instead of
+    // module globals. All card refs (streaming / reasoning / response / thinking)
+    // live here so iteration separation and card anchoring are explicit and
+    // robust; adding new message types cannot silently orphan or duplicate cards.
+    const cardLifecycle = (function() {
+      let streamingElement = null;
+      let reasoningElement = null;
+      let thinkingEl = null;
+      // Per-turn tracking. reasoningRenderedThisTurn guards the assistant_response
+      // fallback so a turn's reasoning renders exactly once (not once per SESSION).
+      // currentTurnResponseCard is the response card created during the CURRENT
+      // turn; reasoning is anchored above it instead of above a previous turn's card.
+      let reasoningRenderedThisTurn = false;
+      let currentTurnResponseCard = null;
+      let lastIteration = null;
+      // True when the most recently appended timeline child is a response card
+      // (so reasoning may anchor above it); false once any tool card follows it.
+      let responseCardIsLast = false;
+      // True once this turn's reasoning card has been collapsed in favour of
+      // streaming text. Prevents reasoning and streaming cards appearing in
+      // parallel — reasoning collapses, then text appears.
+      let reasoningFinalized = false;
+
+      return {
+        // ---- iteration boundary (robust: explicit iteration field, not string match) ----
+        get lastIteration() { return lastIteration; },
+        isNewIteration(iter) {
+          const isNew = iter != null && iter !== lastIteration;
+          if (isNew) lastIteration = iter;
+          return isNew;
+        },
+        resetIteration() { lastIteration = null; },
+        // ---- response card anchor ----
+        get currentTurnResponseCard() { return currentTurnResponseCard; },
+        set currentTurnResponseCard(v) { currentTurnResponseCard = v; },
+        get reasoningFinalized() { return reasoningFinalized; },
+        set reasoningFinalized(v) { reasoningFinalized = v; },
+        // ---- streaming text ----
+        get streamingElement() { return streamingElement; },
+        set streamingElement(v) { streamingElement = v; },
+        appendStreamingText(text) {
+          text = stripToolCallJson(text);
+          // Sequential flow: when transitioning from reasoning to streaming text,
+          // collapse the reasoning card first so they never appear in parallel.
+          if (!reasoningFinalized && reasoningElement) {
+            const cards = timeline.querySelectorAll('.reasoning-card');
+            if (cards.length) {
+              const card = cards[cards.length - 1];
+              card.classList.add('collapsed');
+              const h = card.querySelector('.reasoning-card-header');
+              if (h) h.setAttribute('aria-expanded', 'false');
+            }
+            reasoningElement = null;
+            reasoningFinalized = true;
+          }
+          if (!streamingElement) {
+            streamingElement = document.createElement('div');
+            streamingElement.className = 'response-card streaming';
+            streamingElement.innerHTML = '<div class="response-card-header"><span class="response-card-status streaming">&#9203; Streaming</span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
+            timeline.appendChild(streamingElement);
+            currentTurnResponseCard = streamingElement;
+            responseCardIsLast = true;
+            scrollToBottom();
+          }
+          const body = streamingElement.querySelector('.response-card-body');
+          if (body) {
+            body.dataset.rawText = (body.dataset.rawText || '') + text;
+            body.textContent += text;
+            scrollToBottom();
+          }
+        },
+        finalizeStreamingText(durationMs) {
+          hideThinkingIndicator();
+          let targetElement = streamingElement;
+          if (!targetElement) {
+            const responseCards = timeline.querySelectorAll('.response-card');
+            if (responseCards.length > 0) targetElement = responseCards[responseCards.length - 1];
+          }
+          if (targetElement) {
+            targetElement.className = 'response-card done';
+            const body = targetElement.querySelector('.response-card-body');
+            if (body && body.dataset.rawText) {
+              body.innerHTML = renderMarkdown(body.dataset.rawText);
+            }
+            const status = targetElement.querySelector('.response-card-status');
+            if (status) {
+              status.className = 'response-card-status done';
+              status.textContent = '\u2713 Done';
+            }
+            const meta = targetElement.querySelector('.response-card-meta');
+            if (meta && durationMs) {
+              meta.textContent = (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
+            }
+          }
+          streamingElement = null;
+          responseCardIsLast = true;
+        },
+        // ---- reasoning ----
+        get reasoningElement() { return reasoningElement; },
+        set reasoningElement(v) { reasoningElement = v; },
+        get reasoningRenderedThisTurn() { return reasoningRenderedThisTurn; },
+        set reasoningRenderedThisTurn(v) { reasoningRenderedThisTurn = v; },
+        appendReasoningCard(reasoning) {
+          const chunkIn = String(reasoning == null ? '' : reasoning);
+          if (reasoningElement) {
+            const existingEl = reasoningElement.querySelector('.reasoning-card-content');
+            if (existingEl) {
+              const prev = existingEl.dataset.rawText || '';
+              let next;
+              if (!prev) next = chunkIn;
+              else if (chunkIn === prev) next = prev;
+              else if (chunkIn.indexOf(prev) === 0) next = chunkIn;
+              else if (prev.indexOf(chunkIn) === prev.length - chunkIn.length) next = prev;
+              else next = prev + chunkIn;
+              existingEl.dataset.rawText = next;
+              existingEl.textContent = next;
+              scrollToBottom();
+              return;
+            }
+          }
+          const card = document.createElement('div');
+          card.className = 'reasoning-card';
+          card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-chevron" aria-hidden="true">▾</span></div>' +
+            '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
+          const headerEl = card.querySelector('.reasoning-card-header');
+          if (headerEl) {
+            headerEl.setAttribute('role', 'button');
+            headerEl.setAttribute('tabindex', '0');
+            headerEl.setAttribute('aria-expanded', 'true');
+            headerEl.title = 'Toggle reasoning';
+            const toggle = () => {
+              const collapsed = card.classList.toggle('collapsed');
+              headerEl.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            };
+            headerEl.addEventListener('click', toggle);
+            headerEl.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+            });
+          }
+          reasoningElement = card;
+          const firstContent = card.querySelector('.reasoning-card-content');
+          if (firstContent) firstContent.dataset.rawText = chunkIn;
+          // Anchor reasoning above this turn's response card. Prefer the open
+          // streaming card; otherwise the current turn's finalized response card
+          // (only if no tool card followed it). Otherwise append at the end so
+          // late reasoning lands after tool cards and before the next result card.
+          let anchor = streamingElement;
+          if (!anchor || !timeline.contains(anchor)) {
+            if (currentTurnResponseCard && responseCardIsLast && timeline.contains(currentTurnResponseCard)) {
+              anchor = currentTurnResponseCard;
+            }
+          }
+          if (anchor && timeline.contains(anchor)) {
+            timeline.insertBefore(card, anchor);
+          } else {
+            timeline.appendChild(card);
+            responseCardIsLast = false;
+          }
+          responseCardIsLast = false;
+          scrollToBottom();
+        },
+        finalizeReasoning() {
+          reasoningElement = null;
+        },
+        collapseLastReasoningCard() {
+          const cards = timeline.querySelectorAll('.reasoning-card');
+          if (!cards.length) return;
+          const card = cards[cards.length - 1];
+          card.classList.add('collapsed');
+          const h = card.querySelector('.reasoning-card-header');
+          if (h) h.setAttribute('aria-expanded', 'false');
+        },
+        // ---- thinking indicator ----
+        get thinkingEl() { return thinkingEl; },
+        set thinkingEl(el) { thinkingEl = el; },
+        showThinkingIndicator(message) {
+          if (!showThinkingSetting) return;
+          if (thinkingEl) thinkingEl.remove();
+          thinkingEl = document.createElement('div');
+          thinkingEl.className = 'thinking-indicator';
+          thinkingEl.innerHTML = '<span class="codicon codicon-loading"></span><span>' + message + '</span>';
+          timeline.appendChild(thinkingEl);
+          setProcessingState(true);
+        },
+        updateThinkingIndicator(message) {
+          if (thinkingEl) thinkingEl.remove();
+          thinkingEl = document.createElement('div');
+          thinkingEl.className = 'thinking-indicator';
+          thinkingEl.innerHTML = '<span class="codicon codicon-loading"></span><span>' + message + '</span>';
+          timeline.appendChild(thinkingEl);
+        },
+        hideThinkingIndicator() {
+          if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
+        },
+        // ---- tools ----
+        appendToolCard(toolName, args, durationMs) {
+          // Finalize (do NOT drop) the currently open streaming response card so its
+          // already-streamed text stays visible above the tool card.
+          if (streamingElement) {
+            try { finalizeStreamingText(0); } catch (e) {}
+            streamingElement = null;
+          }
+          if (reasoningElement) {
+            finalizeReasoning();
+          }
+          // @anchor:t29-tool-step-boundary — a tool call ends the step. Reasoning for the NEXT step must
+          // not be anchored above this step's result card (streamingElement is gone
+          // and the anchor would be a card that belongs to the previous step).
+          currentTurnResponseCard = null;
+          responseCardIsLast = false;
+          if (toolName === 'web_search') {
+            const q = (args && args.query) || '';
+            const sc = document.createElement('div');
+            sc.className = 'search-card running';
+            sc.dataset.toolName = 'web_search';
+            sc.innerHTML = '<div class="search-card-header">&#128269; <span class="search-card-query">' + escapeHtml(q) + '</span> <span class="search-card-status">&#9203;</span></div><ul class="search-card-results" style="list-style:none;margin:0;padding:0;"></ul>';
+            timeline.appendChild(sc);
+            return;
+          }
+          const card = document.createElement('div');
+          card.innerHTML = createToolCardHTML(toolName, args, null, durationMs || 0, false, null);
+          const cardEl = card.firstElementChild;
+          cardEl.classList.remove('done', 'collapsed');
+          cardEl.classList.add('running');
+          cardEl.dataset.toolName = toolName;
+          const statusSpan = cardEl.querySelector('.tool-call-status-badge');
+          if (statusSpan) {
+            statusSpan.className = 'tool-call-status-badge running';
+            statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--vscode-progressBar-background);animation:pulse 1.5s infinite"></span>Running';
+          }
+          const toggleIcon = cardEl.querySelector('.tool-call-toggle-icon');
+          if (toggleIcon) toggleIcon.remove();
+          timeline.appendChild(cardEl);
+          scrollToBottom();
+        },
+        updateToolCard(toolName, result, durationMs, isError) {
+          if (toolName === 'web_search') {
+            const scs = timeline.querySelectorAll('.search-card.running');
+            const target = scs.length ? scs[scs.length - 1] : null;
+            if (target) {
+              target.classList.remove('running');
+              target.classList.add(isError ? 'error' : 'done');
+              let sources = [];
+              let raw = null;
+              if (typeof result === 'string') {
+                const t = result.trim();
+                raw = t;
+                if (t.charAt(0) === '[' || t.charAt(0) === '{') {
+                  try {
+                    const parsed = JSON.parse(t);
+                    sources = Array.isArray(parsed) ? parsed : (parsed && parsed.sources) || [];
+                  } catch (e) { sources = []; }
+                }
+              } else if (Array.isArray(result)) {
+                sources = result;
+              } else if (result && Array.isArray(result.sources)) {
+                sources = result.sources;
+              }
+              if (!Array.isArray(sources)) sources = [];
+              const outcome = sources.length > 0
+                ? 'sources'
+                : (raw && raw.slice(0, 10).toUpperCase() === 'NO_RESULTS' ? 'unavailable' : 'empty');
+              const ul = target.querySelector('.search-card-results');
+              if (ul) {
+                ul.innerHTML = outcome === 'sources'
+                  ? sources.map(function(s) {
+                      return '<li style="margin:4px 0;"><a href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
+                        + (s.snippet ? '<div class="search-card-snippet">' + escapeHtml(s.snippet) + '</div>' : '') + '</li>';
+                    }).join('')
+                  : (outcome === 'unavailable'
+                      ? '<li style="opacity:.7;font-style:italic;">Web search is not available for this provider.</li>'
+                      : '<li class="search-card-empty">No sources returned</li>');
+              }
+              const st = target.querySelector('.search-card-status');
+              if (st) st.textContent = outcome === 'unavailable' ? '\u2014' : '\u2713';
+            }
+            return;
+          }
+          const cards = timeline.querySelectorAll('.tool-call-card.running');
+          let targetCard = null;
+          for (let i = cards.length - 1; i >= 0; i--) {
+            if (cards[i].dataset.toolName === toolName) {
+              targetCard = cards[i];
+              break;
+            }
+          }
+          if (targetCard) {
+            targetCard.classList.remove('running');
+            targetCard.classList.add(isError ? 'error' : 'done', 'collapsed');
+            const statusSpan = targetCard.querySelector('.tool-call-status-badge');
+            if (statusSpan) {
+              statusSpan.className = 'tool-call-status-badge ' + (isError ? 'error' : 'done');
+              statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:' + (isError ? 'var(--vscode-errorForeground)' : 'var(--vscode-terminal-successBackground)') + '"></span>' + (isError ? 'Failed' : 'Done');
+            }
+            const header = targetCard.querySelector('.tool-call-header');
+            if (header && !header.querySelector('.tool-call-toggle-icon')) {
+              const toggleIcon = document.createElement('span');
+              toggleIcon.className = 'tool-call-toggle-icon';
+              toggleIcon.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+              header.appendChild(toggleIcon);
+            }
+            if (durationMs && durationMs > 0) {
+              let meta = header.querySelector('.tool-call-meta');
+              if (!meta) {
+                meta = document.createElement('span');
+                meta.className = 'tool-call-meta';
+                header.appendChild(meta);
+              }
+              meta.innerHTML = '<span class="codicon codicon-clock" style="font-size:10px"></span>' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
+            }
+            const body = targetCard.querySelector('.tool-call-body');
+            if (body && result) {
+              body.innerHTML = '<div class="tool-card-result"><pre>' + escapeHtml(result.substring(0, 5000)) + '</pre></div><button class="copy-tool-btn" title="Copy result" onclick="copyToolResult(this)" aria-label="Copy tool result"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button>';
+            } else if (body && !result) {
+              body.innerHTML = '<div class="tool-call-body empty">No output</div>';
+            }
+          }
+        }
+      };
+    })();
     let isProcessing = false;
     const streamingEnabled = {streamingEnabled};
     const showThinkingSetting = {showThinking};
@@ -920,9 +1231,12 @@ function toggleHistorySidebar() {
     
     clearBtn.addEventListener('click', function() {
       timeline.innerHTML = '';
-      streamingElement = null;
-      reasoningElement = null;
-      thinkingEl = null;
+      cardLifecycle.streamingElement = null;
+      cardLifecycle.reasoningElement = null;
+      cardLifecycle.thinkingEl = null;
+      cardLifecycle.currentTurnResponseCard = null;
+      cardLifecycle.reasoningRenderedThisTurn = false;
+      cardLifecycle.resetIteration();
       setProcessingState(false);
     });
     
@@ -967,76 +1281,93 @@ function toggleHistorySidebar() {
       vscode.postMessage({ command: 'new_chat' });
     }
     
+    // @anchor:t29-message-dispatcher — Single message dispatcher. Raw `stream-token` payloads from
+    // providers are normalized into command form and routed through the same
+    // switch bus as host commands, so there is one entry point for every card
+    // rendering action; adding new message types cannot silently orphan cards.
     window.addEventListener('message', function(event) {
       const message = event.data;
       // Trace every inbound message so streaming problems are diagnosable from
       // the Webview Developer Tools console without guessing.
       console.log('[agent-tab] msg', (message && (message.command || message.type)) || '?');
-      // Some providers (notably FreeDeepSeek) post raw stream tokens directly to
-      // the webview as { type: 'stream-token', kind: 'reasoning'|'result'|'text', token }
-      // instead of going through AgentTabManager's command-based mapping. Without
-      // this branch those tokens are silently dropped and no reasoning/result
-      // cards appear in streaming mode. Map them onto the same renderers the
-      // command-based path uses.
+
+      // Normalize raw stream-token payloads into command form so both entry
+      // points share one code path.
       if (message && message.type === 'stream-token') {
         if (message.kind === 'reasoning') {
-          appendReasoningCard(message.token);
-          reasoningRenderedThisTurn = true;
+          message = { command: 'reasoning', reasoning: message.token };
         } else if (message.kind === 'result' || message.kind === 'text') {
-          // Do NOT finalize reasoning on every token: finalizeReasoning() clears
-          // the reasoningElement reference, so the next reasoning token would
-          // spawn a duplicate card instead of appending to the open one.
-          appendStreamingText(message.token);
+          message = { command: 'streaming_text', text: message.token };
+        } else {
+          return;
         }
-        return;
       }
-      switch(message.command) {
-        case 'clear_conversation': timeline.innerHTML = ''; streamingElement = null; reasoningElement = null; reasoningRenderedThisTurn = false; currentTurnResponseCard = null; thinkingEl = null; setProcessingState(false); document.getElementById('conversationIndicator').style.display = 'none'; document.getElementById('historyList').innerHTML = ''; document.getElementById('conversationTitle').textContent = 'New Chat'; break;
-        case 'user_message': finalizeReasoning(); reasoningRenderedThisTurn = false; currentTurnResponseCard = null; appendUserMessage(message.content); break;
-        case 'restored_message': appendRestoredMessage(message.content, message.reasoning, message.toolCalls, message.timestamp); break;
-        case 'thinking':
-          // Each "Processing... (step N)" marks a new agent iteration. Finalize
-          // the previous iteration's reasoning and streaming cards so each step
-          // gets its own cards instead of one accumulating card that never closes.
-          if (message.message && message.message.indexOf('Processing... (step') === 0) {
-            finalizeReasoning();
-            if (streamingElement) {
-              finalizeStreamingText(0);
-            }
-            currentTurnResponseCard = null;
-          }
-          showThinkingIndicator(message.message);
+      const command = message && message.command;
+      switch(command) {
+        case 'clear_conversation':
+          timeline.innerHTML = '';
+          cardLifecycle.streamingElement = null;
+          cardLifecycle.reasoningElement = null;
+          cardLifecycle.reasoningRenderedThisTurn = false;
+          cardLifecycle.currentTurnResponseCard = null;
+          cardLifecycle.thinkingEl = null;
+          cardLifecycle.reasoningFinalized = false;
+          cardLifecycle.resetIteration();
+          setProcessingState(false);
+          document.getElementById('conversationIndicator').style.display = 'none';
+          document.getElementById('historyList').innerHTML = '';
+          document.getElementById('conversationTitle').textContent = 'New Chat';
           break;
-        case 'thinking_update': updateThinkingIndicator(message.message); break;
-        case 'thinking_done': hideThinkingIndicator(); break;
+        case 'user_message':
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.reasoningRenderedThisTurn = false;
+          cardLifecycle.reasoningFinalized = false;
+          cardLifecycle.currentTurnResponseCard = null;
+          appendUserMessage(message.content);
+          break;
+        case 'restored_message':
+          cardLifecycle.reasoningFinalized = false;
+          appendRestoredMessage(message.content, message.reasoning, message.toolCalls, message.timestamp);
+          break;
+        case 'thinking':
+          // Each iteration boundary (signaled by the explicit `iteration` field
+          // from the host) finalizes the previous iteration's cards so each step
+          // gets its own reasoning + result cards instead of one accumulating card.
+          if (cardLifecycle.isNewIteration(message.iteration)) {
+            cardLifecycle.finalizeReasoning();
+            cardLifecycle.reasoningFinalized = false;
+            if (cardLifecycle.streamingElement) {
+              cardLifecycle.finalizeStreamingText(0);
+            }
+            cardLifecycle.currentTurnResponseCard = null;
+          }
+          cardLifecycle.showThinkingIndicator(message.message);
+          break;
+        case 'thinking_update':
+          cardLifecycle.updateThinkingIndicator(message.message);
+          break;
+        case 'thinking_done':
+          cardLifecycle.hideThinkingIndicator();
+          break;
         case 'reasoning':
-          // In streaming mode a response card may already be open; keep reasoning cards
-          // in their own element and never let them be dropped. Wrap in try/catch so a
-          // renderer throw is logged instead of silently swallowing the card.
           try {
-            appendReasoningCard(message.reasoning);
-            reasoningRenderedThisTurn = true;
+            cardLifecycle.appendReasoningCard(message.reasoning);
+            cardLifecycle.reasoningRenderedThisTurn = true;
           } catch (e) {
             console.error('[agent-tab] appendReasoningCard failed', e);
           }
           break;
         case 'tool_start':
-          // Keep the reasoning card reference intact — nulling it here caused the
-          // reasoning card to be orphaned and a fresh (empty) card to be created
-          // on the next reasoning chunk while streaming.
-          appendToolCard(message.toolName, message.args);
+          cardLifecycle.appendToolCard(message.toolName, message.args);
           collapseAllToolCardsExceptLast();
           break;
-        case 'tool_complete': updateToolCard(message.toolName, message.result, message.durationMs, !!message.error); collapseAllToolCardsExceptLast(); break;
+        case 'tool_complete':
+          cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error);
+          collapseAllToolCardsExceptLast();
+          break;
         case 'streaming_text':
-          // Do NOT null reasoningElement here: doing so forces a brand new reasoning
-          // card on every interleaved chunk and, combined with appendStreamingText,
-          // can leave reasoning cards detached/duplicated in streaming mode. Finalize
-          // the reference cleanly instead so the card stays in the timeline.
-          // Keep the reasoning card open for interleaved reasoning chunks.
-          // Do not finalize/collapse mid-stream; only the text card is appended.
           try {
-            appendStreamingText(message.text);
+            cardLifecycle.appendStreamingText(message.text);
           } catch (e) {
             console.error('[agent-tab] appendStreamingText failed', e);
           }
@@ -1051,40 +1382,77 @@ function toggleHistorySidebar() {
           // streamed body on the terminal message would append a second card
           // and split the result into two pieces. Skip when the timeline
           // already displays that exact text.
-          if (!message.streamed && !streamingElement && message.content) {
+          if (!message.streamed && !cardLifecycle.streamingElement && message.content) {
             const shown = Array.prototype.slice
               .call(timeline.querySelectorAll('.response-card-body'))
               .map(function (b) { return b.dataset.rawText || ''; })
               .join('');
             const normalized = String(message.content).trim();
             if (!normalized || shown.indexOf(normalized) === -1) {
-              appendStreamingText(message.content);
+              cardLifecycle.appendStreamingText(message.content);
             }
           }
           // Guard against a duplicate/ghost reasoning card: in streaming mode the
           // reasoning was already rendered by the 'reasoning' handler.
-          if (message.reasoning && !reasoningRenderedThisTurn) {
-            appendReasoningCard(message.reasoning);
+          if (message.reasoning && !cardLifecycle.reasoningRenderedThisTurn) {
+            cardLifecycle.appendReasoningCard(message.reasoning);
           }
-          finalizeReasoning();
-          collapseLastReasoningCard();
-          finalizeStreamingText(message.durationMs);
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.collapseLastReasoningCard();
+          cardLifecycle.finalizeStreamingText(message.durationMs);
           setProcessingState(false);
           break;
-        case 'context_meter_update': updateTokenMeter(message.summary); break;
+        case 'context_meter_update':
+          updateTokenMeter(message.summary);
+          break;
         // Terminal/aborted turns: finalizeReasoning() now only clears the
         // reference, so collapse the reasoning card explicitly here — otherwise
         // in-flight reasoning stays expanded after the turn ends.
-        case 'error': appendErrorMessage(message.error); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
-        case 'stopped': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); appendStoppedMessage(); break;
-        case 'processing_done': hideThinkingIndicator(); finalizeReasoning(); collapseLastReasoningCard(); setProcessingState(false); break;
-        case 'provider_changed': providerSelect.value = message.provider; reasoningToggle.checked = message.thinkingEnabled || false; searchToggle.checked = message.searchEnabled || false; populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities); vscode.postMessage({ command: 'fetch_models' }); break;
-        case 'model_changed': modelSelect.value = message.model; break;
-        case 'thinking_changed': reasoningToggle.checked = message.enabled; reasoningEffortGroup.style.display = message.enabled ? '' : 'none'; break;
-        case 'search_changed': searchToggle.checked = message.enabled; break;
-        case 'reasoning_effort_changed': reasoningEffort.value = message.effort; break;
-        case 'vision_changed': visionToggle.checked = message.enabled; break;
-        case 'models_list': populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities); break;
+        case 'error':
+          appendErrorMessage(message.error);
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.collapseLastReasoningCard();
+          setProcessingState(false);
+          break;
+        case 'stopped':
+          cardLifecycle.hideThinkingIndicator();
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.collapseLastReasoningCard();
+          setProcessingState(false);
+          appendStoppedMessage();
+          break;
+        case 'processing_done':
+          cardLifecycle.hideThinkingIndicator();
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.collapseLastReasoningCard();
+          setProcessingState(false);
+          break;
+        case 'provider_changed':
+          providerSelect.value = message.provider;
+          reasoningToggle.checked = message.thinkingEnabled || false;
+          searchToggle.checked = message.searchEnabled || false;
+          populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities);
+          vscode.postMessage({ command: 'fetch_models' });
+          break;
+        case 'model_changed':
+          modelSelect.value = message.model;
+          break;
+        case 'thinking_changed':
+          reasoningToggle.checked = message.enabled;
+          reasoningEffortGroup.style.display = message.enabled ? '' : 'none';
+          break;
+        case 'search_changed':
+          searchToggle.checked = message.enabled;
+          break;
+        case 'reasoning_effort_changed':
+          reasoningEffort.value = message.effort;
+          break;
+        case 'vision_changed':
+          visionToggle.checked = message.enabled;
+          break;
+        case 'models_list':
+          populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities);
+          break;
         case 'context_title':
           const titleEl = document.getElementById('conversationTitle');
           const titleItem = document.getElementById('conversationTitleItem');
@@ -1094,18 +1462,17 @@ function toggleHistorySidebar() {
           }
           break;
         case 'history_list':
-        // Cache latest data so select-mode toggles can re-render without a round-trip.
-        lastHistoryConversations = message.conversations || [];
-        lastHistoryGroups = message.groups || [];
-        // Clear selection on every refresh so stale ids never linger.
-        selectedConvIds.clear();
-        renderHistoryList(message.conversations, message.groups);
-        updateBulkToolbar();
-        break;
+          // Cache latest data so select-mode toggles can re-render without a round-trip.
+          lastHistoryConversations = message.conversations || [];
+          lastHistoryGroups = message.groups || [];
+          // Clear selection on every refresh so stale ids never linger.
+          selectedConvIds.clear();
+          renderHistoryList(message.conversations, message.groups);
+          updateBulkToolbar();
+          break;
         case 'conversation_resumed':
           document.getElementById('conversationIndicator').style.display = 'block';
           document.getElementById('conversationId').textContent = message.conversationId.substring(0, 8) + '...';
-          // Update conversation title in header
           const resumedTitleEl = document.getElementById('conversationTitle');
           const resumedTitleItem = document.getElementById('conversationTitleItem');
           if (resumedTitleEl && resumedTitleItem && message.contextTitle) {
@@ -1115,7 +1482,9 @@ function toggleHistorySidebar() {
           showToast('Conversation resumed');
           toggleHistorySidebar();
           break;
-        case 'conversation_deleted': showToast('Conversation deleted'); break;
+        case 'conversation_deleted':
+          showToast('Conversation deleted');
+          break;
         case 'proxy_dashboard':
           if (!proxyDashboardInitialized && message.status) {
             document.getElementById('proxyStatus').classList.add('visible');
@@ -1235,94 +1604,6 @@ function toggleHistorySidebar() {
       timeline.appendChild(div);
     }
 
-    function appendReasoningCard(reasoning) {
-      const chunkIn = String(reasoning == null ? '' : reasoning);
-      if (reasoningElement) {
-        const existingEl = reasoningElement.querySelector('.reasoning-card-content');
-        if (existingEl) {
-          const prev = existingEl.dataset.rawText || '';
-          let next;
-          if (!prev) next = chunkIn;
-          else if (chunkIn === prev) next = prev;
-          else if (chunkIn.indexOf(prev) === 0) next = chunkIn;
-          else if (prev.indexOf(chunkIn) === prev.length - chunkIn.length) next = prev;
-          // Streaming reasoning deltas are append-only fragments of ONE trace.
-          // Inserting a separator here split the card into one word per line
-          // ("The\n user\n asks\n about...") because the API streams
-          // word-sized deltas. Concatenate instead.
-          else next = prev + chunkIn;
-          existingEl.dataset.rawText = next;
-          existingEl.textContent = next;
-          scrollToBottom();
-          return;
-        }
-      }
-      const card = document.createElement('div');
-      card.className = 'reasoning-card';
-      card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-chevron" aria-hidden="true">▾</span></div>' +
-        '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
-      // Collapsible card: the header toggles the body. Starts expanded while
-      // reasoning streams, then finalizeReasoning() auto-collapses it so long
-      // chains of thought don't push the result card out of view.
-      const headerEl = card.querySelector('.reasoning-card-header');
-      if (headerEl) {
-        headerEl.setAttribute('role', 'button');
-        headerEl.setAttribute('tabindex', '0');
-        headerEl.setAttribute('aria-expanded', 'true');
-        headerEl.title = 'Toggle reasoning';
-        const toggle = () => {
-          const collapsed = card.classList.toggle('collapsed');
-          headerEl.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        };
-        headerEl.addEventListener('click', toggle);
-        headerEl.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
-        });
-      }
-      reasoningElement = card;
-      const firstContent = card.querySelector('.reasoning-card-content');
-      if (firstContent) firstContent.dataset.rawText = chunkIn;
-      // Insert the reasoning card *above* the current turn's response/result
-      // card. streamingElement is nulled by finalizeStreamingText(), so fall
-      // back to the last finalized response card in the timeline. Late
-      // reasoning chunks (emitted after the final text) must never render
-      // below the result card.
-      // Anchor the reasoning card above THIS turn's response card. Never fall
-      // back to the last .response-card in the whole timeline: at the start of a
-      // turn that is the PREVIOUS turn's card, which made new reasoning render
-      // inside an old turn (the "reasoning shown once per session" bug).
-      let anchor = streamingElement;
-      if (!anchor || !timeline.contains(anchor)) {
-        anchor = currentTurnResponseCard;
-      }
-      if (anchor && timeline.contains(anchor)) {
-        timeline.insertBefore(card, anchor);
-      } else {
-        timeline.appendChild(card);
-      }
-      scrollToBottom();
-    }
-
-    function finalizeReasoning() {
-      // Clear the reference only — do NOT collapse here. finalizeReasoning() is
-      // called on every streaming_text chunk (L584) and from the stream-token
-      // branch; collapsing on each call hid the reasoning card mid-stream
-      // ("reasoning card not showing"). Collapsing now happens explicitly at
-      // true turn end via collapseLastReasoningCard().
-      reasoningElement = null;
-    }
-
-    // Collapse the most recent reasoning card. Called only at true turn end so
-    // the collapsible feature still works without hiding in-flight reasoning.
-    function collapseLastReasoningCard() {
-      const cards = timeline.querySelectorAll('.reasoning-card');
-      if (!cards.length) return;
-      const card = cards[cards.length - 1];
-      card.classList.add('collapsed');
-      const h = card.querySelector('.reasoning-card-header');
-      if (h) h.setAttribute('aria-expanded', 'false');
-    }
-    
     /**
      * Unified tool card HTML - used for BOTH new chat and resumed chat
      * Simple format: |category icon| tool name | collapse/expand |
@@ -1415,9 +1696,9 @@ function toggleHistorySidebar() {
       // path: reasoning card first, then tool cards, then the result card.
       if (reasoning) {
         try {
-          appendReasoningCard(reasoning);
-          finalizeReasoning();
-          collapseLastReasoningCard();
+          cardLifecycle.appendReasoningCard(reasoning);
+          cardLifecycle.finalizeReasoning();
+          cardLifecycle.collapseLastReasoningCard();
         } catch (e) {
           console.error('[agent-tab] restore reasoning failed', e);
         }
@@ -1445,68 +1726,6 @@ function toggleHistorySidebar() {
       }
     }
     
-    function showThinkingIndicator(message) {
-      if (!showThinkingSetting) return;
-      if (thinkingEl) thinkingEl.remove();
-      thinkingEl = document.createElement('div');
-      thinkingEl.className = 'thinking-indicator';
-      thinkingEl.innerHTML = '<span class="codicon codicon-loading"></span><span>' + message + '</span>';
-      timeline.appendChild(thinkingEl);
-      setProcessingState(true);
-    }
-    
-    function updateThinkingIndicator(message) {
-      if (thinkingEl) thinkingEl.remove();
-      thinkingEl = document.createElement('div');
-      thinkingEl.className = 'thinking-indicator';
-      thinkingEl.innerHTML = '<span class="codicon codicon-loading"></span><span>' + message + '</span>';
-      timeline.appendChild(thinkingEl);
-    }
-    
-    function hideThinkingIndicator() {
-      if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
-    }
-    
-    function appendToolCard(toolName, args, durationMs) {
-      // Finalize (do NOT drop) the currently open streaming response card so its
-      // already-streamed text stays visible above the tool card.
-      if (streamingElement) {
-        try { finalizeStreamingText(0); } catch (e) {}
-        streamingElement = null;
-      }
-      if (reasoningElement) {
-        finalizeReasoning();
-      }
-      // @task:T23 — a tool call ends the step. Reasoning for the NEXT step must
-      // not be anchored above this step's result card (streamingElement is gone
-      // and the anchor would be a card that belongs to the previous step).
-      currentTurnResponseCard = null;
-      if (toolName === 'web_search') {
-        const q = (args && args.query) || '';
-        const sc = document.createElement('div');
-        sc.className = 'search-card running';
-        sc.dataset.toolName = 'web_search';
-        sc.innerHTML = '<div class="search-card-header">&#128269; <span class="search-card-query">' + escapeHtml(q) + '</span> <span class="search-card-status">&#9203;</span></div><ul class="search-card-results" style="list-style:none;margin:0;padding:0;"></ul>';
-        timeline.appendChild(sc);
-        return;
-      }
-      const card = document.createElement('div');
-      card.innerHTML = createToolCardHTML(toolName, args, null, durationMs || 0, false, null);
-      const cardEl = card.firstElementChild;
-      cardEl.classList.remove('done', 'collapsed');
-      cardEl.classList.add('running');
-      cardEl.dataset.toolName = toolName;
-      const statusSpan = cardEl.querySelector('.tool-call-status-badge');
-      if (statusSpan) {
-        statusSpan.className = 'tool-call-status-badge running';
-        statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--vscode-progressBar-background);animation:pulse 1.5s infinite"></span>Running';
-      }
-      const toggleIcon = cardEl.querySelector('.tool-call-toggle-icon');
-      if (toggleIcon) toggleIcon.remove();
-      timeline.appendChild(cardEl);
-      scrollToBottom();
-    }
-
     function openFileInEditor(filePath) {
       vscode.postMessage({ command: 'open_file', filePath: filePath, viewColumn: 'active' });
     }
@@ -1515,150 +1734,11 @@ function toggleHistorySidebar() {
       vscode.postMessage({ command: 'open_file', filePath: filePath, viewColumn: 'beside' });
     }
 
-    function updateToolCard(toolName, result, durationMs, isError) {
-      if (toolName === 'web_search') {
-        const scs = timeline.querySelectorAll('.search-card.running');
-        const target = scs.length ? scs[scs.length - 1] : null;
-        if (target) {
-          target.classList.remove('running');
-          target.classList.add(isError ? 'error' : 'done');
-          // The result channel has two shapes: a JSON array/`{sources}` list
-          // (synthetic cards) and the tool's plain-text result. A text result
-          // is NEVER citations — `NO_RESULTS: …` means "no backend", not
-          // "searched and found nothing", so the two must not render alike.
-          // Mirrors `src/agent/SearchCardResult.ts` (`@anchor:search-card-result`).
-          let sources = [];
-          let raw = null;
-          if (typeof result === 'string') {
-            const t = result.trim();
-            raw = t;
-            if (t.charAt(0) === '[' || t.charAt(0) === '{') {
-              try {
-                const parsed = JSON.parse(t);
-                sources = Array.isArray(parsed) ? parsed : (parsed && parsed.sources) || [];
-              } catch (e) { sources = []; }
-            }
-          } else if (Array.isArray(result)) {
-            sources = result;
-          } else if (result && Array.isArray(result.sources)) {
-            sources = result.sources;
-          }
-          if (!Array.isArray(sources)) sources = [];
-          // "Searched, found nothing" vs "search not available" vs "results".
-          const outcome = sources.length > 0
-            ? 'sources'
-            : (raw && raw.slice(0, 10).toUpperCase() === 'NO_RESULTS' ? 'unavailable' : 'empty');
-          const ul = target.querySelector('.search-card-results');
-          if (ul) {
-            ul.innerHTML = outcome === 'sources'
-              ? sources.map(function(s) {
-                  return '<li style="margin:4px 0;"><a href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
-                    + (s.snippet ? '<div class="search-card-snippet">' + escapeHtml(s.snippet) + '</div>' : '') + '</li>';
-                }).join('')
-              : (outcome === 'unavailable'
-                  ? '<li style="opacity:.7;font-style:italic;">Web search is not available for this provider.</li>'
-                  : '<li class="search-card-empty">No sources returned</li>');
-          }
-          const st = target.querySelector('.search-card-status');
-          if (st) st.textContent = outcome === 'unavailable' ? '\u2014' : '\u2713';
-        }
-        return;
-      }
-      const cards = timeline.querySelectorAll('.tool-call-card.running');
-      let targetCard = null;
-      for (let i = cards.length - 1; i >= 0; i--) {
-        if (cards[i].dataset.toolName === toolName) {
-          targetCard = cards[i];
-          break;
-        }
-      }
-      if (targetCard) {
-        targetCard.classList.remove('running');
-        targetCard.classList.add(isError ? 'error' : 'done', 'collapsed');
-        const statusSpan = targetCard.querySelector('.tool-call-status-badge');
-        if (statusSpan) {
-          statusSpan.className = 'tool-call-status-badge ' + (isError ? 'error' : 'done');
-          statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:' + (isError ? 'var(--vscode-errorForeground)' : 'var(--vscode-terminal-successBackground)') + '"></span>' + (isError ? 'Failed' : 'Done');
-        }
-        const header = targetCard.querySelector('.tool-call-header');
-        if (header && !header.querySelector('.tool-call-toggle-icon')) {
-          const toggleIcon = document.createElement('span');
-          toggleIcon.className = 'tool-call-toggle-icon';
-          toggleIcon.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
-          header.appendChild(toggleIcon);
-        }
-        // Update/add duration meta
-        if (durationMs && durationMs > 0) {
-          let meta = header.querySelector('.tool-call-meta');
-          if (!meta) {
-            meta = document.createElement('span');
-            meta.className = 'tool-call-meta';
-            header.appendChild(meta);
-          }
-          meta.innerHTML = '<span class="codicon codicon-clock" style="font-size:10px"></span>' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
-        }
-        const body = targetCard.querySelector('.tool-call-body');
-        if (body && result) {
-          body.innerHTML = '<div class="tool-card-result"><pre>' + escapeHtml(result.substring(0, 5000)) + '</pre></div><button class="copy-tool-btn" title="Copy result" onclick="copyToolResult(this)" aria-label="Copy tool result"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button>';
-        } else if (body && !result) {
-          body.innerHTML = '<div class="tool-call-body empty">No output</div>';
-        }
-      }
-    }
-    
     function stripToolCallJson(text) {
       return String(text == null ? '' : text)
         .replace(/tool_calls:\s*\[[\s\S]*?\](?=\n|$|tool_call|tool_calls|$)/g, '')
         .replace(/tool_call:\s*\{[\s\S]*?\}(?=\n|$|tool_call:)/g, '')
         .replace(/^tool_calls:\s*/gmi, '');
-    }
-
-    function appendStreamingText(text) {
-      text = stripToolCallJson(text);
-      if (!streamingElement) {
-        streamingElement = document.createElement('div');
-        streamingElement.className = 'response-card streaming';
-        streamingElement.innerHTML = '<div class="response-card-header"><span class="response-card-status streaming">&#9203; Streaming</span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
-        timeline.appendChild(streamingElement);
-        // Remember this turn's response card so late reasoning can anchor above it.
-        currentTurnResponseCard = streamingElement;
-        scrollToBottom();
-      }
-      const body = streamingElement.querySelector('.response-card-body');
-      if (body) {
-        // Accumulate raw text; render markdown on finalize
-        body.dataset.rawText = (body.dataset.rawText || '') + text;
-        body.textContent += text;
-        scrollToBottom();
-      }
-    }
-    
-    function finalizeStreamingText(durationMs) {
-      hideThinkingIndicator();
-      let targetElement = streamingElement;
-      if (!targetElement) {
-        const responseCards = timeline.querySelectorAll('.response-card');
-        if (responseCards.length > 0) targetElement = responseCards[responseCards.length - 1];
-      }
-      if (targetElement) {
-        targetElement.className = 'response-card done';
-        const body = targetElement.querySelector('.response-card-body');
-        if (body && body.dataset.rawText) {
-          body.innerHTML = renderMarkdown(body.dataset.rawText);
-        }
-        // Header status -> done
-        const status = targetElement.querySelector('.response-card-status');
-        if (status) {
-          status.className = 'response-card-status done';
-          status.textContent = '\u2713 Done';
-        }
-        // Footer meta: duration
-        const meta = targetElement.querySelector('.response-card-meta');
-        if (meta && durationMs) {
-          meta.textContent = (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
-        }
-      }
-      streamingElement = null;
     }
 
     function updateTokenMeter(summary) {

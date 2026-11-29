@@ -119,7 +119,6 @@
     .btn-icon svg.agent-icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
     .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
-    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;padding-left:44px;padding-right:44px;}
     .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
     /* ===== TOOL CARDS (refined) ===== */
@@ -293,18 +292,15 @@
     .diff-text{flex:1}
     .diff-file-header{padding:4px 8px;font-weight:600;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-panel-border)}
 
-    /* ===== ATTACHED STATE SIDEBAR (left) ===== */
-    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:300px;max-width:300px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow-y:auto;}
-    .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block}
-    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:visible;}
-    .state-point{position:absolute;left:1px;width:14px;height:14px;border-radius:50%;border:2px solid var(--vscode-sideBar-background);cursor:pointer;transition:all 0.15s ease;z-index:2}
-    .state-point:hover{transform:scale(1.5);z-index:3;border-color:var(--vscode-focusBorder)}
-    .state-point.current::after{content:'';position:absolute;top:50%;left:50%;width:7px;height:7px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);border:1px solid var(--vscode-focusBorder)}
+    /* ===== COLLAPSABLE STATE DRAWER (left) ===== */
+    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:0;max-width:300px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:150;overflow:hidden;transition:width 0.2s ease;}
+    .state-sidebar.open{width:300px;}
+    .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block;cursor:pointer}
     .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:block}
     .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
     .state-meta-key{text-transform:uppercase;letter-spacing:0.2px;font-size:0.62em}
     .state-meta-value{font-weight:600;color:var(--vscode-foreground);font-family:var(--vscode-editor-font-family);font-size:0.72em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .state-points-list{padding:6px 10px;border-top:1px solid var(--vscode-widget-border);display:block}
+    .state-points-list{padding:6px 10px;border-top:1px solid var(--vscode-widget-border);overflow-y:auto;flex:1;display:block}
     .state-point-row{display:flex;align-items:center;gap:8px;padding:4px 6px;cursor:pointer;border-radius:4px;font-size:0.72em}
     .state-point-row:hover{background:var(--vscode-list-hoverBackground)}
     .state-point-row.selected{background:var(--vscode-list-activeSelectionBackground)}
@@ -312,14 +308,11 @@
     .state-point-label{flex:1;min-width:0;overflow:hidden}
     .state-point-time{font-size:0.62em;color:var(--vscode-descriptionForeground);white-space:nowrap}
 
-    /* ===== ATTACHED TIMELINE SIDEBAR (right) ===== */
-    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:300px;max-width:300px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow-y:auto;}
-    .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block}
-    .timeline-dashes{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0;overflow:hidden}
-    .timeline-dash{width:10px;height:14px;border-radius:3px;margin:2px 0;cursor:pointer;transition:all 0.15s ease;border:1px solid var(--vscode-widget-border);background:var(--vscode-editor-background)}
-    .timeline-dash:hover{transform:scale(1.6);z-index:2;border-color:var(--vscode-focusBorder)}
-    .timeline-dash.selected{box-shadow:0 0 0 2px var(--vscode-focusBorder)}
-    .timeline-list{padding:6px 10px;overflow-y:auto;display:block}
+    /* ===== COLLAPSABLE TIMELINE DRAWER (right) ===== */
+    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:0;max-width:300px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:150;overflow:hidden;transition:width 0.2s ease;}
+    .timeline-sidebar.open{width:300px;}
+    .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block;cursor:pointer}
+    .timeline-list{padding:6px 10px;overflow-y:auto;flex:1;display:block}
     .tl-entry{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;border-radius:4px;font-size:0.72em}
     .tl-entry:hover{background:var(--vscode-list-hoverBackground)}
     .tl-entry.selected{background:var(--vscode-list-activeSelectionBackground)}
@@ -328,8 +321,6 @@
     .tl-type{font-size:0.62em;font-weight:700;text-transform:uppercase;letter-spacing:0.2px;color:var(--vscode-descriptionForeground)}
     .tl-preview{font-size:0.72em;color:var(--vscode-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .tl-time{font-size:0.62em;color:var(--vscode-descriptionForeground);margin-top:1px}
-
-    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;margin-left:310px;margin-right:310px}
 
     /* State colors */
     .s-idle{background:#888}
@@ -424,10 +415,9 @@
   </div>
   
   <div class="center-panel">
-    <!-- Attached state sidebar (left): colored vertical line with state-change points -->
+    <!-- Collapsable state drawer (left) -->
     <div class="state-sidebar" id="stateSidebar">
-      <div class="state-sidebar-header"><span>State</span><span id="stateCurrentLabel">—</span></div>
-      <div class="state-line" id="stateLine"></div>
+      <div class="state-sidebar-header" onclick="toggleSidebar('state')"><span>State</span><span id="stateCurrentLabel">—</span></div>
       <div class="state-meta" id="stateMeta"></div>
       <div class="state-points-list" id="statePointsList"></div>
     </div>
@@ -442,10 +432,9 @@
       </div>
     </div>
 
-    <!-- Attached timeline sidebar (right): one dash per message, links to discussion -->
+    <!-- Collapsable timeline drawer (right) -->
     <div class="timeline-sidebar" id="timelineSidebar">
-      <div class="timeline-sidebar-header"><span>Timeline</span></div>
-      <div class="timeline-dashes" id="timelineDashes"></div>
+      <div class="timeline-sidebar-header" onclick="toggleSidebar('timeline')"><span>Timeline</span></div>
       <div class="timeline-list" id="timelineList"></div>
     </div>
   </div>
@@ -1856,16 +1845,17 @@ function toggleHistorySidebar() {
       } else if (discussion) {
         discussion.scrollTop = discussion.scrollHeight;
       }
-      expandSidebar('state');
+      toggleSidebar('state', true);
     }
 
-    function expandSidebar(which) {
+    function toggleSidebar(which, forceOpen) {
       var el = document.getElementById(which === 'state' ? 'stateSidebar' : 'timelineSidebar');
-      if (el) el.classList.add('expanded');
-    }
-    function collapseSidebar(which) {
-      var el = document.getElementById(which === 'state' ? 'stateSidebar' : 'timelineSidebar');
-      if (el) el.classList.remove('expanded');
+      if (!el) return;
+      var open = forceOpen !== undefined ? forceOpen : !el.classList.contains('open');
+      el.classList.toggle('open', open);
+      // Close the other drawer when one opens
+      var other = which === 'state' ? document.getElementById('timelineSidebar') : document.getElementById('stateSidebar');
+      if (other && open) other.classList.remove('open');
     }
 
     // ===== TIMELINE VISUALIZATION (attached right sidebar) =====
@@ -1881,22 +1871,12 @@ function toggleHistorySidebar() {
     var __tlSelectedId = null;
 
     function addTimelineEntry(type, preview, timestamp, meta, discussionEl) {
-      var strip = document.getElementById('timelineDashes');
-      if (!strip) return;
       var idx = __tlEntries.length;
-      var st = currentState || 'IDLE';
-      var dot = document.createElement('div');
-      dot.className = 'timeline-dash s-' + st.toLowerCase();
-      dot.title = TL_TYPE_LABEL[type] || 'Event';
-      dot.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
-      strip.appendChild(dot);
-
       var list = document.getElementById('timelineList');
       var timeStr = timestamp ? new Date(timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
       var row = document.createElement('div');
       row.className = 'tl-entry';
       row.innerHTML =
-        '<div class="tl-dash2 s-' + st.toLowerCase() + '"></div>' +
         '<div class="tl-info">' +
         '<div class="tl-type">' + (TL_TYPE_LABEL[type] || 'Event') + (meta ? ' • ' + escapeHtml(meta) : '') + '</div>' +
         '<div class="tl-preview">' + escapeHtml(preview || '') + '</div>' +
@@ -1905,22 +1885,14 @@ function toggleHistorySidebar() {
       row.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
       if (list) list.appendChild(row);
 
-      var entry = { id: idx, type: type, preview: preview, timestamp: timestamp, meta: meta, dot: dot, row: row, discussionEl: discussionEl || document.getElementById('timeline')?.lastElementChild || null };
+      var entry = { id: idx, type: type, preview: preview, timestamp: timestamp, meta: meta, row: row, discussionEl: discussionEl || document.getElementById('timeline')?.lastElementChild || null };
       __tlEntries.push(entry);
-      strip.scrollTop = strip.scrollHeight;
     }
 
     function jumpToTimeline(index) {
       if (index < 0 || index >= __tlEntries.length) return;
       var entry = __tlEntries[index];
       __tlSelectedId = index;
-      // Highlight dash
-      var strip = document.getElementById('timelineDashes');
-      if (strip) {
-        Array.prototype.forEach.call(strip.children, function(c, i) {
-          c.classList.toggle('selected', i === index);
-        });
-      }
       // Highlight row
       var list = document.getElementById('timelineList');
       if (list) {
@@ -1934,7 +1906,7 @@ function toggleHistorySidebar() {
       } else if (discussion) {
         discussion.scrollTop = discussion.scrollHeight;
       }
-      expandSidebar('timeline');
+      toggleSidebar('timeline', true);
     }
 
     /**

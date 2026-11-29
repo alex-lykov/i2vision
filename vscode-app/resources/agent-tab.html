@@ -914,6 +914,12 @@
               break;
             }
           }
+          // Fallback: if no card matches by toolName, use the most recent running card.
+          // Handles any transient toolName mismatch between start/complete messages.
+          if (!targetCard && cards.length) {
+            targetCard = cards[cards.length - 1];
+            console.warn('[agent-tab] updateToolCard: no exact toolName match for', toolName, '— using last running card instead');
+          }
           if (targetCard) {
             targetCard.classList.remove('running');
             targetCard.classList.add(isError ? 'error' : 'done', 'collapsed');

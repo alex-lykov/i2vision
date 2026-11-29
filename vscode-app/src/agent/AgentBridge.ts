@@ -1787,6 +1787,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
       let responseText = '';
       let streamingToolCalls: LLMToolCall[] = [];
+      // @task:T23 — Tool call IDs already started via `tool_call_started` during
+      // streaming (bare JSON/YAML detection). Prevents duplicate `tool_start`
+      // cards when the same calls are re-emitted at EXECUTE time (line 3053).
+      let startedToolCallIds = new Set<string>();
       let textBuffer: string[] = [];
       let textAlreadyStreamed = false;
       // @task:T23 — true once this iteration forwarded at least one non-terminal
@@ -1794,6 +1798,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // append the whole answer a second time.
       let textDeltasForwarded = false;
       let toolCallDetected = false;
+      // @task:T23 — When the provider supports native tool calls, text-format
+      // detection (bare JSON, YAML call_list, tool_call:) is unnecessary and
+      // causes duplicate `tool_call_started` cards (one from text detection,
+      // one from native call execution). Skip it.
+      let skipTextFormatDetection = Boolean(this.llmAdapter.providerCapabilities?.nativeToolCalls);
       let streamBuffer = '';
       // Reasoning produced by THIS iteration, kept so it can be attached to the
       // assistant history message (DeepSeek requires the round-trip when tools
@@ -1960,7 +1969,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 // `{"name"` alone and let brace-balancing find complete objects.
                 const looksLikeToolJsonStart = /{\s*"name"\s*:/i.test(streamBuffer);
                 const hasToolJsonPatterns = looksLikeToolJsonStart || streamBuffer.includes('"arguments"');
-                if (hasToolJsonPatterns) {
+                if (!skipTextFormatDetection && hasToolJsonPatterns) {
                   const bare = this.extractBareToolCallsFromStreamBuffer(streamBuffer);
                   if (bare) {
                     toolCallDetected = true;
@@ -1970,6 +1979,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                     }
                     for (const tc of bare.toolCalls) {
                       streamingToolCalls.push(tc);
+                      startedToolCallIds.add(tc.id);
                       yield { type: 'tool_call_started', toolName: tc.name, args: tc.arguments, timestamp: Date.now() } as AgentChunk;
                     }
                     streamBuffer = bare.remaining;
@@ -1989,7 +1999,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 // Detect YAML `call_list:` text-format tool calls so they never
                 // leak into streaming cards. Hold back text until complete
                 // entries (name + at least one argument) resolve.
-                if (!toolCallDetected && !hasToolJsonPatterns && streamBuffer.includes('call_list')) {
+                if (!skipTextFormatDetection && !toolCallDetected && !hasToolJsonPatterns && streamBuffer.includes('call_list')) {
                   const yaml = this.extractYamlToolCallsFromStreamBuffer(streamBuffer);
                   if (yaml) {
                     toolCallDetected = true;
@@ -1999,6 +2009,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                     }
                     for (const tc of yaml.toolCalls) {
                       streamingToolCalls.push(tc);
+                      startedToolCallIds.add(tc.id);
                       yield { type: 'tool_call_started', toolName: tc.name, args: tc.arguments, timestamp: Date.now() } as AgentChunk;
                     }
                     streamBuffer = yaml.remaining;
@@ -2015,7 +2026,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 }
                 // Detect both `tool_call:` (singular object) and `tool_calls:` (plural array)
                 // prompt-channel formats so the JSON is not forwarded as text.
-                if (!toolCallDetected && !hasToolJsonPatterns) {
+                if (!skipTextFormatDetection && !toolCallDetected && !hasToolJsonPatterns) {
                   const toolCallIdx = streamBuffer.indexOf('tool_call:');
                   const toolCallsIdx = streamBuffer.indexOf('tool_calls:');
                   let triggerIdx = -1;
@@ -3050,16 +3061,18 @@ Do NOT call ${loopTool} again with similar arguments.`;
         const startTime = Date.now();
         
         if (options.streaming) {
-          yield { type: 'tool_call_started', toolName: toolCall.name, args: toolCall.arguments, timestamp: Date.now() };
-          
-          // Emit state change for monitoring
-          yield { 
-            type: 'state_change', 
-            from: this.stateMachine.state, 
-            to: AgentState.EXECUTE, 
-            event: AgentEvent.TOOL_CALLS_RECEIVED,
-            timestamp: Date.now() 
-          };
+          if (!startedToolCallIds.has(toolCall.id)) {
+            yield { type: 'tool_call_started', toolName: toolCall.name, args: toolCall.arguments, timestamp: Date.now() };
+            
+            // Emit state change for monitoring
+            yield { 
+              type: 'state_change', 
+              from: this.stateMachine.state, 
+              to: AgentState.EXECUTE, 
+              event: AgentEvent.TOOL_CALLS_RECEIVED,
+              timestamp: Date.now() 
+            };
+          }
         }
 
         const toolCallObj: ToolCall = { toolName: toolCall.name, args: toolCall.arguments, toolCallId: toolCall.id };

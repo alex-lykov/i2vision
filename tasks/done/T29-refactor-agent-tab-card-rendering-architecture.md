@@ -11,7 +11,7 @@ docs:
 tags:
   - "@task:T29"
 created: 2026-11-28
-commits: ["pending"]
+commits: ["306f989"]
 ---
 
 ## Goal

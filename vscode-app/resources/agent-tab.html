@@ -298,10 +298,10 @@
     .state-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
     .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
     .state-sidebar.expanded .state-sidebar-header{display:block}
-    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:hidden;}
-    .state-segment{position:absolute;left:2px;right:0;cursor:pointer;transition:opacity 0.15s ease;border-left:2px solid var(--vscode-sideBar-background);z-index:2}
-    .state-segment:hover{opacity:0.85;z-index:3;border-left-color:var(--vscode-focusBorder)}
-    .state-segment.current{box-shadow:inset 0 0 0 2px var(--vscode-focusBorder)}
+    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:visible;}
+    .state-point{position:absolute;left:1px;width:14px;height:14px;border-radius:50%;border:2px solid var(--vscode-sideBar-background);cursor:pointer;transition:all 0.15s ease;z-index:2}
+    .state-point:hover{transform:scale(1.5);z-index:3;border-color:var(--vscode-focusBorder)}
+    .state-point.current::after{content:'';position:absolute;top:50%;left:50%;width:7px;height:7px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);border:1px solid var(--vscode-focusBorder)}
     .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:none}
     .state-sidebar.expanded .state-meta{display:block}
     .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
@@ -1809,25 +1809,16 @@ function toggleHistorySidebar() {
       line.innerHTML = '';
       var n = __statePoints.length;
       if (n === 0) return;
-      // Continuous colored graph: each segment between state change points
-      // is filled with that state's color, top to bottom in chronological order.
+      // Dots on the vertical line at each state change point
       for (var i = 0; i < n; i++) {
         var p = __statePoints[i];
-        var seg = document.createElement('div');
-        seg.className = 'state-segment ' + (STATE_DOT_CLASS[p.state] || 's-idle');
-        var top = (n === 1 ? 0 : (i / (n - 1) * 100) + '%');
-        var height;
-        if (i === n - 1) {
-          height = (100 - (n === 1 ? 0 : (i / (n - 1) * 100))) + '%';
-        } else {
-          height = (((i + 1) / (n - 1) - i / (n - 1)) * 100) + '%';
-        }
-        seg.style.top = top;
-        seg.style.height = height;
-        seg.title = STATE_LABELS[p.state] || p.state + ' (iter ' + p.iteration + ')';
-        if (i === __currentStatePoint) seg.classList.add('current');
-        seg.onclick = (function(index) { return function() { jumpToState(index); }; })(i);
-        line.appendChild(seg);
+        var pt = document.createElement('div');
+        pt.className = 'state-point ' + (STATE_DOT_CLASS[p.state] || 's-idle');
+        pt.title = STATE_LABELS[p.state] || p.state;
+        pt.style.top = (n === 1 ? '50%' : (i / (n - 1) * 100) + '%');
+        if (i === __currentStatePoint) pt.classList.add('current');
+        pt.onclick = (function(index) { return function() { jumpToState(index); }; })(i);
+        line.appendChild(pt);
       }
     }
 

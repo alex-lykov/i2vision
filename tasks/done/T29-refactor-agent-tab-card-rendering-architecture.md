@@ -60,15 +60,14 @@ Make the agent-tab.html card-rendering logic architecturally resilient instead o
 - `vscode-app/changelog.md` — added Fixed bullet under `## [Unreleased]`.
 - Verified: `tsc --noEmit` exits 0; `sync:check` ok.
 
-### [2026-11-29] — Architectural fix: bare/truncated tool names bypass detection entirely
-- User reported `list_dir` (truncated tool name, no `{"name"` prefix) looping infinitely as streaming text — root cause of "fixing one, breaking other".
-- Architectural fault: `AgentBridge.executeAgentLoop()` conflates flow control with UI rendering — tool-call detection is fragmented across streaming-time (JSON only) and post-stream phases, and loop detection only sees successfully-parsed tool calls. Bare/truncated tool names passed through as text, never reached `_toolCallHistory`, so loop detection never fired.
+### [2026-11-29] — Fix: bare/truncated tool names caused empty-arg tool-call error loop
+- User reported `list_directory` failing with `The "path" argument must be of type string. Received undefined` on every call after the first, error-looping to HARD STOP after 4 failures.
+- Root cause: the earlier bare/truncated tool-name detection (`extractBareToolNamesFromStreamBuffer`, `_knownToolNames` from ToolRegistry) matched tool names appearing in the model's streaming prose/reasoning and emitted them as `tool_call_started` with `arguments: {}`. Empty args meant required parameters like `path` were always undefined → every call failed → error loop.
 - Fix (`src/agent/AgentBridge.ts`):
-  - Added `_knownToolNames: Set<string>` seeded from `ToolRegistry` after registry init (`AgentBridge.ts:~540`).
-  - Added `extractBareToolNamesFromStreamBuffer()` — whole-word matching of known tool names with surrounding whitespace/newline boundary checks (`AgentBridge.ts:~4217`).
-  - Unified streaming detection: `hasToolSignal` = JSON patterns OR bare tool name. Tries JSON parser first, then bare name parser. Holds back text emission while any tool signal is unresolved. Only emits partial text when NO tool signal is present.
-  - Bare tool names yield `tool_call_started` → removed from text stream → enter `toolCallHistory` (L3016) and loop detection (`detectLoop`, L2995) → `LOOP_DETECTED` nudge + HARD STOP after repeated failures.
-- `vscode-app/changelog.md` — added Fixed bullet under `## [Unreleased]`.
+  - Removed `_knownToolNames` field and its initialization.
+  - Removed `extractBareToolNamesFromStreamBuffer()` method.
+  - Streaming loop now only detects complete JSON tool-call objects (`{"name"..."arguments"}`) via brace-balancing, with text hold-back while JSON is incomplete. Bare/truncated tool names pass through as text instead of spawning unexecutable tool calls.
+- `vscode-app/changelog.md` — updated Fixed bullets under `## [Unreleased]`.
 - Verified: `tsc --noEmit` exits 0; `sync:check` ok.
 
 ## Definition of Done

@@ -246,12 +246,6 @@ export class AgentBridge {
   private _searchCache: Map<string, { results: any[], timestamp: number }> = new Map();
   private static readonly SEARCH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-  // Known tool names for streaming-time bare-tool-name detection.
-  // Catches truncated/malformed tool calls (e.g. "list_dir") that the
-  // JSON parser misses, so they enter the tool pipeline and loop detection
-  // instead of leaking as streaming text. Populated after registry init.
-  private _knownToolNames: Set<string> = new Set();
-
   // Provider-specific session manager (3D LLM proxy, etc.)
   private sessionManager?: SessionManager;
 
@@ -542,9 +536,6 @@ export class AgentBridge {
     this.toolRegistry.registerAll(webSearchTools);
     
     this.log(`Tool registry initialized with ${this.toolRegistry.getToolNames().length} tools: ${this.toolRegistry.getToolNames().join(', ')}`);
-    
-    // Seed known tool names for streaming-time bare-tool-name detection.
-    this._knownToolNames = new Set(this.toolRegistry.getToolNames());
     
     // Initialize tool configuration loader (YAML-based)
     this.toolConfigLoader = new ToolConfigLoader(this.toolRegistry, this.outputChannel);
@@ -1953,21 +1944,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // Capture reasoning before tool calls
               if (!reasoningCaptured && !toolCallDetected) {
                 streamBuffer += chunk.text;
-                // Flow logic: detect ANY tool-call attempt written as text
-                // instead of native function calls — complete JSON objects,
-                // bare/truncated tool names (e.g. "list_dir"), or tool_call:
-                // prefix format. Yield each as tool_call_started so it renders
-                // as a tool card and enters loop detection, never as streaming
-                // text. Hold back text emission while a tool signal is present
-                // but unresolved, so partial tool JSON never leaks into the UI.
+                // Flow logic: detect bare JSON tool-call objects written as text
+                // instead of native function calls. Yield them as tool_call_started
+                // so they render as tool cards in the UI, not as streaming text.
+                // When the buffer contains the start of a tool JSON object
+                // (`{"name"`), hold back text emission until complete objects
+                // resolve — otherwise partial tool JSON leaks into the streaming
+                // card. `"arguments"` may arrive in a later chunk, so trigger on
+                // `{"name"` alone and let brace-balancing find complete objects.
                 const looksLikeToolJsonStart = /{\s*"name"\s*:/i.test(streamBuffer);
                 const hasToolJsonPatterns = looksLikeToolJsonStart || streamBuffer.includes('"arguments"');
-                const hasBareToolName = this.extractBareToolNamesFromStreamBuffer(streamBuffer) !== null;
-                const hasToolSignal = hasToolJsonPatterns || hasBareToolName;
-
-                if (hasToolSignal) {
-                  // 1) Try complete JSON objects first (more specific).
-                  let bare = this.extractBareToolCallsFromStreamBuffer(streamBuffer);
+                if (hasToolJsonPatterns) {
+                  const bare = this.extractBareToolCallsFromStreamBuffer(streamBuffer);
                   if (bare) {
                     toolCallDetected = true;
                     if (bare.textBefore.trim()) {
@@ -1980,37 +1968,21 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                     }
                     streamBuffer = bare.remaining;
                     textAlreadyStreamed = true;
-                  } else {
-                    // 2) Try bare/truncated tool names (no JSON wrapper).
-                    bare = this.extractBareToolNamesFromStreamBuffer(streamBuffer);
-                    if (bare) {
-                      toolCallDetected = true;
-                      if (bare.textBefore.trim()) {
-                        const clean = this._stripDsml(bare.textBefore.trim());
-                        if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
-                      }
-                      for (const tc of bare.toolCalls) {
-                        streamingToolCalls.push(tc);
-                        yield { type: 'tool_call_started', toolName: tc.name, args: tc.arguments, timestamp: Date.now() } as AgentChunk;
-                      }
-                      streamBuffer = bare.remaining;
-                      textAlreadyStreamed = true;
-                    } else if (streamBuffer.length > 500) {
-                      // Safety valve: tool signal present but nothing parseable
-                      // after 500 chars — likely natural language, not a tool call.
-                      const clean = this._stripDsml(streamBuffer.trim());
-                      if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
-                      streamBuffer = '';
-                      textAlreadyStreamed = true;
-                    }
-                    // else: keep buffering — tool JSON or name may be split
-                    // across chunks; do NOT emit text yet.
+                  } else if (streamBuffer.length > 500) {
+                    // Safety valve: tool-JSON start present but no complete
+                    // object after 500 chars — likely natural language discussing
+                    // JSON, not a tool call. Emit as text to avoid indefinite
+                    // buffering.
+                    const clean = this._stripDsml(streamBuffer.trim());
+                    if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
+                    streamBuffer = '';
+                    textAlreadyStreamed = true;
                   }
+                  // else: keep buffering — JSON may be split across chunks; do NOT emit text yet.
                 }
                 // Detect both `tool_call:` (singular object) and `tool_calls:` (plural array)
                 // prompt-channel formats so the JSON is not forwarded as text.
-                // Only runs when no other tool signal is present.
-                if (!toolCallDetected && !hasToolSignal) {
+                if (!toolCallDetected && !hasToolJsonPatterns) {
                   const toolCallIdx = streamBuffer.indexOf('tool_call:');
                   const toolCallsIdx = streamBuffer.indexOf('tool_calls:');
                   let triggerIdx = -1;
@@ -4223,49 +4195,6 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           }
           start = -1;
         }
-      }
-    }
-
-    if (!foundAny) return null;
-
-    const textBefore = firstStart >= 0 ? buffer.substring(0, firstStart) : '';
-    const remaining = buffer.substring(lastEnd);
-    return { textBefore, toolCalls, remaining };
-  }
-
-  /**
-   * Flow logic: scan a streaming text buffer for bare/truncated tool names
-   * that appear as standalone tokens (e.g. "list_dir" on its own line).
-   * These are tool-call attempts the model wrote without JSON wrapping —
-   * they leak as streaming text unless caught here and routed through the
-   * tool pipeline (execution + loop detection).
-   *
-   * Whole-word matching with surrounding whitespace/newline checks avoids
-   * most false positives from natural language mentioning tool names.
-   */
-  private extractBareToolNamesFromStreamBuffer(buffer: string): { textBefore: string; toolCalls: LLMToolCall[]; remaining: string } | null {
-    if (this._knownToolNames.size === 0) return null;
-
-    const toolCalls: LLMToolCall[] = [];
-    let firstStart = -1;
-    let lastEnd = 0;
-    let foundAny = false;
-
-    // Longest names first so "list_directory" isn't partially matched by a shorter name.
-    const names = Array.from(this._knownToolNames).sort((a, b) => b.length - a.length);
-    const pattern = new RegExp('\\b(' + names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\b', 'g');
-
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(buffer)) !== null) {
-      const start = match.index;
-      const end = pattern.lastIndex;
-      const precededByBoundary = start === 0 || /[\s\n\r]/.test(buffer[start - 1]);
-      const followedByBoundary = end === buffer.length || /[\s\n\r]/.test(buffer[end]);
-      if (precededByBoundary && followedByBoundary) {
-        if (firstStart === -1) firstStart = start;
-        lastEnd = end;
-        toolCalls.push({ id: `call_bare_${toolCalls.length}`, name: match[1], arguments: {} });
-        foundAny = true;
       }
     }
 

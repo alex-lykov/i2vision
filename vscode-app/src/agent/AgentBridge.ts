@@ -400,6 +400,9 @@ export class AgentBridge {
   
   // Track tool call history for pattern detection
   private _toolCallHistory: Array<{ toolName: string; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
+
+  // Known tool names for YAML text-format (call_list:) detection in the streaming loop
+  private _knownToolNames: Set<string> = new Set();
   
   // Tool execution monitoring
   private _consecutiveToolErrors: number = 0;
@@ -536,6 +539,9 @@ export class AgentBridge {
     this.toolRegistry.registerAll(webSearchTools);
     
     this.log(`Tool registry initialized with ${this.toolRegistry.getToolNames().length} tools: ${this.toolRegistry.getToolNames().join(', ')}`);
+    
+    // Seed known tool names for YAML text-format (call_list:) detection in streaming
+    this._knownToolNames = new Set(this.toolRegistry.getToolNames());
     
     // Initialize tool configuration loader (YAML-based)
     this.toolConfigLoader = new ToolConfigLoader(this.toolRegistry, this.outputChannel);
@@ -1980,6 +1986,33 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                   }
                   // else: keep buffering — JSON may be split across chunks; do NOT emit text yet.
                 }
+                // Detect YAML `call_list:` text-format tool calls so they never
+                // leak into streaming cards. Hold back text until complete
+                // entries (name + at least one argument) resolve.
+                if (!toolCallDetected && !hasToolJsonPatterns && streamBuffer.includes('call_list')) {
+                  const yaml = this.extractYamlToolCallsFromStreamBuffer(streamBuffer);
+                  if (yaml) {
+                    toolCallDetected = true;
+                    if (yaml.textBefore.trim()) {
+                      const clean = this._stripDsml(yaml.textBefore.trim());
+                      if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
+                    }
+                    for (const tc of yaml.toolCalls) {
+                      streamingToolCalls.push(tc);
+                      yield { type: 'tool_call_started', toolName: tc.name, args: tc.arguments, timestamp: Date.now() } as AgentChunk;
+                    }
+                    streamBuffer = yaml.remaining;
+                    textAlreadyStreamed = true;
+                  } else if (streamBuffer.length > 500) {
+                    // Safety valve: call_list present but no complete entry
+                    // after 500 chars — likely natural language, not a tool call.
+                    const clean = this._stripDsml(streamBuffer.trim());
+                    if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
+                    streamBuffer = '';
+                    textAlreadyStreamed = true;
+                  }
+                  // else: keep buffering — YAML may be split across chunks.
+                }
                 // Detect both `tool_call:` (singular object) and `tool_calls:` (plural array)
                 // prompt-channel formats so the JSON is not forwarded as text.
                 if (!toolCallDetected && !hasToolJsonPatterns) {
@@ -2029,11 +2062,16 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             }
             if (chunk.toolCalls && chunk.toolCalls.length > 0) {
               gotAnything = true;
-              streamingToolCalls = chunk.toolCalls.map((tc: any) => ({
-                id: tc.id,
-                name: tc.name,
-                arguments: AgentBridge.normalizeToolArguments(tc.arguments),
-              }));
+              // When YAML call_list was already detected in the text buffer,
+              // native calls are empty-arg duplicates from a provider that
+              // cannot parse YAML — skip them to avoid duplicate execution.
+              if (!toolCallDetected) {
+                streamingToolCalls = chunk.toolCalls.map((tc: any) => ({
+                  id: tc.id,
+                  name: tc.name,
+                  arguments: AgentBridge.normalizeToolArguments(tc.arguments),
+                }));
+              }
             }
             // A provider may put the flattened citations on the terminal chunk
             // (`sources`) instead of `server_tool_calls[]`. Take them whenever
@@ -4202,6 +4240,96 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
 
     const textBefore = firstStart >= 0 ? buffer.substring(0, firstStart) : '';
     const remaining = buffer.substring(lastEnd);
+    return { textBefore, toolCalls, remaining };
+  }
+
+  /**
+   * Flow logic: scan a streaming text buffer for YAML `call_list:` tool-call
+   * entries the model emits as text instead of native function calls.
+   * Format:
+   *   call_list:
+   *   - name: list_directory
+   *   - arguments:
+   *       path: "vscode-app"
+   *
+   * Returns { textBefore, toolCalls, remaining } when at least one complete
+   * entry (name + at least one argument) is found, else null. Incomplete
+   * entries stay in the buffer for the next chunk.
+   */
+  private extractYamlToolCallsFromStreamBuffer(buffer: string): { textBefore: string; toolCalls: LLMToolCall[]; remaining: string } | null {
+    const callListIdx = buffer.indexOf('call_list');
+    if (callListIdx === -1) return null;
+
+    const textBefore = buffer.substring(0, callListIdx);
+    const yamlPart = buffer.substring(callListIdx);
+    const lines = yamlPart.split('\n');
+
+    const toolCalls: LLMToolCall[] = [];
+    let currentName: string | null = null;
+    let currentArgs: Record<string, any> = {};
+    let inArgs = false;
+    let argsIndent = -1;
+    let argsStarted = false;
+    let committedLines = 0;
+
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      const trimmed = line.trim();
+      const indent = line.length - line.trimStart().length;
+
+      const nameMatch = trimmed.match(/^- name:\s*(.+)/);
+      if (nameMatch) {
+        // Save previous entry if complete (name + at least one argument)
+        if (currentName && argsStarted) {
+          toolCalls.push({ id: `call_yaml_${toolCalls.length}`, name: currentName, arguments: currentArgs });
+          committedLines = li;
+        }
+        currentName = nameMatch[1].trim().replace(/['"]/g, '');
+        currentArgs = {};
+        inArgs = false;
+        argsStarted = false;
+        continue;
+      }
+
+      if (trimmed.match(/^- arguments:/)) {
+        if (currentName) {
+          inArgs = true;
+          argsIndent = indent;
+        }
+        continue;
+      }
+
+      if (inArgs && currentName && indent > argsIndent && trimmed) {
+        const kvMatch = trimmed.match(/^(\w+):\s*(.*)/);
+        if (kvMatch) {
+          let val = kvMatch[2].trim();
+          const hadQuotes = (val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"));
+          if (hadQuotes) val = val.slice(1, -1);
+          if (val.length === 0) continue; // incomplete value — keep buffering
+          if (val === 'true') currentArgs[kvMatch[1]] = true;
+          else if (val === 'false') currentArgs[kvMatch[1]] = false;
+          else if (/^-?\d+$/.test(val)) currentArgs[kvMatch[1]] = parseInt(val, 10);
+          else if (/^-?\d+\.\d+$/.test(val)) currentArgs[kvMatch[1]] = parseFloat(val);
+          else currentArgs[kvMatch[1]] = val;
+          argsStarted = true;
+        }
+        continue;
+      }
+
+      if (inArgs && (indent <= argsIndent || !trimmed)) {
+        inArgs = false;
+      }
+    }
+
+    // Save last entry if complete
+    if (currentName && argsStarted) {
+      toolCalls.push({ id: `call_yaml_${toolCalls.length}`, name: currentName, arguments: currentArgs });
+      committedLines = lines.length;
+    }
+
+    if (toolCalls.length === 0) return null;
+
+    const remaining = lines.slice(committedLines).join('\n');
     return { textBefore, toolCalls, remaining };
   }
 

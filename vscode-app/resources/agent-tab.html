@@ -118,7 +118,9 @@
     /* Cleaner outline icons for the 4 header buttons (New Chat/Settings/Tasks/History). Higher specificity than `.btn-icon svg` so they render as strokes. */
     .btn-icon svg.agent-icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
-    .center-panel{flex:1 1 auto;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+    .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
+    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;padding-left:44px;padding-right:44px;}
+    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
     /* ===== TOOL CARDS (refined) ===== */
     .tool-call-card{margin:6px 0;border-radius:8px;overflow:hidden;background:var(--vscode-editor-background);border:1px solid var(--vscode-widget-border);transition:all 0.2s ease;display:flex;flex-direction:column}
@@ -290,6 +292,69 @@
     .diff-sign{opacity:.7;user-select:none;font-weight:700}
     .diff-text{flex:1}
     .diff-file-header{padding:4px 8px;font-weight:600;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-panel-border)}
+
+    /* ===== ATTACHED STATE SIDEBAR (left) ===== */
+    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:40px;max-width:40px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow:hidden;transition:width 0.2s ease;}
+    .state-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
+    .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
+    .state-sidebar.expanded .state-sidebar-header{display:block}
+    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:visible;}
+    .state-point{position:absolute;left:1px;width:12px;height:12px;border-radius:50%;border:2px solid var(--vscode-sideBar-background);cursor:pointer;transition:all 0.15s ease;z-index:2}
+    .state-point:hover{transform:scale(1.5);z-index:3;border-color:var(--vscode-focusBorder)}
+    .state-point.current::after{content:'';position:absolute;top:50%;left:50%;width:7px;height:7px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);border:1px solid var(--vscode-focusBorder)}
+    .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:none}
+    .state-sidebar.expanded .state-meta{display:block}
+    .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
+    .state-meta-key{text-transform:uppercase;letter-spacing:0.2px;font-size:0.62em}
+    .state-meta-value{font-weight:600;color:var(--vscode-foreground);font-family:var(--vscode-editor-font-family);font-size:0.72em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .state-points-list{padding:6px 10px;border-top:1px solid var(--vscode-widget-border);display:none}
+    .state-sidebar.expanded .state-points-list{display:block}
+    .state-point-row{display:flex;align-items:center;gap:8px;padding:4px 6px;cursor:pointer;border-radius:4px;font-size:0.72em}
+    .state-point-row:hover{background:var(--vscode-list-hoverBackground)}
+    .state-point-row.selected{background:var(--vscode-list-activeSelectionBackground)}
+    .state-point-dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto}
+    .state-point-label{flex:1;min-width:0;overflow:hidden}
+    .state-point-time{font-size:0.62em;color:var(--vscode-descriptionForeground);white-space:nowrap}
+
+    /* ===== ATTACHED TIMELINE SIDEBAR (right) ===== */
+    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:40px;max-width:40px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow:hidden;transition:width 0.2s ease;}
+    .timeline-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
+    .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
+    .timeline-sidebar.expanded .timeline-sidebar-header{display:block}
+    .timeline-dashes{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0;overflow:hidden}
+    .timeline-dash{width:10px;height:10px;border-radius:50%;margin:2px 0;cursor:pointer;transition:all 0.15s ease;border:1px solid var(--vscode-widget-border);background:var(--vscode-editor-background)}
+    .timeline-dash:hover{transform:scale(1.6);z-index:2;border-color:var(--vscode-focusBorder)}
+    .timeline-dash.selected{box-shadow:0 0 0 2px var(--vscode-focusBorder)}
+    .timeline-list{padding:6px 10px;overflow-y:auto;display:none}
+    .timeline-sidebar.expanded .timeline-list{display:block}
+    .tl-entry{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;border-radius:4px;font-size:0.72em}
+    .tl-entry:hover{background:var(--vscode-list-hoverBackground)}
+    .tl-entry.selected{background:var(--vscode-list-activeSelectionBackground)}
+    .tl-dash2{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+    .tl-info{flex:1;min-width:0;overflow:hidden}
+    .tl-type{font-size:0.62em;font-weight:700;text-transform:uppercase;letter-spacing:0.2px;color:var(--vscode-descriptionForeground)}
+    .tl-preview{font-size:0.72em;color:var(--vscode-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .tl-time{font-size:0.62em;color:var(--vscode-descriptionForeground);margin-top:1px}
+
+    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;margin-left:48px;margin-right:48px}
+
+    /* State colors */
+    .s-idle{background:#888}
+    .s-intent{background:#6495ed}
+    .s-reasoning{background:#8a2be2}
+    .s-planning{background:#ffd700}
+    .s-action{background:#228b22}
+    .s-belief{background:#daa520}
+    .s-complete{background:#2ea043}
+    .s-failed{background:#f85149}
+    .s-paused{background:#888}
+
+    /* Timeline dot colors */
+    .t-user{background:#6495ed}
+    .t-agent{background:#8a2be2}
+    .t-tool{background:#2ea043}
+    .t-error{background:#f85149}
+    .t-stopped{background:#888}
 </style>
 </head>
 <body>
@@ -324,11 +389,29 @@
   </div>
   
   <div class="center-panel">
-    <div class="timeline" id="timeline">
-      <div class="message agent">
-        <span class="codicon codicon-robot" style="margin-right:8px;"></span>
-        Hello! I am your i2-Vision coding agent. What would you like to work on?
+    <!-- Attached state sidebar (left): colored vertical line with state-change points -->
+    <div class="state-sidebar" id="stateSidebar" onmouseenter="expandSidebar('state')" onmouseleave="collapseSidebar('state')">
+      <div class="state-sidebar-header"><span>State</span><span id="stateCurrentLabel">—</span></div>
+      <div class="state-line" id="stateLine"></div>
+      <div class="state-meta" id="stateMeta"></div>
+      <div class="state-points-list" id="statePointsList"></div>
+    </div>
+
+    <!-- Discussion (center) -->
+    <div class="discussion" id="discussion">
+      <div class="timeline" id="timeline">
+        <div class="message agent" data-tl-index="0">
+          <span class="codicon codicon-robot" style="margin-right:8px;"></span>
+          Hello! I am your i2-Vision coding agent. What would you like to work on?
+        </div>
       </div>
+    </div>
+
+    <!-- Attached timeline sidebar (right): one dash per message, links to discussion -->
+    <div class="timeline-sidebar" id="timelineSidebar" onmouseenter="expandSidebar('timeline')" onmouseleave="collapseSidebar('timeline')">
+      <div class="timeline-sidebar-header"><span>Timeline</span></div>
+      <div class="timeline-dashes" id="timelineDashes"></div>
+      <div class="timeline-list" id="timelineList"></div>
     </div>
   </div>
 
@@ -1324,6 +1407,7 @@ function toggleHistorySidebar() {
           cardLifecycle.reasoningFinalized = false;
           cardLifecycle.currentTurnResponseCard = null;
           appendUserMessage(message.content);
+          addTimelineEntry('user', message.content, message.timestamp);
           break;
         case 'restored_message':
           cardLifecycle.reasoningFinalized = false;
@@ -1342,6 +1426,7 @@ function toggleHistorySidebar() {
             cardLifecycle.currentTurnResponseCard = null;
           }
           cardLifecycle.showThinkingIndicator(message.message);
+          updateStateMachine(message);
           break;
         case 'thinking_update':
           cardLifecycle.updateThinkingIndicator(message.message);
@@ -1360,10 +1445,13 @@ function toggleHistorySidebar() {
         case 'tool_start':
           cardLifecycle.appendToolCard(message.toolName, message.args);
           collapseAllToolCardsExceptLast();
+          addTimelineEntry('tool', message.toolName + ' starting', message.timestamp, message.toolName);
           break;
         case 'tool_complete':
           cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error);
           collapseAllToolCardsExceptLast();
+          var resultPreview = message.result ? String(message.result).slice(0, 80) : (message.error || '');
+          addTimelineEntry('tool', message.toolName + ' ' + (!!message.error ? 'failed' : 'completed'), message.timestamp, message.toolName + ' • ' + resultPreview);
           break;
         case 'streaming_text':
           try {
@@ -1401,6 +1489,7 @@ function toggleHistorySidebar() {
           cardLifecycle.collapseLastReasoningCard();
           cardLifecycle.finalizeStreamingText(message.durationMs);
           setProcessingState(false);
+          addTimelineEntry('agent', message.content ? message.content.slice(0, 80) : 'Turn complete', message.timestamp, message.durationMs ? (message.durationMs < 1000 ? message.durationMs + 'ms' : (message.durationMs/1000).toFixed(1) + 's') : '');
           break;
         case 'context_meter_update':
           updateTokenMeter(message.summary);
@@ -1413,6 +1502,7 @@ function toggleHistorySidebar() {
           cardLifecycle.finalizeReasoning();
           cardLifecycle.collapseLastReasoningCard();
           setProcessingState(false);
+          addTimelineEntry('error', message.error, message.timestamp);
           break;
         case 'stopped':
           cardLifecycle.hideThinkingIndicator();
@@ -1420,6 +1510,7 @@ function toggleHistorySidebar() {
           cardLifecycle.collapseLastReasoningCard();
           setProcessingState(false);
           appendStoppedMessage();
+          addTimelineEntry('stopped', 'Processing stopped by user', message.timestamp);
           break;
         case 'processing_done':
           cardLifecycle.hideThinkingIndicator();
@@ -1602,6 +1693,208 @@ function toggleHistorySidebar() {
       div.className = 'message user';
       div.textContent = content;
       timeline.appendChild(div);
+    }
+
+    // ===== STATE MACHINE VISUALIZATION (attached left sidebar) =====
+    const STATE_DOT_CLASS = {
+      IDLE: 's-idle', INTENT: 's-intent', REASONING: 's-reasoning', PLANNING: 's-planning',
+      ACTION: 's-action', PLAN: 's-planning', CONSTRAINTS: 's-action', SEQUENCE: 's-action',
+      EXECUTE: 's-action', VERIFY: 's-action', BELIEF_REVISION: 's-belief',
+      COMPLETE: 's-complete', FAILED: 's-failed', PAUSED: 's-paused'
+    };
+    const STATE_LABELS = {
+      IDLE: 'Idle', INTENT: 'Intent', REASONING: 'Reasoning', PLANNING: 'Planning',
+      ACTION: 'Action', PLAN: 'Plan', CONSTRAINTS: 'Constraints', SEQUENCE: 'Sequence',
+      EXECUTE: 'Execute', VERIFY: 'Verify', BELIEF_REVISION: 'Belief Revision',
+      COMPLETE: 'Complete', FAILED: 'Failed', PAUSED: 'Paused'
+    };
+
+    // State change points along the discussion: { state, iteration, timestamp, meta, discussionEl }
+    var __statePoints = [];
+    var __lastState = null;
+    var __currentStatePoint = null;
+    let currentState = 'IDLE';
+    let currentMeta = {};
+
+    function updateStateMachine(msg) {
+      const state = msg.state || 'IDLE';
+      currentState = state;
+      currentMeta = {
+        state: state,
+        iteration: msg.iteration,
+        consecutiveTextOnly: msg.consecutiveTextOnly,
+        consecutiveActionViolations: msg.consecutiveActionViolations,
+        consecutiveReasoning: msg.consecutiveReasoning,
+        consecutivePlanning: msg.consecutivePlanning,
+        intentType: msg.intentType
+      };
+
+      // Record a state point only when the state actually changes
+      if (state !== __lastState) {
+        __lastState = state;
+        var idx = __statePoints.length;
+        var point = {
+          state: state,
+          iteration: msg.iteration !== undefined ? msg.iteration : idx + 1,
+          timestamp: msg.timestamp,
+          meta: currentMeta,
+          discussionEl: document.getElementById('timeline')?.lastElementChild || null
+        };
+        __statePoints.push(point);
+        __currentStatePoint = idx;
+        renderStateLine();
+        renderStatePointsList();
+      }
+
+      // Update current label in sidebar header
+      var curLabel = document.getElementById('stateCurrentLabel');
+      if (curLabel) curLabel.textContent = STATE_LABELS[state] || state;
+
+      // Update meta panel if expanded
+      var metaEl = document.getElementById('stateMeta');
+      if (metaEl && document.getElementById('stateSidebar').classList.contains('expanded')) {
+        renderStateMeta(metaEl);
+      }
+    }
+
+    function renderStateLine() {
+      var line = document.getElementById('stateLine');
+      if (!line) return;
+      line.innerHTML = '';
+      var n = __statePoints.length;
+      if (n === 0) return;
+      // Space points evenly across the line height
+      for (var i = 0; i < n; i++) {
+        var p = __statePoints[i];
+        var pt = document.createElement('div');
+        pt.className = 'state-point ' + (STATE_DOT_CLASS[p.state] || 's-idle');
+        pt.title = STATE_LABELS[p.state] || p.state;
+        pt.style.top = (n === 1 ? '50%' : (i / (n - 1) * 100) + '%');
+        if (i === __currentStatePoint) pt.classList.add('current');
+        pt.onclick = (function(index) { return function() { jumpToState(index); }; })(i);
+        line.appendChild(pt);
+      }
+    }
+
+    function renderStateMeta(el) {
+      var lines = [
+        { k: 'State', v: STATE_LABELS[currentState] || currentState },
+        { k: 'Iteration', v: currentMeta.iteration !== undefined ? currentMeta.iteration : '—' },
+        { k: 'Text-only', v: currentMeta.consecutiveTextOnly !== undefined ? currentMeta.consecutiveTextOnly : 0 },
+        { k: 'Action violations', v: currentMeta.consecutiveActionViolations !== undefined ? currentMeta.consecutiveActionViolations : 0 },
+        { k: 'Reasoning turns', v: currentMeta.consecutiveReasoning !== undefined ? currentMeta.consecutiveReasoning : 0 },
+        { k: 'Planning turns', v: currentMeta.consecutivePlanning !== undefined ? currentMeta.consecutivePlanning : 0 },
+        { k: 'Intent', v: currentMeta.intentType || '—' }
+      ];
+      el.innerHTML = lines.map(function(l) {
+        return '<div class="state-meta-row"><span class="state-meta-key">' + escapeHtml(l.k) + '</span><span class="state-meta-value" title="' + escapeHtml(String(l.v)) + '">' + escapeHtml(String(l.v)) + '</span></div>';
+      }).join('');
+    }
+
+    function renderStatePointsList() {
+      var list = document.getElementById('statePointsList');
+      if (!list) return;
+      list.innerHTML = __statePoints.map(function(p, i) {
+        var timeStr = p.timestamp ? new Date(p.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
+        var isCur = (i === __currentStatePoint) ? ' selected' : '';
+        return '<div class="state-point-row' + isCur + '" onclick="jumpToState(' + i + ')">' +
+          '<div class="state-point-dot ' + (STATE_DOT_CLASS[p.state] || 's-idle') + '"></div>' +
+          '<div class="state-point-label">' + escapeHtml(STATE_LABELS[p.state] || p.state) + ' <span style="opacity:.6">• iter ' + p.iteration + '</span></div>' +
+          '<div class="state-point-time">' + timeStr + '</div>' +
+          '</div>';
+      }).join('');
+    }
+
+    function jumpToState(index) {
+      if (index < 0 || index >= __statePoints.length) return;
+      var p = __statePoints[index];
+      __currentStatePoint = index;
+      renderStateLine();
+      renderStatePointsList();
+      var discussion = document.getElementById('discussion');
+      if (p.discussionEl && discussion) {
+        p.discussionEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (discussion) {
+        discussion.scrollTop = discussion.scrollHeight;
+      }
+      expandSidebar('state');
+    }
+
+    function expandSidebar(which) {
+      var el = document.getElementById(which === 'state' ? 'stateSidebar' : 'timelineSidebar');
+      if (el) el.classList.add('expanded');
+    }
+    function collapseSidebar(which) {
+      var el = document.getElementById(which === 'state' ? 'stateSidebar' : 'timelineSidebar');
+      if (el) el.classList.remove('expanded');
+    }
+
+    // ===== TIMELINE VISUALIZATION (attached right sidebar) =====
+    const TL_DOT_CLASS = {
+      user: 't-user', agent: 't-agent', tool: 't-tool', error: 't-error', stopped: 't-stopped'
+    };
+    const TL_TYPE_LABEL = {
+      user: 'User', agent: 'Agent', tool: 'Tool', error: 'Error', stopped: 'Stopped'
+    };
+
+    // Timeline entries: { type, preview, timestamp, meta, discussionEl }
+    var __tlEntries = [];
+    var __tlSelectedId = null;
+
+    function addTimelineEntry(type, preview, timestamp, meta, discussionEl) {
+      var strip = document.getElementById('timelineDashes');
+      if (!strip) return;
+      var idx = __tlEntries.length;
+      var dot = document.createElement('div');
+      dot.className = 'timeline-dash ' + (TL_DOT_CLASS[type] || 't-agent');
+      dot.title = TL_TYPE_LABEL[type] || 'Event';
+      dot.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
+      strip.appendChild(dot);
+
+      var list = document.getElementById('timelineList');
+      var timeStr = timestamp ? new Date(timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
+      var row = document.createElement('div');
+      row.className = 'tl-entry';
+      row.innerHTML =
+        '<div class="tl-dash2 ' + (TL_DOT_CLASS[type] || 't-agent') + '"></div>' +
+        '<div class="tl-info">' +
+        '<div class="tl-type">' + (TL_TYPE_LABEL[type] || 'Event') + (meta ? ' • ' + escapeHtml(meta) : '') + '</div>' +
+        '<div class="tl-preview">' + escapeHtml(preview || '') + '</div>' +
+        (timeStr ? '<div class="tl-time">' + timeStr + '</div>' : '') +
+        '</div>';
+      row.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
+      if (list) list.appendChild(row);
+
+      var entry = { id: idx, type: type, preview: preview, timestamp: timestamp, meta: meta, dot: dot, row: row, discussionEl: discussionEl || document.getElementById('timeline')?.lastElementChild || null };
+      __tlEntries.push(entry);
+      strip.scrollTop = strip.scrollHeight;
+    }
+
+    function jumpToTimeline(index) {
+      if (index < 0 || index >= __tlEntries.length) return;
+      var entry = __tlEntries[index];
+      __tlSelectedId = index;
+      // Highlight dash
+      var strip = document.getElementById('timelineDashes');
+      if (strip) {
+        Array.prototype.forEach.call(strip.children, function(c, i) {
+          c.classList.toggle('selected', i === index);
+        });
+      }
+      // Highlight row
+      var list = document.getElementById('timelineList');
+      if (list) {
+        Array.prototype.forEach.call(list.children, function(c, i) {
+          c.classList.toggle('selected', i === index);
+        });
+      }
+      var discussion = document.getElementById('discussion');
+      if (entry.discussionEl && discussion) {
+        entry.discussionEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (discussion) {
+        discussion.scrollTop = discussion.scrollHeight;
+      }
+      expandSidebar('timeline');
     }
 
     /**

@@ -698,6 +698,9 @@
         set reasoningRenderedThisTurn(v) { reasoningRenderedThisTurn = v; },
         appendReasoningCard(reasoning) {
           const chunkIn = String(reasoning == null ? '' : reasoning);
+          // Hide the thinking indicator so "Processing... (step N)" doesn't
+          // render before the reasoning card.
+          hideThinkingIndicator();
           if (reasoningElement) {
             const existingEl = reasoningElement.querySelector('.reasoning-card-content');
             if (existingEl) {

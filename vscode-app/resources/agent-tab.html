@@ -298,10 +298,10 @@
     .state-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
     .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
     .state-sidebar.expanded .state-sidebar-header{display:block}
-    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:visible;}
-    .state-point{position:absolute;left:1px;width:12px;height:12px;border-radius:50%;border:2px solid var(--vscode-sideBar-background);cursor:pointer;transition:all 0.15s ease;z-index:2}
-    .state-point:hover{transform:scale(1.5);z-index:3;border-color:var(--vscode-focusBorder)}
-    .state-point.current::after{content:'';position:absolute;top:50%;left:50%;width:7px;height:7px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);border:1px solid var(--vscode-focusBorder)}
+    .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:hidden;}
+    .state-segment{position:absolute;left:2px;right:0;cursor:pointer;transition:opacity 0.15s ease;border-left:2px solid var(--vscode-sideBar-background);z-index:2}
+    .state-segment:hover{opacity:0.85;z-index:3;border-left-color:var(--vscode-focusBorder)}
+    .state-segment.current{box-shadow:inset 0 0 0 2px var(--vscode-focusBorder)}
     .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:none}
     .state-sidebar.expanded .state-meta{display:block}
     .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
@@ -322,7 +322,7 @@
     .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
     .timeline-sidebar.expanded .timeline-sidebar-header{display:block}
     .timeline-dashes{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0;overflow:hidden}
-    .timeline-dash{width:10px;height:10px;border-radius:50%;margin:2px 0;cursor:pointer;transition:all 0.15s ease;border:1px solid var(--vscode-widget-border);background:var(--vscode-editor-background)}
+    .timeline-dash{width:10px;height:14px;border-radius:3px;margin:2px 0;cursor:pointer;transition:all 0.15s ease;border:1px solid var(--vscode-widget-border);background:var(--vscode-editor-background)}
     .timeline-dash:hover{transform:scale(1.6);z-index:2;border-color:var(--vscode-focusBorder)}
     .timeline-dash.selected{box-shadow:0 0 0 2px var(--vscode-focusBorder)}
     .timeline-list{padding:6px 10px;overflow-y:auto;display:none}
@@ -355,6 +355,48 @@
     .t-tool{background:#2ea043}
     .t-error{background:#f85149}
     .t-stopped{background:#888}
+
+    /* Message card state borders — each card visually belongs to its active state */
+    .message{padding-left:10px;border-left:3px solid transparent}
+    .message.state-idle{border-left-color:#888}
+    .message.state-intent{border-left-color:#6495ed}
+    .message.state-reasoning{border-left-color:#8a2be2}
+    .message.state-planning{border-left-color:#ffd700}
+    .message.state-action{border-left-color:#228b22}
+    .message.state-constraints{border-left-color:#228b22}
+    .message.state-sequence{border-left-color:#228b22}
+    .message.state-execute{border-left-color:#228b22}
+    .message.state-verify{border-left-color:#228b22}
+    .message.state-belief-revision{border-left-color:#daa520}
+    .message.state-complete{border-left-color:#2ea043}
+    .message.state-failed{border-left-color:#f85149}
+    .message.state-paused{border-left-color:#888}
+
+    /* Tool / response card state borders — each card visually belongs to its active state */
+    .tool-call-card{padding-left:10px;border-left:3px solid transparent}
+    .tool-call-card.state-idle{border-left-color:#888}
+    .tool-call-card.state-intent{border-left-color:#6495ed}
+    .tool-call-card.state-reasoning{border-left-color:#8a2be2}
+    .tool-call-card.state-planning{border-left-color:#ffd700}
+    .tool-call-card.state-action{border-left-color:#228b22}
+    .tool-call-card.state-constraints{border-left-color:#228b22}
+    .tool-call-card.state-sequence{border-left-color:#228b22}
+    .tool-call-card.state-execute{border-left-color:#228b22}
+    .tool-call-card.state-verify{border-left-color:#228b22}
+    .tool-call-card.state-belief-revision{border-left-color:#daa520}
+    .tool-call-card.state-complete{border-left-color:#2ea043}
+    .tool-call-card.state-failed{border-left-color:#f85149}
+    .tool-call-card.state-paused{border-left-color:#888}
+    .reasoning-card{padding-left:10px;border-left:3px solid transparent}
+    .reasoning-card.state-idle{border-left-color:#888}
+    .reasoning-card.state-intent{border-left-color:#6495ed}
+    .reasoning-card.state-reasoning{border-left-color:#8a2be2}
+    .reasoning-card.state-planning{border-left-color:#ffd700}
+    .reasoning-card.state-action{border-left-color:#228b22}
+    .reasoning-card.state-belief-revision{border-left-color:#daa520}
+    .reasoning-card.state-complete{border-left-color:#2ea043}
+    .reasoning-card.state-failed{border-left-color:#f85149}
+    .reasoning-card.state-paused{border-left-color:#888}
 </style>
 </head>
 <body>
@@ -627,7 +669,7 @@
           }
           if (!streamingElement) {
             streamingElement = document.createElement('div');
-            streamingElement.className = 'response-card streaming';
+            streamingElement.className = 'response-card streaming state-' + currentState.toLowerCase();
             streamingElement.innerHTML = '<div class="response-card-header"><span class="response-card-status streaming">&#9203; Streaming</span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
             timeline.appendChild(streamingElement);
             currentTurnResponseCard = streamingElement;
@@ -649,7 +691,7 @@
             if (responseCards.length > 0) targetElement = responseCards[responseCards.length - 1];
           }
           if (targetElement) {
-            targetElement.className = 'response-card done';
+            targetElement.className = 'response-card done state-' + currentState.toLowerCase();
             const body = targetElement.querySelector('.response-card-body');
             if (body && body.dataset.rawText) {
               body.innerHTML = renderMarkdown(body.dataset.rawText);
@@ -691,7 +733,7 @@
             }
           }
           const card = document.createElement('div');
-          card.className = 'reasoning-card';
+          card.className = 'reasoning-card state-' + currentState.toLowerCase();
           card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-chevron" aria-hidden="true">▾</span></div>' +
             '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
           const headerEl = card.querySelector('.reasoning-card-header');
@@ -794,6 +836,7 @@
           const cardEl = card.firstElementChild;
           cardEl.classList.remove('done', 'collapsed');
           cardEl.classList.add('running');
+          cardEl.classList.add('state-' + currentState.toLowerCase());
           cardEl.dataset.toolName = toolName;
           const statusSpan = cardEl.querySelector('.tool-call-status-badge');
           if (statusSpan) {
@@ -1693,7 +1736,7 @@ function toggleHistorySidebar() {
 
     function appendUserMessage(content) {
       const div = document.createElement('div');
-      div.className = 'message user';
+      div.className = 'message user state-' + currentState.toLowerCase();
       div.textContent = content;
       timeline.appendChild(div);
     }
@@ -1766,16 +1809,25 @@ function toggleHistorySidebar() {
       line.innerHTML = '';
       var n = __statePoints.length;
       if (n === 0) return;
-      // Space points evenly across the line height
+      // Continuous colored graph: each segment between state change points
+      // is filled with that state's color, top to bottom in chronological order.
       for (var i = 0; i < n; i++) {
         var p = __statePoints[i];
-        var pt = document.createElement('div');
-        pt.className = 'state-point ' + (STATE_DOT_CLASS[p.state] || 's-idle');
-        pt.title = STATE_LABELS[p.state] || p.state;
-        pt.style.top = (n === 1 ? '50%' : (i / (n - 1) * 100) + '%');
-        if (i === __currentStatePoint) pt.classList.add('current');
-        pt.onclick = (function(index) { return function() { jumpToState(index); }; })(i);
-        line.appendChild(pt);
+        var seg = document.createElement('div');
+        seg.className = 'state-segment ' + (STATE_DOT_CLASS[p.state] || 's-idle');
+        var top = (n === 1 ? 0 : (i / (n - 1) * 100) + '%');
+        var height;
+        if (i === n - 1) {
+          height = (100 - (n === 1 ? 0 : (i / (n - 1) * 100))) + '%';
+        } else {
+          height = (((i + 1) / (n - 1) - i / (n - 1)) * 100) + '%';
+        }
+        seg.style.top = top;
+        seg.style.height = height;
+        seg.title = STATE_LABELS[p.state] || p.state + ' (iter ' + p.iteration + ')';
+        if (i === __currentStatePoint) seg.classList.add('current');
+        seg.onclick = (function(index) { return function() { jumpToState(index); }; })(i);
+        line.appendChild(seg);
       }
     }
 
@@ -1848,8 +1900,9 @@ function toggleHistorySidebar() {
       var strip = document.getElementById('timelineDashes');
       if (!strip) return;
       var idx = __tlEntries.length;
+      var st = currentState || 'IDLE';
       var dot = document.createElement('div');
-      dot.className = 'timeline-dash ' + (TL_DOT_CLASS[type] || 't-agent');
+      dot.className = 'timeline-dash s-' + st.toLowerCase();
       dot.title = TL_TYPE_LABEL[type] || 'Event';
       dot.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
       strip.appendChild(dot);
@@ -1859,7 +1912,7 @@ function toggleHistorySidebar() {
       var row = document.createElement('div');
       row.className = 'tl-entry';
       row.innerHTML =
-        '<div class="tl-dash2 ' + (TL_DOT_CLASS[type] || 't-agent') + '"></div>' +
+        '<div class="tl-dash2 s-' + st.toLowerCase() + '"></div>' +
         '<div class="tl-info">' +
         '<div class="tl-type">' + (TL_TYPE_LABEL[type] || 'Event') + (meta ? ' • ' + escapeHtml(meta) : '') + '</div>' +
         '<div class="tl-preview">' + escapeHtml(preview || '') + '</div>' +
@@ -2004,14 +2057,16 @@ function toggleHistorySidebar() {
           const cardHTML = createToolCardHTML(tc.toolName, tc.args, tc.result, tc.durationMs, !!tc.error, tc.toolCallId);
           const card = document.createElement('div');
           card.innerHTML = cardHTML;
-          timeline.appendChild(card.firstElementChild);
+          var cardEl = card.firstElementChild;
+          cardEl.classList.add('state-' + currentState.toLowerCase());
+          timeline.appendChild(cardEl);
         });
       }
       // Render the final result as a finished response card (markdown, copy button)
       // instead of a plain message div — this is what was missing on reload.
       if (content) {
         const card = document.createElement('div');
-        card.className = 'response-card done';
+        card.className = 'response-card done state-' + currentState.toLowerCase();
         card.innerHTML = '<div class="response-card-body"></div><div class="response-card-footer" style="display:flex;justify-content:flex-end;padding:2px 6px;"><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
         const body = card.querySelector('.response-card-body');
         if (body) {
@@ -2118,14 +2173,14 @@ function toggleHistorySidebar() {
 
     function appendErrorMessage(error) {
       const div = document.createElement('div');
-      div.className = 'message error';
+      div.className = 'message error state-' + currentState.toLowerCase();
       div.innerHTML = '<span class="codicon codicon-error" style="margin-right:8px;"></span>Error: ' + error;
       timeline.appendChild(div);
     }
     
     function appendStoppedMessage() {
       const div = document.createElement('div');
-      div.className = 'message stopped';
+      div.className = 'message stopped state-' + currentState.toLowerCase();
       div.innerHTML = '<span class="codicon codicon-debug-stop" style="margin-right:8px;"></span>Processing stopped by user.';
       timeline.appendChild(div);
     }

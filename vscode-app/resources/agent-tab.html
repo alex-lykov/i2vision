@@ -1512,6 +1512,9 @@ function toggleHistorySidebar() {
           appendStoppedMessage();
           addTimelineEntry('stopped', 'Processing stopped by user', message.timestamp);
           break;
+        case 'state_change':
+          updateStateMachine(message);
+          break;
         case 'processing_done':
           cardLifecycle.hideThinkingIndicator();
           cardLifecycle.finalizeReasoning();

@@ -638,17 +638,25 @@ export class AgentTabManager {
             accumulatedReasoning += chunk.reasoning;
             this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
             break;
-          case 'tool_call_started':
-            if (chunk.synthetic && chunk.toolName === 'web_search') this._syntheticSearchCardSent = true;
+        case 'tool_call_started':
+          if (chunk.synthetic && chunk.toolName === 'web_search') this._syntheticSearchCardSent = true;
+          try {
             this.sendToWebview({ command: 'tool_start', toolName: chunk.toolName, args: chunk.args, timestamp: chunk.timestamp });
-            // @anchor:agent-tasks-registry — surface the running tool in the card.
-            this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
-            break;
-          case 'tool_call_completed':
-            const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
-            tabState.accumulatedToolCalls.push(toolCall);
+          } catch (e) {
+            this.log('Failed to send tool_start to webview: ' + (e instanceof Error ? e.message : String(e)));
+          }
+          // @anchor:agent-tasks-registry — surface the running tool in the card.
+          this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
+          break;
+        case 'tool_call_completed':
+          const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
+          tabState.accumulatedToolCalls.push(toolCall);
+          try {
             this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
-            break;
+          } catch (e) {
+            this.log('Failed to send tool_complete to webview: ' + (e instanceof Error ? e.message : String(e)));
+          }
+          break;
           case 'text':
             responseText += chunk.text;
             if (streamingEnabled) {

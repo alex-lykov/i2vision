@@ -662,7 +662,7 @@
           text = stripToolCallJson(text);
           // Processing/thinking indicator must not linger as a separate card
           // before the streaming card — hide it so streaming is the latest item.
-          hideThinkingIndicator();
+          this.hideThinkingIndicator();
           // Sequential flow: when transitioning from reasoning to streaming text,
           // collapse the reasoning card first so they never appear in parallel.
           if (!reasoningFinalized && reasoningElement) {
@@ -693,7 +693,7 @@
           }
         },
         finalizeStreamingText(durationMs) {
-          hideThinkingIndicator();
+          this.hideThinkingIndicator();
           let targetElement = streamingElement;
           if (!targetElement) {
             const responseCards = timeline.querySelectorAll('.response-card');
@@ -820,14 +820,15 @@
         },
         // ---- tools ----
         appendToolCard(toolName, args, durationMs) {
+          console.log('[agent-tab] appendToolCard', toolName, args, durationMs);
           // Finalize (do NOT drop) the currently open streaming response card so its
           // already-streamed text stays visible above the tool card.
           if (streamingElement) {
-            try { finalizeStreamingText(0); } catch (e) {}
+            try { this.finalizeStreamingText(0); } catch (e) {}
             streamingElement = null;
           }
           if (reasoningElement) {
-            finalizeReasoning();
+            this.finalizeReasoning();
           }
           // @anchor:t29-tool-step-boundary — a tool call ends the step. Reasoning for the NEXT step must
           // not be anchored above this step's result card (streamingElement is gone
@@ -858,9 +859,11 @@
           const toggleIcon = cardEl.querySelector('.tool-call-toggle-icon');
           if (toggleIcon) toggleIcon.remove();
           timeline.appendChild(cardEl);
+          console.log('[agent-tab] appendToolCard DONE', toolName, 'card classes=', cardEl.className, 'total tool cards=', timeline.querySelectorAll('.tool-call-card').length);
           scrollToBottom();
         },
         updateToolCard(toolName, result, durationMs, isError) {
+          console.log('[agent-tab] updateToolCard', toolName, 'durationMs=', durationMs, 'isError=', isError, 'resultLen=', result ? String(result).length : 0);
           if (toolName === 'web_search') {
             const scs = timeline.querySelectorAll('.search-card.running');
             const target = scs.length ? scs[scs.length - 1] : null;
@@ -941,6 +944,9 @@
             } else if (body && !result) {
               body.innerHTML = '<div class="tool-call-body empty">No output</div>';
             }
+            console.log('[agent-tab] updateToolCard DONE', toolName, 'targetCard classes=', targetCard.className);
+          } else {
+            console.error('[agent-tab] updateToolCard: no running tool card found for', toolName, 'running cards:', timeline.querySelectorAll('.tool-call-card.running').length, 'all tool cards:', timeline.querySelectorAll('.tool-call-card').length);
           }
         }
       };
@@ -1610,15 +1616,23 @@ function toggleHistorySidebar() {
           }
           break;
         case 'tool_start':
-          cardLifecycle.appendToolCard(message.toolName, message.args);
-          collapseAllToolCardsExceptLast();
-          addTimelineEntry('tool', message.toolName + ' starting', message.timestamp, message.toolName);
+          try {
+            cardLifecycle.appendToolCard(message.toolName, message.args);
+            collapseAllToolCardsExceptLast();
+            addTimelineEntry('tool', message.toolName + ' starting', message.timestamp, message.toolName);
+          } catch (e) {
+            console.error('[agent-tab] tool_start handler failed', e);
+          }
           break;
         case 'tool_complete':
-          cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error);
-          collapseAllToolCardsExceptLast();
-          var resultPreview = message.result ? String(message.result).slice(0, 80) : (message.error || '');
-          addTimelineEntry('tool', message.toolName + ' ' + (!!message.error ? 'failed' : 'completed'), message.timestamp, message.toolName + ' • ' + resultPreview);
+          try {
+            cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error);
+            collapseAllToolCardsExceptLast();
+            var resultPreview = message.result ? String(message.result).slice(0, 80) : (message.error || '');
+            addTimelineEntry('tool', message.toolName + ' ' + (!!message.error ? 'failed' : 'completed'), message.timestamp, message.toolName + ' • ' + resultPreview);
+          } catch (e) {
+            console.error('[agent-tab] tool_complete handler failed', e);
+          }
           break;
         case 'text':
         case 'streaming_text':

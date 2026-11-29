@@ -1484,6 +1484,7 @@ function toggleHistorySidebar() {
           var resultPreview = message.result ? String(message.result).slice(0, 80) : (message.error || '');
           addTimelineEntry('tool', message.toolName + ' ' + (!!message.error ? 'failed' : 'completed'), message.timestamp, message.toolName + ' • ' + resultPreview);
           break;
+        case 'text':
         case 'streaming_text':
           try {
             cardLifecycle.appendStreamingText(message.text);

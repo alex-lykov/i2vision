@@ -294,21 +294,17 @@
     .diff-file-header{padding:4px 8px;font-weight:600;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-panel-border)}
 
     /* ===== ATTACHED STATE SIDEBAR (left) ===== */
-    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:40px;max-width:40px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow:hidden;transition:width 0.2s ease;}
-    .state-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
-    .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
-    .state-sidebar.expanded .state-sidebar-header{display:block}
+    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:300px;max-width:300px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow-y:auto;}
+    .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block}
     .state-line{flex:1;position:relative;border-left:2px solid var(--vscode-widget-border);padding-left:8px;overflow:visible;}
     .state-point{position:absolute;left:1px;width:14px;height:14px;border-radius:50%;border:2px solid var(--vscode-sideBar-background);cursor:pointer;transition:all 0.15s ease;z-index:2}
     .state-point:hover{transform:scale(1.5);z-index:3;border-color:var(--vscode-focusBorder)}
     .state-point.current::after{content:'';position:absolute;top:50%;left:50%;width:7px;height:7px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);border:1px solid var(--vscode-focusBorder)}
-    .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:none}
-    .state-sidebar.expanded .state-meta{display:block}
+    .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:block}
     .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
     .state-meta-key{text-transform:uppercase;letter-spacing:0.2px;font-size:0.62em}
     .state-meta-value{font-weight:600;color:var(--vscode-foreground);font-family:var(--vscode-editor-font-family);font-size:0.72em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .state-points-list{padding:6px 10px;border-top:1px solid var(--vscode-widget-border);display:none}
-    .state-sidebar.expanded .state-points-list{display:block}
+    .state-points-list{padding:6px 10px;border-top:1px solid var(--vscode-widget-border);display:block}
     .state-point-row{display:flex;align-items:center;gap:8px;padding:4px 6px;cursor:pointer;border-radius:4px;font-size:0.72em}
     .state-point-row:hover{background:var(--vscode-list-hoverBackground)}
     .state-point-row.selected{background:var(--vscode-list-activeSelectionBackground)}
@@ -317,16 +313,13 @@
     .state-point-time{font-size:0.62em;color:var(--vscode-descriptionForeground);white-space:nowrap}
 
     /* ===== ATTACHED TIMELINE SIDEBAR (right) ===== */
-    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:40px;max-width:40px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow:hidden;transition:width 0.2s ease;}
-    .timeline-sidebar.expanded{width:300px;max-width:300px;overflow-y:auto}
-    .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:none}
-    .timeline-sidebar.expanded .timeline-sidebar-header{display:block}
+    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:300px;max-width:300px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:200;overflow-y:auto;}
+    .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block}
     .timeline-dashes{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;padding:8px 0;overflow:hidden}
     .timeline-dash{width:10px;height:14px;border-radius:3px;margin:2px 0;cursor:pointer;transition:all 0.15s ease;border:1px solid var(--vscode-widget-border);background:var(--vscode-editor-background)}
     .timeline-dash:hover{transform:scale(1.6);z-index:2;border-color:var(--vscode-focusBorder)}
     .timeline-dash.selected{box-shadow:0 0 0 2px var(--vscode-focusBorder)}
-    .timeline-list{padding:6px 10px;overflow-y:auto;display:none}
-    .timeline-sidebar.expanded .timeline-list{display:block}
+    .timeline-list{padding:6px 10px;overflow-y:auto;display:block}
     .tl-entry{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;border-radius:4px;font-size:0.72em}
     .tl-entry:hover{background:var(--vscode-list-hoverBackground)}
     .tl-entry.selected{background:var(--vscode-list-activeSelectionBackground)}
@@ -336,7 +329,7 @@
     .tl-preview{font-size:0.72em;color:var(--vscode-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .tl-time{font-size:0.62em;color:var(--vscode-descriptionForeground);margin-top:1px}
 
-    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;margin-left:48px;margin-right:48px}
+    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;margin-left:310px;margin-right:310px}
 
     /* State colors */
     .s-idle{background:#888}
@@ -432,7 +425,7 @@
   
   <div class="center-panel">
     <!-- Attached state sidebar (left): colored vertical line with state-change points -->
-    <div class="state-sidebar" id="stateSidebar" onmouseenter="expandSidebar('state')" onmouseleave="collapseSidebar('state')">
+    <div class="state-sidebar" id="stateSidebar">
       <div class="state-sidebar-header"><span>State</span><span id="stateCurrentLabel">—</span></div>
       <div class="state-line" id="stateLine"></div>
       <div class="state-meta" id="stateMeta"></div>
@@ -450,7 +443,7 @@
     </div>
 
     <!-- Attached timeline sidebar (right): one dash per message, links to discussion -->
-    <div class="timeline-sidebar" id="timelineSidebar" onmouseenter="expandSidebar('timeline')" onmouseleave="collapseSidebar('timeline')">
+    <div class="timeline-sidebar" id="timelineSidebar">
       <div class="timeline-sidebar-header"><span>Timeline</span></div>
       <div class="timeline-dashes" id="timelineDashes"></div>
       <div class="timeline-list" id="timelineList"></div>
@@ -1796,9 +1789,9 @@ function toggleHistorySidebar() {
       var curLabel = document.getElementById('stateCurrentLabel');
       if (curLabel) curLabel.textContent = STATE_LABELS[state] || state;
 
-      // Update meta panel if expanded
+      // Update meta panel (sidebar is always expanded)
       var metaEl = document.getElementById('stateMeta');
-      if (metaEl && document.getElementById('stateSidebar').classList.contains('expanded')) {
+      if (metaEl) {
         renderStateMeta(metaEl);
       }
     }

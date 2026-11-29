@@ -636,6 +636,9 @@
         set streamingElement(v) { streamingElement = v; },
         appendStreamingText(text) {
           text = stripToolCallJson(text);
+          // Processing/thinking indicator must not linger as a separate card
+          // before the streaming card — hide it so streaming is the latest item.
+          hideThinkingIndicator();
           // Sequential flow: when transitioning from reasoning to streaming text,
           // collapse the reasoning card first so they never appear in parallel.
           if (!reasoningFinalized && reasoningElement) {

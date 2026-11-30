@@ -2941,6 +2941,23 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
           return;
         }
+        // If tools have already been called in this session, the model has
+        // had its chance to act on results. A second text-only response means
+        // it's stuck narrating instead of acting or finishing — terminate
+        // immediately rather than nudging again.
+        if (this._toolCallHistory && this._toolCallHistory.length > 0 && ctx.consecutiveTextOnly >= 2) {
+          this.log('[TOOL-RESULT] Model not acting on tool results after text-only streak — forcing turn end', 'error');
+          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+          if (options.streaming) {
+            if (!textAlreadyStreamed) {
+              for (const textChunk of textBuffer) {
+                yield { type: 'text', text: textChunk, timestamp: Date.now() };
+              }
+            }
+          }
+          yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+          return;
+        }
         // @task:T32 — When tools have already been called, the generic nudge is
         // too weak: the model keeps narrating instead of acting on results or
         // finishing. Give it a specific directive based on prior tool calls.

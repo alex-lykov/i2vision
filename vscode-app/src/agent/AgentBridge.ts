@@ -4547,8 +4547,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           setTimeout(() => reject(new Error('Stream chunk timeout')), timeoutMs)
         );
         const result = await Promise.race([iterator.next(), timeout]);
-        yield result.value;
         if (result.done) break;
+        yield result.value;
       }
     } catch (e: any) {
       if (e instanceof Error && e.message === 'Stream chunk timeout') {

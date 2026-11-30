@@ -623,7 +623,7 @@ export class AgentTabManager {
         forceFreshSession  // Force fresh session for new chats
       );
       for await (const chunk of streamGenerator) {
-        if (this.cancelTokenSource.token.isCancellationRequested) {
+        if (this.cancelTokenSource && this.cancelTokenSource.token.isCancellationRequested) {
           this.log('Processing cancelled by user');
           this.sendToWebview({ command: 'stopped', timestamp: Date.now() });
           break;

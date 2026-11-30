@@ -4558,19 +4558,35 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     timeoutMs: number
   ): AsyncGenerator<T> {
     const iterator = generator[Symbol.asyncIterator]();
-    let timedOut = false;
+    const startedAt = Date.now();
+    let lastMeaningfulChunk = Date.now();
     try {
       while (true) {
+        const now = Date.now();
+        const elapsed = Math.max(now - startedAt, now - lastMeaningfulChunk);
+        if (elapsed >= timeoutMs) {
+          this.log(`[StreamTimeout] Stream stalled after ${timeoutMs}ms — breaking`);
+          break;
+        }
+        const remaining = timeoutMs - elapsed;
         const timeout = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Stream chunk timeout')), timeoutMs)
+          setTimeout(() => reject(new Error('Stream chunk timeout')), remaining)
         );
         const result = await Promise.race([iterator.next(), timeout]);
         if (result.done) break;
+        const chunk: any = result.value;
+        if (chunk && (chunk.text || chunk.reasoning || chunk.done || chunk.toolCalls)) {
+          lastMeaningfulChunk = Date.now();
+        }
         yield result.value;
+        // Yield to the event loop on empty chunks so a tight read() loop
+        // (SSE keep-alives / empty data events) doesn't starve the timeout.
+        if (chunk && !chunk.text && !chunk.reasoning && !chunk.done && !chunk.toolCalls) {
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
       }
     } catch (e: any) {
       if (e instanceof Error && e.message === 'Stream chunk timeout') {
-        timedOut = true;
         this.log(`[StreamTimeout] Stream stalled after ${timeoutMs}ms — breaking`);
       } else {
         throw e;
@@ -4578,9 +4594,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
     // Do NOT await iterator.return() — it can block forever if reader.read()
     // is still pending (native promise can't be cancelled). Fire and forget.
-    if (timedOut) {
-      void iterator.return?.(undefined);
-    }
+    void iterator.return?.(undefined);
   }
 
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {

@@ -2931,7 +2931,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
           return;
         }
-        const nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
+        // @task:T32 — When tools have already been called, the generic nudge is
+        // too weak: the model keeps narrating instead of acting on results or
+        // finishing. Give it a specific directive based on prior tool calls.
+        let nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
+        if (this._toolCallHistory && this._toolCallHistory.length > 0) {
+          const lastTool = this._toolCallHistory[this._toolCallHistory.length - 1];
+          nudgeMessage = `You already called ${lastTool.toolName} and received results — either call a tool to act on them now, or provide a FINAL ANSWER if the task is complete. Text-only responses make no changes.`;
+        }
         messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
         continue;
       }
@@ -3421,10 +3428,13 @@ Example:
       }
 
       let assistantContent = responseText;
+      // @task:T31 — Don't echo "Executed: toolName" as assistant content; it leaks
+      // into later turns and gets re-narrated as duplicated text. tool_calls field
+      // already records what was called.
       // When model outputs text prose alongside actual JSON tool calls, don't save
       // the prose to history — it teaches the model that "I will: Calling X" is valid.
       if (currentIterationToolCalls.length > 0) {
-        assistantContent = `Executed: ${currentIterationToolCalls.map(tc => tc.toolName).join(', ')}`;
+        assistantContent = '';
       } else if (!assistantContent || assistantContent.trim() === '') {
         assistantContent = 'No tool calls.';
       }
@@ -3966,7 +3976,56 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       if (typeof inner !== 'string' && (typeof inner !== 'object' || inner === null)) break;
       args = inner;
     }
-    return args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, any>) : {};
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return {};
+    // @task:T33 — Normalize common argument-name aliases models hallucinate
+    // (e.g. "dir" instead of "path" for list_directory, "file" instead of "path"
+    // for read_file/write_file). Only alias when the canonical key is absent.
+    const ALIASES: Record<string, string> = {
+      dir: 'path',
+      file: 'path',
+      file_path: 'path',
+      filepath: 'path',
+      contents: 'content',
+      text: 'content',
+      cmd: 'command',
+      command: 'cmd',
+    };
+    const normalized: Record<string, any> = {};
+    for (const [key, value] of Object.entries(args)) {
+      const canonical = ALIASES[key] ?? key;
+      if (!(canonical in normalized)) {
+        normalized[canonical] = value;
+      }
+    }
+    return normalized;
+  }
+
+  static normalizeToolName(name: string): string {
+    // @task:T33 — Normalize common tool-name abbreviations models hallucinate
+    // (e.g. "list_dir" instead of "list_directory", "ls" instead of
+    // "list_directory"). Returns the input unchanged if no alias matches.
+    const ALIASES: Record<string, string> = {
+      list_dir: 'list_directory',
+      ls: 'list_directory',
+      read: 'read_file',
+      write: 'write_file',
+      search: 'search_files',
+      grep: 'search_files',
+      terminal: 'run_terminal',
+      shell: 'run_terminal',
+      exec: 'run_terminal',
+      build: 'run_build',
+      compile: 'run_build',
+      commit: 'git_commit',
+      status: 'git_status',
+      diff: 'git_diff',
+      log: 'git_log',
+      branch: 'git_branch',
+      revert: 'revert_file',
+      snapshot: 'list_snapshots',
+      kill: 'kill_terminal',
+    };
+    return ALIASES[name] ?? name;
   }
 
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
@@ -4155,6 +4214,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     const deduped: LLMToolCall[] = [];
     for (const call of toolCalls) {
       call.arguments = AgentBridge.normalizeToolArguments(call.arguments);
+      call.name = AgentBridge.normalizeToolName(call.name);
       let key: string;
       try {
         key = call.name + '|' + JSON.stringify(call.arguments ?? {});

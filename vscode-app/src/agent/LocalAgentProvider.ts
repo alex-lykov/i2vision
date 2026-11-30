@@ -547,7 +547,8 @@ export class LocalAgentProvider {
         methodCandidates: yamlConfig.streaming?.methodCandidates || [],
         fallbackToNonStreaming: yamlConfig.streaming?.fallbackToNonStreaming ?? true,
         fallbackChunkSize: yamlConfig.streaming?.fallbackChunkSize || 500,
-        fallbackChunkDelayMs: yamlConfig.streaming?.fallbackChunkDelayMs || 50
+        fallbackChunkDelayMs: yamlConfig.streaming?.fallbackChunkDelayMs || 50,
+        streamChunkTimeoutSeconds: yamlConfig.streaming?.streamChunkTimeoutSeconds || 30
       },
       
       // MCP section
@@ -768,7 +769,8 @@ export class LocalAgentProvider {
         methodCandidates: [],
         fallbackToNonStreaming: true,
         fallbackChunkSize: 500,
-        fallbackChunkDelayMs: 50
+        fallbackChunkDelayMs: 50,
+        streamChunkTimeoutSeconds: 30
       },
       mcp: {
         enabled: false,

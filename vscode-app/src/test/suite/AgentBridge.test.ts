@@ -120,6 +120,7 @@ function makeTestConfig(overrides?: Partial<AgentConfig['model']>): AgentConfig 
       fallbackToNonStreaming: true,
       fallbackChunkSize: 100,
       fallbackChunkDelayMs: 50,
+      streamChunkTimeoutSeconds: 30,
     },
     mcp: {
       enabled: false,

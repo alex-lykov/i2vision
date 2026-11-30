@@ -120,7 +120,7 @@ export interface AgentConfig {
   discovery: { maxSearchTerms: number; maxCandidates: number; frameworkProfiles: Record<string, any> };
   execution: { enableBuildVerification: boolean; buildCommand: string; buildTimeoutSeconds: number; enableSynthesis: boolean; synthesisOnlyForNonModification: boolean; fileOperations: { mode: string; shell: { executable: string; useNoProfile: boolean; readFileEnabled: boolean; writeFileEnabled: boolean; listDirectoryEnabled: boolean; regexSearchEnabled: boolean } }; longRunningPatterns?: string[] };
   formatting: { chunkSize: number; delayMs: number; maxObservationChars: number };
-  streaming: { enabled: boolean; methodCandidates: string[]; fallbackToNonStreaming: boolean; fallbackChunkSize: number; fallbackChunkDelayMs: number };
+  streaming: { enabled: boolean; methodCandidates: string[]; fallbackToNonStreaming: boolean; fallbackChunkSize: number; fallbackChunkDelayMs: number; streamChunkTimeoutSeconds: number };
   mcp: { enabled: boolean; injectClusterContext: boolean; directCliEnabled: boolean; allowedToolPrefixes: string[]; strictToolNamePolicy: boolean };
   systemPromptRules?: { rules: string[] };
   context?: { default: ContextProfile; tasks?: Record<string, TaskContextProfile> };
@@ -1912,10 +1912,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.llmAdapter.lastKnownMessageChars = messages.reduce((s, m) => s + m.content.length, 0);
         } else {
           const streamResponse = rawResponse as AsyncGenerator<LLMChunk>;
+          const streamChunkTimeoutMs = (this.config.streaming?.streamChunkTimeoutSeconds || 30) * 1000;
+          const timedStream = this.withStreamTimeout(streamResponse, streamChunkTimeoutMs);
           let reasoningCaptured = false; let gotAnything = false;
           let thinkingStreamed = false;
           let _chunkDiagCount = 0;
-          for await (const chunk of streamResponse) {
+          for await (const chunk of timedStream) {
             // if (_chunkDiagCount++ < 5) {
             //   this.log(`[STREAM-DIAG] chunk#${_chunkDiagCount} keys=${Object.keys(chunk as any).join(',')} reasoningLen=${(chunk as any).reasoning?.length ?? 0} textLen=${(chunk as any).text?.length ?? 0} toolCalls=${Array.isArray((chunk as any).toolCalls) ? (chunk as any).toolCalls.length : 0}`);
             // }
@@ -4525,6 +4527,39 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * identically for both streaming and non-streaming paths.
    */
   private providerRateLimiter: ProviderRateLimiter;
+
+  /**
+   * Wraps an async generator so that each yield is bounded by a per-chunk
+   * timeout. If the upstream stream stalls (no chunk arrives within
+   * `timeoutMs`), the generator is terminated early and the partial response
+   * is treated as complete. This prevents the `for await` stream loop from
+   * blocking forever when an SSE provider keeps the connection open but stops
+   * sending data.
+   */
+  private async *withStreamTimeout<T>(
+    generator: AsyncGenerator<T>,
+    timeoutMs: number
+  ): AsyncGenerator<T> {
+    const iterator = generator[Symbol.asyncIterator]();
+    try {
+      while (true) {
+        const timeout = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Stream chunk timeout')), timeoutMs)
+        );
+        const result = await Promise.race([iterator.next(), timeout]);
+        yield result.value;
+        if (result.done) break;
+      }
+    } catch (e: any) {
+      if (e instanceof Error && e.message === 'Stream chunk timeout') {
+        this.log(`[StreamTimeout] Stream stalled after ${timeoutMs}ms — breaking`);
+      } else {
+        throw e;
+      }
+    } finally {
+      await iterator.return?.(undefined);
+    }
+  }
 
   private async callLLMStreaming(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse | AsyncGenerator<any>> {
     this.log(`callLLMStreaming: invoking llmAdapter (msgs=${messages.length}, tools=${tools?.length || 0})`);

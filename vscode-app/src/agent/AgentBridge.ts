@@ -2191,64 +2191,72 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
 
           // If the stream yielded nothing, fallback to non‑streaming call
+          // Unless reasoning was streamed — treat that as the response instead of hanging on callLLM().
           if (!gotAnything) {
-            this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
-            const plainResponse = await this.callLLM(messages, tools);
-            const plain = plainResponse as LLMResponse;
-            responseText = plain.content || (plain as any).reasoning || '';
-            this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${((plain as any).reasoning || '').length}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
-            this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
-            let reasoningText = (plain as any).reasoning || '';
-            if (reasoningText) {
-              iterationReasoning = reasoningText;
-              yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
-              yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
-              yield { type: 'thinkingComplete', timestamp: Date.now() };
-            }
-            this.log(`[TOOL_DEBUG] plain object keys: ${Object.keys(plain).join(', ')}`);
-            this.log(`[TOOL_DEBUG] plain.toolCalls type: ${typeof plain.toolCalls}, isArray: ${Array.isArray(plain.toolCalls)}, length: ${plain.toolCalls?.length}`);
-            if (plain.toolCalls && plain.toolCalls.length > 0) {
-              this.log(`[TOOL_DEBUG] First toolCall: ${JSON.stringify(plain.toolCalls[0])}`);
-            }
-            
-            streamingToolCalls = plain.toolCalls?.map(tc => {
-              // Handle both flat {name} and nested {function: {name}} structures
-              const name = tc.name || (tc as any).function?.name || '';
-              const args = tc.arguments ?? (tc as any).function?.arguments ?? {};
-              const result = { id: tc.id, name, arguments: AgentBridge.normalizeToolArguments(args) };
-              this.log(`[TOOL_NORMALIZE] Raw: ${JSON.stringify(tc)} → Normalized: ${JSON.stringify(result)}`);
-              return result;
-            }).filter(tc => {
-              const keep = !!tc.name;
-              if (!keep) this.log(`[TOOL_FILTER] Dropping tool call with no name: ${JSON.stringify(tc)}`);
-              return keep;
-            }) || [];
-            
-            this.log(`[TOOL_EXTRACT] Non-streaming: extracted ${streamingToolCalls.length} tool calls: ${JSON.stringify(streamingToolCalls)}`);
-            if (plain.tokenUsage) {
-              this._lastTokenUsage = plain.tokenUsage;
-              this.llmAdapter.lastKnownPromptTokens = plain.tokenUsage.prompt;
-              if (this.llmAdapter.providerCapabilities?.contextCompaction && this.sessionManager) {
-                const sessionManagerAny = this.sessionManager as any;
-                if (sessionManagerAny.updateTokenUsage) {
-                  sessionManagerAny.updateTokenUsage(plain.tokenUsage.prompt, plain.tokenUsage.completion);
-                }
-              }
+            if (thinkingStreamed && iterationReasoning.trim().length > 0) {
+              this.log('[AgentBridge] Streaming yielded only reasoning – using it as response, skipping non‑streaming fallback');
+              responseText = iterationReasoning;
+              textBuffer = [responseText];
+              gotAnything = true;
             } else {
-              const promptTokens = this.estimateTokens(messages);
-              const completionTokens = Math.ceil(responseText.length / 4);
-              this._lastTokenUsage = { prompt: promptTokens, completion: completionTokens, total: promptTokens + completionTokens };
-              this.llmAdapter.lastKnownPromptTokens = promptTokens;
-              this.log(`Estimated token usage (non‑streaming fallback): prompt=${promptTokens}, completion=${completionTokens}`);
+              this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
+              const plainResponse = await this.callLLM(messages, tools);
+              const plain = plainResponse as LLMResponse;
+              responseText = plain.content || (plain as any).reasoning || '';
+              this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${((plain as any).reasoning || '').length}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
+              this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
+              let reasoningText = (plain as any).reasoning || '';
+              if (reasoningText) {
+                iterationReasoning = reasoningText;
+                yield { type: 'reasoning', reasoning: reasoningText, timestamp: Date.now() };
+                yield { type: 'thinkingChunk', text: reasoningText, timestamp: Date.now() };
+                yield { type: 'thinkingComplete', timestamp: Date.now() };
+              }
+              this.log(`[TOOL_DEBUG] plain object keys: ${Object.keys(plain).join(', ')}`);
+              this.log(`[TOOL_DEBUG] plain.toolCalls type: ${typeof plain.toolCalls}, isArray: ${Array.isArray(plain.toolCalls)}, length: ${plain.toolCalls?.length}`);
+              if (plain.toolCalls && plain.toolCalls.length > 0) {
+                this.log(`[TOOL_DEBUG] First toolCall: ${JSON.stringify(plain.toolCalls[0])}`);
+              }
+              
+              streamingToolCalls = plain.toolCalls?.map(tc => {
+                // Handle both flat {name} and nested {function: {name}} structures
+                const name = tc.name || (tc as any).function?.name || '';
+                const args = tc.arguments ?? (tc as any).function?.arguments ?? {};
+                const result = { id: tc.id, name, arguments: AgentBridge.normalizeToolArguments(args) };
+                this.log(`[TOOL_NORMALIZE] Raw: ${JSON.stringify(tc)} → Normalized: ${JSON.stringify(result)}`);
+                return result;
+              }).filter(tc => {
+                const keep = !!tc.name;
+                if (!keep) this.log(`[TOOL_FILTER] Dropping tool call with no name: ${JSON.stringify(tc)}`);
+                return keep;
+              }) || [];
+              
+              this.log(`[TOOL_EXTRACT] Non-streaming: extracted ${streamingToolCalls.length} tool calls: ${JSON.stringify(streamingToolCalls)}`);
+              if (plain.tokenUsage) {
+                this._lastTokenUsage = plain.tokenUsage;
+                this.llmAdapter.lastKnownPromptTokens = plain.tokenUsage.prompt;
+                if (this.llmAdapter.providerCapabilities?.contextCompaction && this.sessionManager) {
+                  const sessionManagerAny = this.sessionManager as any;
+                  if (sessionManagerAny.updateTokenUsage) {
+                    sessionManagerAny.updateTokenUsage(plain.tokenUsage.prompt, plain.tokenUsage.completion);
+                  }
+                }
+              } else {
+                const promptTokens = this.estimateTokens(messages);
+                const completionTokens = Math.ceil(responseText.length / 4);
+                this._lastTokenUsage = { prompt: promptTokens, completion: completionTokens, total: promptTokens + completionTokens };
+                this.llmAdapter.lastKnownPromptTokens = promptTokens;
+                this.log(`Estimated token usage (non‑streaming fallback): prompt=${promptTokens}, completion=${completionTokens}`);
+              }
+              this.llmAdapter.lastKnownMessageCount = messages.length;
+              this.llmAdapter.lastKnownMessageChars = messages.reduce((s, m) => s + m.content.length, 0);
+              // Skip remaining streaming handling for this iteration (fallback already applied)
+              // No continue; let execution proceed to post‑stream processing
+              
+              // FIX: Skip extractFinalResponse for non-streaming fallback - content is already clean
+              textBuffer = [responseText || ''];
+              gotAnything = true; // Mark as successful to avoid empty response detection
             }
-            this.llmAdapter.lastKnownMessageCount = messages.length;
-            this.llmAdapter.lastKnownMessageChars = messages.reduce((s, m) => s + m.content.length, 0);
-            // Skip remaining streaming handling for this iteration (fallback already applied)
-            // No continue; let execution proceed to post‑stream processing
-            
-            // FIX: Skip extractFinalResponse for non-streaming fallback - content is already clean
-            textBuffer = [responseText || ''];
-            gotAnything = true; // Mark as successful to avoid empty response detection
           }
 
           // If the LLM provider did not include usage data (e.g. 3D LLM proxy SSE stream),

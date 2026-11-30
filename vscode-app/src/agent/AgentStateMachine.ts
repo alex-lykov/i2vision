@@ -206,7 +206,7 @@ export function isExplorationToolCall(toolName: string, args?: Record<string, an
 export const MAX_ACTION_VIOLATIONS = 2;
 
 /** Max total consecutive text-only responses before global hard stop */
-export const MAX_CONSECUTIVE_TEXT_ONLY = 6;
+export const MAX_CONSECUTIVE_TEXT_ONLY = 4;
 
 export interface ToolCallRecord {
   toolName: string;

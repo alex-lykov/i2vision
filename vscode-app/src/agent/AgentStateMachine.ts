@@ -638,6 +638,20 @@ export const TRANSITIONS: StateTransition[] = [
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
+
+  // PLANNING → ACTION (LLM still reasoning/narrating after planning turn - force action)
+  {
+    from: AgentState.PLANNING,
+    to: AgentState.ACTION,
+    event: AgentEvent.REASONING,
+    guard: (ctx) => ctx.consecutivePlanning >= 1,
+    description: 'Planning turn exhausted, forcing action on reasoning text',
+    action: (ctx) => ({
+      consecutivePlanning: 0,
+      inPlanLoop: true,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
   
   // ACTION → CONSTRAINTS (LLM returned tool calls)
   { 
@@ -663,6 +677,17 @@ export const TRANSITIONS: StateTransition[] = [
       inPlanLoop: (ctx.consecutivePlans + 1) >= 2,
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
       consecutiveActionViolations: ctx.consecutiveActionViolations + 1,
+    }),
+  },
+
+  // ACTION → ACTION (LLM still narrating in action state - count as text-only)
+  {
+    from: AgentState.ACTION,
+    to: AgentState.ACTION,
+    event: AgentEvent.REASONING,
+    description: 'Reasoning text in ACTION state, tracking text-only streak',
+    action: (ctx) => ({
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
   
@@ -767,6 +792,41 @@ export const TRANSITIONS: StateTransition[] = [
     to: AgentState.VERIFY,
     event: AgentEvent.OBSERVATION_ANALYZED,
     description: 'No contradictions found, continuing verification',
+    action: (ctx) => ({
+      inBeliefRevision: false,
+    }),
+  },
+
+  // BELIEF_REVISION → REASONING (model still analyzing observations, max 2 turns)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.REASONING,
+    event: AgentEvent.REASONING,
+    description: 'Analyzing tool results in belief revision',
+    action: (ctx) => ({
+      consecutiveReasoning: ctx.consecutiveReasoning + 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // BELIEF_REVISION → PLANNING (model formulated next plan, ready to act)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.PLANNING,
+    event: AgentEvent.PLAN_ONLY,
+    description: 'Plan formulated after belief revision, moving to planning',
+    action: (ctx) => ({
+      consecutivePlanning: 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // BELIEF_REVISION → COMPLETE (model provided final answer after belief revision)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Final answer after belief revision',
     action: (ctx) => ({
       inBeliefRevision: false,
     }),

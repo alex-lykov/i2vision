@@ -287,7 +287,7 @@ export class AgentBridge {
   
   // Track consecutive empty responses (proxy parse failures) to bound retry loop
   private _consecutiveEmptyResponses: number = 0;
-  private static readonly MAX_CONSECUTIVE_EMPTY_RESPONSES = 3;
+  private static readonly MAX_CONSECUTIVE_EMPTY_RESPONSES = 5;
   
   // ACTION mode protocol violation tracking — now managed by state machine context
   // (consecutiveActionViolations). This counter is removed; use stateMachine.context.consecutiveActionViolations.
@@ -2794,21 +2794,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
         // GLOBAL HARD STOP: Max consecutive text-only responses across ALL states
         if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
-          const emergencyStop = `🛑 EMERGENCY STOP: You have provided ${MAX_CONSECUTIVE_TEXT_ONLY}+ text-only responses without taking any action.\n\nThe agent is terminating this task.`;
-          messages.push({ role: 'user', content: emergencyStop, _isNudge: true });
-          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-          this.log(`EMERGENCY STOP: ${ctx.consecutiveTextOnly} consecutive text-only responses - forcing termination`, 'error');
-          // Must actually END the turn — `continue` here was a lie: the loop
-          // kept running for dozens more iterations in the 11:15–11:19 runaway.
-          if (options.streaming) {
-            if (!textAlreadyStreamed) {
-              for (const textChunk of textBuffer) {
-                yield { type: 'text', text: textChunk, timestamp: Date.now() };
-              }
-            }
-            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
-          }
-          return;
+          const nudgeMessage = `You have provided ${ctx.consecutiveTextOnly} consecutive text-only responses without using tools. You MUST call a tool to act on the task, or provide a FINAL ANSWER if the task is complete. Text-only analysis makes no changes.`;
+          messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          this.log(`Text-only streak at ${ctx.consecutiveTextOnly} - nudging model to use tools (continuing)`, 'warn');
+          continue;
         }
 
         // COMPLETE state: Natural exit — task is done
@@ -2929,43 +2918,52 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         ctx.consecutiveTextOnly++;
         this.log(`Text-only response (consecutiveTextOnly: ${ctx.consecutiveTextOnly}): model provided analysis without tool calls`);
         if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
-          this.log(`Text-only streak hit ${ctx.consecutiveTextOnly} - forcing turn end`, 'error');
-          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-          if (options.streaming) {
-            if (!textAlreadyStreamed) {
-              for (const textChunk of textBuffer) {
-                yield { type: 'text', text: textChunk, timestamp: Date.now() };
-              }
-            }
-            yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
-          }
-          return;
-        }
-        // If tools have already been called in this session, the model has
-        // had its chance to act on results. A second text-only response means
-        // it's stuck narrating instead of acting or finishing — terminate
-        // immediately rather than nudging again.
-        if (this._toolCallHistory && this._toolCallHistory.length > 0 && ctx.consecutiveTextOnly >= 2) {
-          this.log('[TOOL-RESULT] Model not acting on tool results after text-only streak — forcing turn end', 'error');
-          this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-          if (options.streaming) {
-            if (!textAlreadyStreamed) {
-              for (const textChunk of textBuffer) {
-                yield { type: 'text', text: textChunk, timestamp: Date.now() };
-              }
-            }
-          }
-          yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
-          return;
+          this.log(`Text-only streak at ${ctx.consecutiveTextOnly} - nudging model to use tools (continuing)`, 'warn');
         }
         // @task:T32 — When tools have already been called, the generic nudge is
         // too weak: the model keeps narrating instead of acting on results or
-        // finishing. Give it a specific directive based on prior tool calls.
-        let nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
-        if (this._toolCallHistory && this._toolCallHistory.length > 0) {
+        // finishing. Give it a specific directive based on prior tool calls and
+        // detect any tools mentioned in the narration so we can point to them.
+        const trimmedResponse = responseText.trim();
+        const lowerResponse = trimmedResponse.toLowerCase();
+        const toolMentionPatterns = [
+          // Natural language "read" references to specific files
+          { pattern: /(?:read|look at|check|open|view)\s+(?:the\s+)?(README|AGENTS|changelog|package\.json|\w+\.(?:md|kt|java|ts|js|json|xml|gradle|yml|yaml))\b/i, tool: 'read_file', message: null },
+          // Literal tool name references
+          { pattern: /read_file\s*(?:to|for|from|on|the)?\s*(['"]?)([^'"]+\.md|['"]?[^'"]*\.kt|['"]?[^'"]*)/i, tool: 'read_file', message: null },
+          { pattern: /apply_edits\s*(?:on|to|for)/i, tool: 'apply_edits', message: null },
+          { pattern: /write_file\s*(?:to|for|with)/i, tool: 'write_file', message: null },
+          { pattern: /search_files\s*(?:for|with|using)/i, tool: 'search_files', message: null },
+          { pattern: /run_terminal\s*(?:with|using|command)/i, tool: 'run_terminal', message: null },
+          { pattern: /list_directory/i, tool: 'list_directory', message: null },
+        ];
+
+        let nudgeMessage = null;
+        let detectedTool = null;
+        let detectedFile = null;
+        for (const { pattern, tool, message } of toolMentionPatterns) {
+          const match = trimmedResponse.match(pattern);
+          if (match) {
+            detectedTool = tool;
+            detectedFile = match[1] || match[2] || null;
+            this.log(`TOOL CALL ENFORCEMENT: LLM mentioned ${tool} but didn't call it`, 'warn');
+            break;
+          }
+        }
+
+        if (detectedTool === 'read_file' && detectedFile) {
+          nudgeMessage = `You mentioned reading "${detectedFile}" but did not call read_file. CALL read_file NOW with path: "${detectedFile}". Text-only responses make no changes.`;
+        } else if (detectedTool) {
+          nudgeMessage = `You mentioned ${detectedTool} but did not call it. CALL ${detectedTool} NOW with the required arguments. Text-only responses make no changes.`;
+        } else if (this._toolCallHistory && this._toolCallHistory.length > 0) {
           const lastTool = this._toolCallHistory[this._toolCallHistory.length - 1];
           nudgeMessage = `You already called ${lastTool.toolName} and received results — either call a tool to act on them now, or provide a FINAL ANSWER if the task is complete. Text-only responses make no changes.`;
         }
+
+        if (!nudgeMessage) {
+          nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
+        }
+
         messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
         continue;
       }

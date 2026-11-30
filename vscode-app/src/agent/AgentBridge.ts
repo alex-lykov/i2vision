@@ -4558,6 +4558,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     timeoutMs: number
   ): AsyncGenerator<T> {
     const iterator = generator[Symbol.asyncIterator]();
+    let timedOut = false;
     try {
       while (true) {
         const timeout = new Promise<never>((_, reject) =>
@@ -4569,12 +4570,16 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       }
     } catch (e: any) {
       if (e instanceof Error && e.message === 'Stream chunk timeout') {
+        timedOut = true;
         this.log(`[StreamTimeout] Stream stalled after ${timeoutMs}ms — breaking`);
       } else {
         throw e;
       }
-    } finally {
-      await iterator.return?.(undefined);
+    }
+    // Do NOT await iterator.return() — it can block forever if reader.read()
+    // is still pending (native promise can't be cancelled). Fire and forget.
+    if (timedOut) {
+      void iterator.return?.(undefined);
     }
   }
 

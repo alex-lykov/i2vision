@@ -316,6 +316,45 @@ Model ID patterns determine the provider:
 | Error cooldown           | ✅ (5 min after 3×500) | ❌          | ❌               | ❌             |
 | Provider-specific params  | `thinking_enabled`, `search_enabled` | `safe_prompt`, `random_seed` | — | — |
 
+## YAML Capability Overlays (`@anchor:provider-capability-overlay`)
+
+Provider capabilities can be managed in YAML **in parallel** with the built-in
+`PROVIDER_PROFILES` (TypeScript). This is the incremental-migration seam: a
+field moves from TypeScript into YAML by declaring it in the overlay file;
+removing it restores the built-in value. A missing or malformed file is
+non-fatal — the built-in profile stays in charge.
+
+**Data flow**
+
+```
+resources/provider-capabilities/<providerId>.yaml
+        │  ProviderCapabilitiesConfigLoader.initialize()  (at extension activate)
+        ▼
+ProviderCapabilityRegistry  (Map<providerId, ProviderProfileOverlay>)
+        │  applyProviderOverlay(base)  — merge one field/kind at a time
+        ▼
+getProviderProfile(id)  →  merged ProviderProfile
+        │
+        ├─ buildToggleSupport()            (AgentTabManager)
+        ├─ reconcileProviderSettings()     (ProviderProfile)
+        ├─ getTooling() / composeToolRequest()
+        └─ AgentBridge.isToolUsable()      (experimental_supported_tools gate)
+```
+
+**Overlay schema** (`ProviderProfileOverlay`): any of `capabilities`,
+`tooling`, `toolingOverrides`, `search`, `prompt`, `supportsThinking`. Each
+capability kind (`reasoning`, `vision`, `customParams`,
+`experimentalSupportedTools`) is replaced wholesale when the overlay declares it,
+so one kind can live in YAML while the others stay in TypeScript.
+
+**`experimental_supported_tools`** (Codex model-catalog semantics): a per-model
+built-in tool allow-list. `mode: allowlist | all | none` (`tools` required for
+`allowlist`), `ui.reflected` to surface a read-only "Tools" chip list in the
+agent tab. Enforced in `AgentBridge.isToolUsable()`: `none` hides every built-in
+tool, `allowlist` drops any tool not listed. Shipped overlays:
+`openai.yaml` (Atria-Dawn allow-list + `toolingOverrides`) and `atria.yaml`
+(dedicated Atria provider allow-list).
+
 ## Tool Call Extraction (ThreeDLlmProvider)
 
 Because the 3D LLM proxy sometimes returns tool calls as raw text rather than

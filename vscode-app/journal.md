@@ -20,7 +20,7 @@ Format:
 ## 2026-12-01 — T35: Atria-Dawn text-JSON tool-call contract
 - Outcome: Atria-Dawn (openai provider, per-model `nativeToolCalls=false`) was told to use the native `tool_calls` field while `AgentBridge.parseToolCallsFromText` parses tool calls from reply text, so the model narrated instead of acting. `openai.yaml` `toolCallingFormat`/`behavioralRules` (and the `ProviderPromptConfigLoader` openai default) now specify a single text-JSON object (`{"name":...,"arguments":{...}}`, no fences/DSML, `FINAL ANSWER:` when done). REASONING/PLAN_ONLY/default text-only nudges in `AgentBridge` now carry the exact JSON shape + offered tool names (`getOfferedToolNames`).
 - Key decision: Keep the misbehavior nudge JSON-example-free (T10 anti-mirror-loop) and channel-agnostic; only the prompt and the actionable nudges carry the literal JSON shape. `atria.yaml` documents the transport with `@anchor:atria-text-json-tool-calls`.
-- Commit: 0f244e8
+- Commit: 4361e41
 - Task: tasks/done/T35-atria-dawn-force-text-json-tool-calls-not-native-prompt-mis.md
 
 ## 2026-11-26 — T28: Declarative provider capabilities (reasoning, vision, custom params)

@@ -997,6 +997,19 @@ export class AgentBridge {
   }
 
   /**
+   * Tool names actually offered this turn: the layer filter, the provider gate
+   * (`isToolUsable`, which includes the `experimental_supported_tools` allow-list
+   * and the user "Limit tools" toggle) all applied. Nudges/prompts that name
+   * tools must read this instead of a hardcoded list, or they tell the model to
+   * call a tool the profile excludes. (`@anchor:provider-capability-overlay`)
+   */
+  private getOfferedToolNames(): string[] {
+    return this.getTools(undefined, 'all')
+      .map((t) => (t as any).function?.name ?? (t as any).name)
+      .filter((n): n is string => typeof n === 'string' && n.length > 0);
+  }
+
+  /**
    * Drop tools the current provider cannot actually execute. `web_search` is a
    * **client-side** search tool: it is offered only when the provider profile's
    * search executor actually runs on the client. A `server` / `proxy` executor
@@ -2984,9 +2997,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             continue;
           }
 
-          // First violation: Strong nudge
+          // First violation: Strong nudge (only mutating tools the model has).
+          const mutatingOffered = this
+            .getOfferedToolNames()
+            .filter((n) => ['apply_edits', 'write_file', 'run_terminal', 'git_commit'].includes(n));
+          if (mutatingOffered.length === 0) {
+            // The allow-list exposes no mutating tool — the model cannot act on
+            // the workspace, so do not fabricate a violation. Let the turn end.
+            this.log('Action-violation suppressed: no mutating tool offered (allow-list)');
+            break;
+          }
           const violationNudgeCount = this.trackNudge('action-violation');
-          const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${violations}/${MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nThis is your ONLY warning. Next violation terminates the session.`;
+          const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${violations}/${MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (${mutatingOffered.join(', ')}).\n\nThis is your ONLY warning. Next violation terminates the session.`;
           messages.push({ role: 'user', content: violationNudge, _isNudge: true });
           this.log(`[NUDGE:action-violation#${violationNudgeCount}] ${violationNudge}`, 'warn');
           continue;
@@ -3015,8 +3037,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           // The force override to PLAN_ONLY only triggers at consecutiveReasoning >= 2
           // (3rd turn), so we nudge earlier to avoid 3 iterations of pure narration.
           if (ctx.consecutiveReasoning >= 1) {
+            // Only tools the provider/model actually offers (allow-list aware).
+            const offeredTools = this.getOfferedToolNames();
+            if (offeredTools.length === 0) {
+              // e.g. `experimental_supported_tools: none` — there is nothing to
+              // call, so a text answer is the only valid outcome. Let it finish
+              // instead of nudging the model toward a tool it does not have.
+              this.log('Reasoning phase: no tools offered (allow-list) — allowing completion');
+              break;
+            }
             const reasoningNudgeCount = this.trackNudge('reasoning-to-tools');
-            const reasoningNudge = `You've analyzed the task. Now STOP reasoning and CALL A TOOL to act on it.\n\nYou MUST invoke a tool (read_file, list_directory, search_files, apply_edits, write_file, run_terminal) through the structured tool-calling channel. Do not just describe what you would do — actually call it.`;
+            const reasoningNudge = `You've analyzed the task. Now STOP reasoning and CALL A TOOL to act on it.\n\nYou MUST invoke one of the available tools (${offeredTools.join(', ')}) through the structured tool-calling channel. Do not just describe what you would do — actually call it.`;
             messages.push({ role: 'user', content: reasoningNudge, _isNudge: true });
             this.log(`Reasoning nudge #${reasoningNudgeCount} sent — model must call tools next`);
             // Escalation: hard stop if reasoning nudge repeats MAX_NUDGE_REPEATS times

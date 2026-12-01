@@ -3033,6 +3033,22 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             textAlreadyStreamed = true;
           }
           this.log(`Reasoning phase: Allowing text analysis (turn ${ctx.consecutiveReasoning}/2, text-only count: ${ctx.consecutiveTextOnly})`);
+          // COMPLETION CHECK: a text-only turn that carries the FINAL ANSWER
+          // marker, or that follows an already-executed tool call, is the
+          // model's answer. End the turn instead of nudging it to call another
+          // tool — that nudge is what made the model loop (it re-called a tool
+          // after it had already answered). (`@anchor:reasoning-completion`)
+          const reasoningText = textBuffer.join('');
+          const hasFinalMarker = /\bFINAL\s+ANSWER\b/i.test(reasoningText);
+          const hadPriorToolCall = messages.some((m) => m.role === 'tool');
+          if (hasFinalMarker || hadPriorToolCall) {
+            this.log(
+              hasFinalMarker
+                ? 'Reasoning phase: FINAL ANSWER marker present — completing turn'
+                : 'Reasoning phase: text answer after a tool call — completing turn',
+            );
+            break;
+          }
           // On the second reasoning turn, nudge the model to call tools.
           // The force override to PLAN_ONLY only triggers at consecutiveReasoning >= 2
           // (3rd turn), so we nudge earlier to avoid 3 iterations of pure narration.

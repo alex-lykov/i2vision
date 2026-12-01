@@ -3084,7 +3084,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               break;
             }
             const reasoningNudgeCount = this.trackNudge('reasoning-to-tools');
-            const reasoningNudge = `You've analyzed the task. Now STOP reasoning and CALL A TOOL to act on it.\n\nYou MUST invoke one of the available tools (${offeredTools.join(', ')}) through the structured tool-calling channel. Do not just describe what you would do — actually call it.`;
+            const reasoningNudge = `You've analyzed the task. Now STOP reasoning and emit a JSON tool call to act on it.\n\nReply with ONLY one JSON object (no prose, no code fences):\n{"name":"tool_name","arguments":{"key":"value"}}\n\nUse one of the available tools (${offeredTools.join(', ')}). Do not just describe what you would do — emit the JSON tool call.`;
             messages.push({ role: 'user', content: reasoningNudge, _isNudge: true });
             this.log(`Reasoning nudge #${reasoningNudgeCount} sent — model must call tools next`);
             // Escalation: hard stop if reasoning nudge repeats MAX_NUDGE_REPEATS times
@@ -3117,7 +3117,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         if (responseEvent === AgentEvent.PLAN_ONLY) {
           const lastBuildError = messages.filter(m => m.role === 'tool' && typeof m.content === 'string' && m.content.includes('BUILD FAILED')).pop();
           const trimmedResponse = responseText.trim();
-          let nudgeMessage = `STOP describing plans. Use tool calling API NOW.`;
+          let nudgeMessage = `STOP describing plans. Emit a JSON tool call NOW — reply with ONLY one JSON object (no prose, no code fences): {"name":"tool_name","arguments":{"key":"value"}}`;
 
           // TOOL CALL ENFORCEMENT: Detect when LLM mentions specific tools but doesn't call them
           const toolMentionPatterns = [
@@ -3200,7 +3200,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         }
 
         if (!nudgeMessage) {
-          nudgeMessage = 'You provided analysis without using tools. Remember:\n- Use tool calls to actually DO things\n- Text-only responses make no changes\n- If task is complete, provide FINAL ANSWER';
+          const offered = this.getOfferedToolNames();
+          const toolHint = offered.length > 0 ? ` Available tools: ${offered.join(', ')}.` : '';
+          nudgeMessage = `You provided analysis without emitting a tool call. To act, reply with ONLY one JSON object (no prose, no code fences):\n{"name":"tool_name","arguments":{"key":"value"}}.${toolHint}\nIf the task is complete, reply with a final answer starting with FINAL ANSWER:`;
         }
 
         messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });

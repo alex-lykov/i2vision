@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-01 — T35: Atria-Dawn text-JSON tool-call contract
+- Outcome: Atria-Dawn (openai provider, per-model `nativeToolCalls=false`) was told to use the native `tool_calls` field while `AgentBridge.parseToolCallsFromText` parses tool calls from reply text, so the model narrated instead of acting. `openai.yaml` `toolCallingFormat`/`behavioralRules` (and the `ProviderPromptConfigLoader` openai default) now specify a single text-JSON object (`{"name":...,"arguments":{...}}`, no fences/DSML, `FINAL ANSWER:` when done). REASONING/PLAN_ONLY/default text-only nudges in `AgentBridge` now carry the exact JSON shape + offered tool names (`getOfferedToolNames`).
+- Key decision: Keep the misbehavior nudge JSON-example-free (T10 anti-mirror-loop) and channel-agnostic; only the prompt and the actionable nudges carry the literal JSON shape. `atria.yaml` documents the transport with `@anchor:atria-text-json-tool-calls`.
+- Commit: 0f244e8
+- Task: tasks/done/T35-atria-dawn-force-text-json-tool-calls-not-native-prompt-mis.md
+
 ## 2026-11-26 — T28: Declarative provider capabilities (reasoning, vision, custom params)
 - Outcome: Added `ProviderProfile.capabilities` as single source of truth for what each provider/model supports (reasoning effort levels, vision, custom gateway params). Updated all 7 provider profiles with structured capabilities. Settings reconciliation now validates `reasoningEffort`/`vision`/custom params against declared capabilities. Agent tab UI dynamically shows/hides/enables controls based on capabilities: Reasoning toggle, Effort dropdown (filtered to allowed values), Vision checkbox (per-model overrides). Removed deprecated `supportsThinking` in favor of `capabilities.reasoning.supported`.
 - Key decision: Capabilities are declarative and model-aware (via `modelOverrides`), driving UI generation, settings validation, and provider request building from one place. `AgentTabManager` sends capabilities in `provider_changed`/`models_list` messages; webview reads them dynamically.

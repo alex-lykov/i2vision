@@ -383,15 +383,24 @@ export class ProviderPromptConfigLoader {
   - File: \${currentFile}
   - Task: \${task}`,
 
-          toolCallingFormat: `## TOOL CALLING FORMAT
+          toolCallingFormat: `## TOOL CALLING FORMAT (TEXT-JSON)
 
-  Call tools using the native tool_calls field of the response.
+  Call tools by emitting a single JSON object in your reply text:
+  {"name":"tool_name","arguments":{"param":"value"}}
+
+  Rules:
   - Use only tools that are currently available
-  - When a tool is required, emit exactly one tool call
-  - Do not describe a tool call in prose; emit the tool call itself`,
+  - When action is required, emit exactly ONE JSON tool call object and nothing else
+  - No code fences, no XML/DSML tags, no "Calling:" prose — the raw JSON object only
+  - Every required argument MUST be present and non-empty
+  - When the task is complete, reply with a final answer that starts with \`FINAL ANSWER:\`
+
+  Examples:
+  {"name":"read_file","arguments":{"path":"src/main.ts"}}
+  {"name":"list_directory","arguments":{"path":".","recursive":false}}`,
 
           behavioralRules: [
-            'ALWAYS use tool calls. Never describe plans without executing',
+            'ALWAYS act by emitting a JSON tool call object; never only describe a plan',
             'FOR compilation: use run_build with compileKotlin (source code ONLY, NO tests)',
             'apply_edits: MAX 50 edits per call',
             'When build fails: READ failing files, FIX code, THEN re-run build',

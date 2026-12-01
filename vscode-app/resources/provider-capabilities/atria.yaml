@@ -9,6 +9,13 @@
 # so it is offered the workspace file/git/terminal/build tools only (web_search
 # is already hidden for the provider's `search.executor: none`). Mirrors the
 # upstream Codex model-catalog `experimental_supported_tools`.
+#
+# Tool-calling transport: Atria-Dawn is reached through the `openai` provider id
+# with a per-model override that sets `nativeToolCalls=false`, so the effective
+# system prompt is `resources/provider-prompts/openai.yaml`. That prompt uses the
+# TEXT-JSON contract (emit `{"name":...,"arguments":{...}}` in reply text), which
+# matches how AgentBridge.parseToolCallsFromText parses tool calls for this path.
+# (`@anchor:atria-text-json-tool-calls`)
 
 providerId: atria
 

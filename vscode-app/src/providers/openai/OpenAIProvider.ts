@@ -41,6 +41,12 @@ export class OpenAIProvider implements LLMProvider {
   private outputChannel?: any;
   private requestDefaults: OpenAIRequestDefaults;
   private readonly REQUEST_TIMEOUT_MS: number = 120000; // 2 min
+  // Per-read idle timeout for the SSE body. A gateway that opens the stream and
+  // then goes silent mid-reasoning (Atria-Dawn does exactly this) would otherwise
+  // leave reader.read() pending until the agent's outer 30s watchdog fires. Ending
+  // the stream at the source lets the non-streaming fallback / nudge path run
+  // promptly. Any received bytes (including SSE keep-alives) reset the timer.
+  private readonly STREAM_IDLE_TIMEOUT_MS: number = 20000;
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000;
   private readonly MAX_RETRY_DELAY_MS: number = 10000;
@@ -295,7 +301,26 @@ export class OpenAIProvider implements LLMProvider {
     let toolCalls: any[] = [];
 
     while (true) {
-      const { done, value } = await reader.read();
+      // Idle-timeout guard (see STREAM_IDLE_TIMEOUT_MS): race the read against a
+      // timer so a silent body ends the stream instead of hanging.
+      let idleTimer: any;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        idleTimer = setTimeout(
+          () => reject(new Error('OpenAI stream idle timeout')),
+          this.STREAM_IDLE_TIMEOUT_MS,
+        );
+      });
+      let readResult: any;
+      try {
+        readResult = await Promise.race([reader.read(), timeoutPromise]);
+      } catch (e) {
+        this.log(`[OpenAI] Stream idle for ${this.STREAM_IDLE_TIMEOUT_MS}ms — ending stream early`);
+        try { void reader.cancel?.(); } catch { /* ignore */ }
+        break;
+      } finally {
+        clearTimeout(idleTimer);
+      }
+      const { done, value } = readResult;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');

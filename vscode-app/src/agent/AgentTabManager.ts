@@ -33,6 +33,8 @@ const AGENT_TAB_PROVIDER_LABELS: Record<string, string> = {
   '3dllm': '3D LLM',
   mistral: 'Mistral',
   inception: 'Inception',
+  openai: 'OpenAI',
+  atria: 'Atria (Dawn)',
 };
 
 /**

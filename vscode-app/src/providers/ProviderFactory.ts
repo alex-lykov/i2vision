@@ -292,6 +292,43 @@ export class ProviderFactory {
         return provider;
       }
 
+      case 'atria': {
+        // Atria-Dawn behind an OpenAI-compatible gateway. Same transport as the
+        // `openai` provider; the base URL defaults to the profile's endpoint and
+        // the key resolves from `ATRIA_API_KEY` / settings. Text-only reasoning
+        // model: vision is pinned off. (`@anchor:provider-config-resolution`)
+        const baseUrl =
+          this.resolveBaseUrlSetting(model, 'atria') ||
+          this.resolveProviderSetting<string>(model, 'atria', 'url', 'baseUrl') ||
+          getProviderProfile('atria').baseUrl ||
+          'https://discovery-api.intern-ai.org.cn/v1';
+        const apiKey =
+          this.resolveProviderSetting<string>(model, 'atria', 'authentication', 'apiKey') ||
+          this.resolveApiKey('atria');
+        const defaultModel =
+          this.resolveProviderSetting<string>(model, 'atria', 'model', 'model') ||
+          (model.options?.defaultModel as string) ||
+          model.id ||
+          getProviderProfile('atria').defaultModel;
+        const provider = new OpenAIProvider(
+          baseUrl,
+          apiKey,
+          defaultModel,
+          this.errorHandler,
+          this.outputChannel,
+          {
+            stream: model.options?.stream as boolean | undefined,
+            thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
+            maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
+            searchEnabled: model.options?.searchEnabled as boolean | undefined,
+            reasoningEffort: model.options?.reasoningEffort as string | undefined,
+            vision: false,
+          },
+        );
+        provider.validateConfiguration();
+        return provider;
+      }
+
       default:
         throw new Error(
           `ProviderFactory: unknown provider "${providerId}" for model "${model.id}". ` +

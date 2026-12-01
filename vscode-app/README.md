@@ -221,6 +221,7 @@ selects a wire alias from the same toggles.
 | `free-deepseek` (proxy) | `deepseek-v4.1-flash` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `3dllm` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
+| `atria` (OpenAI-compatible) | `Atria-Dawn` | `https://discovery-api.intern-ai.org.cn/v1` (or settings) | `ATRIA_API_KEY` / settings |
 
 Every picker — the Settings provider list and the agent tab's Provider
 selector — is generated from one inventory (`PROVIDER_PROFILES`), so a provider
@@ -343,6 +344,11 @@ capabilities:
 `getProviderProfile()` returns the merged view, so every consumer
 (`buildToggleSupport`, `reconcileProviderSettings`, the agent-tab UI) sees the
 overlay without branching on a provider name. (`@anchor:provider-capability-overlay`)
+
+The overlay may also carry `toolingOverrides` (per-model function-channel
+pins): `openai.yaml` holds the `Atria-Dawn` prompt-channel override that used to
+live in `ProviderProfile.ts`. The dedicated `atria` provider ships its built-in
+tool allow-list in `resources/provider-capabilities/atria.yaml`.
 
 The agent tab's Model dropdown reads these capabilities at runtime: when the
 provider changes, a `provider_changed` message carries the full capability

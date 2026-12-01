@@ -9,7 +9,7 @@ import type {LLMProviderCapabilities} from '../types/provider-types';
 import {DEEPSEEK_MODELS} from './deepseek/DeepSeekModels';
 import {applyProviderOverlay} from './ProviderCapabilityRegistry';
 
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'atria';
 
 /**
  * The transport-level part of `LLMProviderCapabilities` — everything the agent
@@ -315,6 +315,13 @@ export interface ProviderProfile {
   pricing: { inputPer1k: number; outputPer1k: number } | null;
   /** Default model id — avoids provider-name ladders in the agent. */
   defaultModel: string;
+  /**
+   * Default base URL for the provider's endpoint. `ProviderFactory` consults it
+   * after the model options and the settings file. Optional: providers that
+   * resolve their URL elsewhere (the proxy-backed ones) omit it.
+   * (`@anchor:provider-config-resolution`)
+   */
+  baseUrl?: string;
   /** Model context window in tokens — drives TokenBudgetPolicy. */
   maxContextLength: number;
   /**
@@ -638,14 +645,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
     // Native function channel. (`@anchor:tooling-descriptor`)
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
-    // Atria-Dawn is a reasoning model on this OpenAI-compatible gateway that
-    // does not emit native tool calls. Use the prompt channel (text-JSON
-    // catalog) so the model is taught the JSON tool-call format in the system
-    // prompt and `extractToolCallFromText` can recover calls from its text.
-    // (`@anchor:model-tooling`)
-    toolingOverrides: {
-      'Atria-Dawn': { functionChannel: 'prompt', wireToolShape: 'none' },
-    },
+    // Per-model tooling overrides (e.g. Atria-Dawn's prompt channel) are managed
+    // in YAML: resources/provider-capabilities/openai.yaml. (`@anchor:model-tooling`)
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
     capabilities: {
@@ -675,6 +676,50 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       },
       customParams: {
         reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+        thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+        enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+        reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+      },
+    },
+  },
+  // Atria — the Atria-Dawn agentic model (Shanghai AI Lab) behind an
+  // OpenAI-compatible gateway. Text-only reasoning model: no native tool calls
+  // (prompt channel), no search backend, no vision. The built-in tool allow-list
+  // (`experimental_supported_tools`) is managed in YAML:
+  // resources/provider-capabilities/atria.yaml. (`@anchor:provider-capability-overlay`)
+  atria: {
+    id: 'atria',
+    defaultModel: 'Atria-Dawn',
+    models: ['Atria-Dawn'],
+    // Full-release context window; the gateway rejects max_tokens outside 1-65536.
+    maxContextLength: 512000,
+    baseUrl: 'https://discovery-api.intern-ai.org.cn/v1',
+    transport: {
+      streaming: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      chatEndpoint: '/chat/completions',
+      healthEndpoint: '/models',
+    },
+    pricing: null,
+    modelDefaults: { temperature: 0.2, maxTokens: 8192, topP: 0.95 },
+    supportsThinking: true,
+    search: { executor: 'none' },
+    // Text-only reasoning model: the prompt channel teaches the text-JSON catalog
+    // because the gateway does not emit native `tool_calls`. (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
+    prompt: {},
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      vision: { supported: false },
+      customParams: {
         thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
         enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
         reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },

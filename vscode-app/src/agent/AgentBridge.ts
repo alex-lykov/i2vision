@@ -64,7 +64,7 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
-import {getProviderProfile, getSearchExecutor, getExperimentalSupportedTools, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
+import {getProviderProfile, getSearchExecutor, getToolingChannel, getExperimentalSupportedTools, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
 import {isWebSearchUsableForProvider} from '../providers/ToolRequestComposer';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
@@ -493,7 +493,7 @@ export class AgentBridge {
     }
 
     // Cache provider capabilities for capability-driven branching
-    this.llmAdapter.providerCapabilities = getProviderCapabilities(provider);
+    this.llmAdapter.providerCapabilities = getProviderCapabilities(provider, config.model.id);
     const caps = this.llmAdapter.providerCapabilities;
     this.log(`Provider capabilities loaded: streaming=${caps.streaming}, nativeToolCalls=${caps.nativeToolCalls}, sessionManagement=${caps.sessionManagement}, contextCompaction=${caps.contextCompaction}, maxContextLength=${caps.maxContextLength}`);
 
@@ -686,7 +686,7 @@ export class AgentBridge {
     // provider selected in the picker. (`@anchor:selected-model-routing`)
     const providerChanged = previousProvider !== this.config.model.provider;
     if (providerChanged) {
-      this.llmAdapter.providerCapabilities = getProviderCapabilities(this.config.model.provider);
+      this.llmAdapter.providerCapabilities = getProviderCapabilities(this.config.model.provider, this.config.model.id);
       this.stateMachine.attachBudgetPolicies(getProviderProfile(this.config.model.provider), 5);
     }
 
@@ -1856,7 +1856,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // detection (bare JSON, YAML call_list, tool_call:) is unnecessary and
       // causes duplicate `tool_call_started` cards (one from text detection,
       // one from native call execution). Skip it.
-      let skipTextFormatDetection = Boolean(this.llmAdapter.providerCapabilities?.nativeToolCalls);
+      // Per-model capability: prompt-channel models (Atria-Dawn) always need
+      // text-format detection even when the provider transport reports native calls.
+      let skipTextFormatDetection = Boolean(getToolingChannel(getProviderProfile(this.config.model.provider), this.config.model.id) === 'native');
       let streamBuffer = '';
       // Reasoning produced by THIS iteration, kept so it can be attached to the
       // assistant history message (DeepSeek requires the round-trip when tools
@@ -5032,12 +5034,13 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
 
     const providerId = this.config.model.provider;
+    const modelId = this.config.model.id;
     const rules = this.rulesResolver?.getRulesForProvider(providerId) || [];
     // Ask the provider what it actually does. The official DeepSeek API returns
     // native `tool_calls`, so telling the model to emit JSON in its text would
     // waste a turn (and the API rejects `tool_choice: required` in thinking
     // mode). Proxies stay on the text-emulated format. (`@anchor:deepseek-native-tools`)
-    const hasNativeTools = getProviderCapabilities(providerId).nativeToolCalls;
+    const hasNativeTools = getProviderCapabilities(providerId, modelId).nativeToolCalls;
 
     // Delegate to ProviderPromptBuilder - loads from YAML config files
     // Config files located in: resources/provider-prompts/{providerId}.yaml

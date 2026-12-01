@@ -13,8 +13,10 @@ import {
 import {
   getExperimentalSupportedTools,
   getProviderProfile,
+  getToolingChannel,
   PROVIDER_PROFILES,
 } from '../ProviderProfile';
+import { getProviderCapabilities } from '../../types/provider-types';
 
 describe('provider capability overlay (parallel managed config)', () => {
   afterEach(() => {
@@ -78,5 +80,81 @@ describe('provider capability overlay (parallel managed config)', () => {
     const snapshot = JSON.stringify(base);
     mergeOverlay(base, { supportsThinking: false });
     expect(JSON.stringify(base)).toBe(snapshot);
+  });
+
+  describe('getToolingChannel', () => {
+    afterEach(() => {
+      providerCapabilityRegistry.clear();
+    });
+
+    beforeEach(() => {
+      // Atria-Dawn's prompt-channel override lives in the YAML overlay for openai.
+      // Register it the same way ProviderCapabilitiesConfigLoader does at activation.
+      providerCapabilityRegistry.set('openai', {
+        toolingOverrides: {
+          'Atria-Dawn': { functionChannel: 'prompt', wireToolShape: 'none' },
+        },
+      });
+    });
+
+    it('returns prompt channel for Atria-Dawn via toolingOverrides', () => {
+      const profile = getProviderProfile('openai');
+      expect(getToolingChannel(profile, 'atria-dawn')).toBe('prompt');
+      expect(getToolingChannel(profile, 'Atria-Dawn')).toBe('prompt');
+    });
+
+    it('returns native channel for gpt-4o-mini on openai', () => {
+      const profile = getProviderProfile('openai');
+      expect(getToolingChannel(profile, 'gpt-4o-mini')).toBe('native');
+    });
+
+    it('returns prompt channel when toolingOverrides declares prompt for a model', () => {
+      providerCapabilityRegistry.set('openai', {
+        toolingOverrides: {
+          'TestModel': { functionChannel: 'prompt', wireToolShape: 'none' },
+        },
+      });
+      const profile = getProviderProfile('openai');
+      expect(getToolingChannel(profile, 'TestModel')).toBe('prompt');
+    });
+
+    it('returns prompt channel when toolingOverrides declares none', () => {
+      providerCapabilityRegistry.set('openai', {
+        toolingOverrides: {
+          'TestModel': { functionChannel: 'none', wireToolShape: 'none' },
+        },
+      });
+      const profile = getProviderProfile('openai');
+      expect(getToolingChannel(profile, 'TestModel')).toBe('none');
+    });
+  });
+
+  describe('getProviderCapabilities model-aware nativeToolCalls', () => {
+    afterEach(() => {
+      providerCapabilityRegistry.clear();
+    });
+
+    beforeEach(() => {
+      providerCapabilityRegistry.set('openai', {
+        toolingOverrides: {
+          'Atria-Dawn': { functionChannel: 'prompt', wireToolShape: 'none' },
+        },
+      });
+    });
+
+    it('returns false for Atria-Dawn (prompt channel)', () => {
+      expect(getProviderCapabilities('openai', 'Atria-Dawn').nativeToolCalls).toBe(false);
+      expect(getProviderCapabilities('openai', 'atria-dawn').nativeToolCalls).toBe(false);
+    });
+
+    it('returns true for gpt-4o-mini (native channel)', () => {
+      expect(getProviderCapabilities('openai', 'gpt-4o-mini').nativeToolCalls).toBe(true);
+    });
+
+    it('returns true when no override (profile default native)', () => {
+      // Clear overrides to test profile default
+      providerCapabilityRegistry.set('openai', {});
+      expect(getProviderCapabilities('openai', 'gpt-4o-mini').nativeToolCalls).toBe(true);
+    });
   });
 });

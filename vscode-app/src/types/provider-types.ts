@@ -255,7 +255,7 @@ import { getProviderProfile, getTooling } from '../providers/ProviderProfile';
  * Used by AgentBridge to resolve capabilities without needing
  * a live LLMProvider instance.
  */
-export function getProviderCapabilities(provider: string): LLMProviderCapabilities {
+export function getProviderCapabilities(provider: string, modelId?: string): LLMProviderCapabilities {
   // Capabilities are profile data, not a provider-name switch: the profile is
   // the single inventory, so adding or retuning a provider never needs an edit
   // here. `nativeToolCalls` is derived from the tooling descriptor so the two
@@ -264,8 +264,9 @@ export function getProviderCapabilities(provider: string): LLMProviderCapabiliti
   return {
     ...profile.transport,
     // One fact, one owner: the function channel decides whether the endpoint
-    // returns structured tool calls.
-    nativeToolCalls: getTooling(profile).functionChannel === 'native',
+    // returns structured tool calls. A per-model override (e.g. Atria-Dawn on
+    // an OpenAI-compatible gateway) must win when a model id is supplied.
+    nativeToolCalls: getTooling(profile, modelId).functionChannel === 'native',
     maxContextLength: profile.maxContextLength,
     pricing: profile.pricing,
     defaultModel: profile.defaultModel,

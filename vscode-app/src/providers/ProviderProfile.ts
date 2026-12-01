@@ -243,6 +243,20 @@ export function getTooling(profile: ProviderProfile, modelId?: string): Provider
 }
 
 /**
+ * Capability extension: returns the tool calling channel for a model.
+ * Used by AgentBridge to decide extraction strategy:
+ *   - 'native': provider streams tool_calls, no text parsing needed
+ *   - 'prompt': model emits tool calls as text-JSON, always run parseToolCallsFromText()
+ *   - 'none': no tool calls expected
+ * Reads from toolingOverrides → profile.tooling → legacy fallback.
+ * (`@anchor:model-tooling`)
+ */
+export function getToolingChannel(profile: ProviderProfile, modelId?: string): FunctionChannel {
+  const tooling = getTooling(profile, modelId);
+  return tooling.functionChannel;
+}
+
+/**
  * Resolve the experimental supported-tools capability for a model, or
  * `undefined` when the profile declares none. Per-model, case-insensitive so a
  * config id ('atria-dawn') matches a profile key ('Atria-Dawn').

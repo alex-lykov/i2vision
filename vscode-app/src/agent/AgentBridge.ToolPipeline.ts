@@ -67,7 +67,7 @@ export class ToolPipeline {
   _toolExecutionQueue: Array<{ toolCall: LLMToolCall; resolve: (result: any) => void; reject: (error: any) => void }> = [];
   _activeToolExecutions: number = 0;
   _lastToolExecutionTime: number = 0;
-  _toolExecutionRateLimit: number = 1000;
+  _toolExecutionRateLimit: number = 200;
   _toolCallHistory: Array<{ toolName: string; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
   _consecutiveToolErrors: number = 0;
   _toolExecutionStartTimes: Map<string, number> = new Map();

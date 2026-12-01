@@ -214,6 +214,9 @@ export const MAX_EXPLORATION_TURNS = 12;
 /** Max total consecutive text-only responses before global hard stop */
 export const MAX_CONSECUTIVE_TEXT_ONLY = 4;
 
+/** Max consecutive text-only responses in VERIFY state before forcing COMPLETE (final answer) */
+export const MAX_VERIFY_TEXT_ONLY = 2;
+
 export interface ToolCallRecord {
   toolName: string;
   args: Record<string, any>;
@@ -236,6 +239,9 @@ export interface StateContext {
 
   /** Number of consecutive planning turns (text plan without tools) */
   consecutivePlanning: number;
+
+  /** Number of consecutive text-only turns in VERIFY state (before forcing COMPLETE) */
+  consecutiveVerifyTextOnly: number;
 
   /** Number of consecutive plan-only responses */
   consecutivePlans: number;
@@ -341,6 +347,7 @@ export function createInitialContext(): StateContext {
     consecutiveEdits: 0,
     consecutiveReasoning: 0,
     consecutivePlanning: 0,
+    consecutiveVerifyTextOnly: 0,
     consecutivePlans: 0,
     consecutiveTextOnly: 0,
     consecutiveActionViolations: 0,
@@ -997,6 +1004,7 @@ export const TRANSITIONS: StateTransition[] = [
     description: 'More tool calls received after verification',
     action: (ctx) => ({
       consecutiveTextOnly: 0,
+      consecutiveVerifyTextOnly: 0,
     }),
   },
 
@@ -1009,6 +1017,7 @@ export const TRANSITIONS: StateTransition[] = [
     action: (ctx) => ({
       consecutiveReasoning: 1,
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+      consecutiveVerifyTextOnly: 0,
     }),
   },
 
@@ -1021,15 +1030,30 @@ export const TRANSITIONS: StateTransition[] = [
     action: (ctx) => ({
       consecutivePlanning: 1,
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+      consecutiveVerifyTextOnly: 0,
     }),
   },
 
-  // VERIFY → COMPLETE (LLM provided final answer)
+  // VERIFY → COMPLETE (LLM provided final answer after verify text-only limit)
   {
     from: AgentState.VERIFY,
     to: AgentState.COMPLETE,
     event: AgentEvent.TEXT_ONLY,
-    description: 'Final answer after verification',
+    description: 'Final answer after verification text-only limit reached',
+    guard: (ctx) => ctx.consecutiveVerifyTextOnly >= MAX_VERIFY_TEXT_ONLY,
+  },
+
+  // VERIFY → VERIFY (text-only during verification, count toward limit)
+  {
+    from: AgentState.VERIFY,
+    to: AgentState.VERIFY,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Text-only during verification, counting toward COMPLETE limit',
+    guard: (ctx) => ctx.consecutiveVerifyTextOnly < MAX_VERIFY_TEXT_ONLY,
+    action: (ctx) => ({
+      consecutiveVerifyTextOnly: ctx.consecutiveVerifyTextOnly + 1,
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
   },
 
   // PLAN → ACTION (LLM returned tool calls from legacy PLAN state)

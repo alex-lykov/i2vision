@@ -294,6 +294,12 @@ export class AgentBridge {
   // Flag set by withStreamTimeout when a stream times out (used for non-streaming fallback)
   private _streamJustTimedOut: boolean = false;
   
+  // Track consecutive empty responses from non-streaming fallback after stream timeout.
+  // If non-streaming keeps returning empty, skip the fallback and let the next
+  // iteration try streaming fresh (avoids stream-timeout → non-streaming-empty loop).
+  private _nonStreamingEmptyCount: number = 0;
+  private static readonly MAX_NON_STREAMING_EMPTY = 2;
+  
   // Nudge escalation tracker — records how many times each nudge type was sent
   private _nudgeTypeCounts: Map<string, number> = new Map();
   
@@ -2359,7 +2365,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         // NON-STREAMING FALLBACK: If the stream timed out without tool calls,
         // retry with non-streaming to get a complete response instead of
         // continuing with a truncated partial response.
-        if (this._streamJustTimedOut && streamingToolCalls.length === 0 && options.streaming) {
+        // Skip if non-streaming has already failed multiple times consecutively
+        // (avoids stream-timeout → non-streaming-empty loop).
+        const wasStreamTimeout = this._streamJustTimedOut;
+        if (this._streamJustTimedOut && streamingToolCalls.length === 0 && options.streaming
+          && this._nonStreamingEmptyCount < AgentBridge.MAX_NON_STREAMING_EMPTY) {
           this._streamJustTimedOut = false;
           this.log('Stream timed out with no tool calls — falling back to non-streaming LLM call');
           const fallbackResponse = await this.callLLM(messages, tools);
@@ -2371,12 +2381,25 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               streamingToolCalls = parsed;
             }
           }
+          const fallbackWasEmpty = !responseText || responseText.trim().length === 0;
+          if (fallbackWasEmpty) {
+            this._nonStreamingEmptyCount++;
+            this.log(`Non-streaming fallback empty (#${this._nonStreamingEmptyCount}/${AgentBridge.MAX_NON_STREAMING_EMPTY})`);
+          } else {
+            this._nonStreamingEmptyCount = 0;
+          }
           if (responseText && responseText.length > 0) {
             textBuffer = [responseText];
           }
           if (fallbackResponse.tokenUsage) {
             this._lastTokenUsage = fallbackResponse.tokenUsage;
             this.llmAdapter.lastKnownPromptTokens = fallbackResponse.tokenUsage.prompt;
+          }
+          // If stream timeout fallback returned empty, don't count toward
+          // consecutive empty responses — let the next iteration try streaming
+          // fresh instead of spiraling into stream-timeout → non-streaming-empty loop.
+          if (wasStreamTimeout && fallbackWasEmpty) {
+            this._streamJustTimedOut = false; // ensure reset
           }
         }
       } else {
@@ -2398,6 +2421,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this._lastTokenUsage = response.tokenUsage;
           this.llmAdapter.lastKnownPromptTokens = response.tokenUsage.prompt;
         }
+        // Successful non-fallback call — reset non-streaming empty counter
+        this._nonStreamingEmptyCount = 0;
       }
 
       // Record token usage in ContextMeter after any LLM call path
@@ -2485,7 +2510,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // CRITICAL: Detect completely empty responses (0 text + 0 tool calls)
       // This happens when the provider fails to return usable output format
       if (streamingToolCalls.length === 0 && (!responseText || responseText.trim().length === 0)) {
-        this._consecutiveEmptyResponses++;
+        // If the empty response came from non-streaming fallback after stream timeout,
+        // don't count toward consecutive empty responses — let the next iteration
+        // try streaming fresh instead of spiraling into a stream-timeout →
+        // non-streaming-empty loop.
+        const fromNonStreamingFallback = this._nonStreamingEmptyCount > 0;
+        if (!fromNonStreamingFallback) {
+          this._consecutiveEmptyResponses++;
+        }
         const providerLabel = `${this.config.model.provider}/${this.config.model.id}`;
         this.log(`⚠️ EMPTY RESPONSE: ${providerLabel} returned nothing (0 text, 0 tool calls) - provider output unparseable (${this._consecutiveEmptyResponses}/${AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES})`, 'error');
         
@@ -2518,6 +2550,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         
         // Reset misbehavior counter since this is a proxy issue, not model misbehavior
         this._consecutiveTextResponsesWithoutToolCalls = 0;
+        
+        // If from non-streaming fallback, reset that counter so next stream timeout
+        // can try non-streaming again (but capped by MAX_NON_STREAMING_EMPTY)
+        if (fromNonStreamingFallback) {
+          this._nonStreamingEmptyCount = 0;
+        }
         
         // Continue to next iteration with the nudge
         continue;

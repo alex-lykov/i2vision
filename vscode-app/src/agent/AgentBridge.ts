@@ -236,6 +236,7 @@ export class AgentBridge {
   private domainDetector: DomainDetector = new DomainDetector();
   private _domainResolution?: DomainResolution;
   private _suggestedDirectories: string[] = [];
+  private _cancellationTokenSource: vscode.CancellationTokenSource | null = null;
 
   // Session state - persists across agent recreation
   private _sessionState?: AgentSessionState;
@@ -786,6 +787,21 @@ export class AgentBridge {
     this.log(`Layer set to: ${layer}`);
   }
   
+  /**
+   * Set the cancellation token source for tool execution.
+   * When cancelled, in-flight tool calls will be aborted on the next iteration check.
+   */
+  setCancellationTokenSource(tokenSource: vscode.CancellationTokenSource | null): void {
+    this._cancellationTokenSource = tokenSource;
+  }
+
+  /**
+   * Get the current cancellation token source
+   */
+  getCancellationTokenSource(): vscode.CancellationTokenSource | null {
+    return this._cancellationTokenSource;
+  }
+
   /**
    * Get the current VSLFC layer
    */
@@ -3314,6 +3330,13 @@ Do NOT call ${loopTool} again with similar arguments.`;
       const deferredNotes: Array<{ role: 'user' | 'assistant' | 'system' | 'tool'; content: string; _isAuto?: boolean; _isNudge?: boolean }> = [];
 
       for (const toolCall of streamingToolCalls) {
+        // Check for cancellation before each tool execution
+        const cancelSource = this.getCancellationTokenSource();
+        if (cancelSource?.token.isCancellationRequested) {
+          this.log('Tool execution cancelled by user');
+          break;
+        }
+        
         const startTime = Date.now();
         
         if (options.streaming) {

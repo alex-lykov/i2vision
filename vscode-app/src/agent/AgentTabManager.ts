@@ -596,6 +596,7 @@ export class AgentTabManager {
       tabState.accumulatedToolCalls = [];
       this._syntheticSearchCardSent = false;
       this.cancelTokenSource = new vscode.CancellationTokenSource();
+      this.currentAgentBridge.setCancellationTokenSource(this.cancelTokenSource);
       let responseText = '';
       // @task:T23 — characters already forwarded to the webview as
       // `streaming_text`. When every character was streamed, `assistant_response`

@@ -76,6 +76,7 @@ export class ToolPipeline {
   private static readonly MAX_CONCURRENT_TOOLS = 3;
   private static readonly MAX_READS_PER_FILE = 20; // lifetime cap per file (belt + braces; mtime/edit resets it)
   private static readonly MAX_CONSECUTIVE_SAME_READS = 3; // aggressive cap on identical (path+offset+limit) re-reads — the real loop signal
+  private static readonly TOOL_EXECUTION_TIMEOUT_MS = 60000; // hard bound: no tool execution may block the agent loop longer than this
   private host!: ToolPipelineHost;
 
   /** Set the host reference. Called from AgentBridge constructor after both objects exist. */
@@ -203,7 +204,9 @@ export class ToolPipeline {
         fileSnapshots: this.host._fileSnapshots,
       };
 
+      this.log(`TOOL EXEC START: ${toolCall.name} args=${JSON.stringify(toolCall.arguments)}`, 'info');
       const rawResult = await this.host.toolRegistry.execute(toolCall.name, toolCall.arguments, context);
+      this.log(`TOOL EXEC DONE: ${toolCall.name} result=${(rawResult.result || '').substring(0, 30)} error=${rawResult.error ?? 'none'}`, 'info');
 
       if ((toolCall.name === 'read_file' || toolCall.name === 'get_file_context') && !rawResult.error) {
         const filePath = this.host.resolvePath(toolCall.arguments.path);
@@ -321,7 +324,15 @@ export class ToolPipeline {
     this._activeToolExecutions++;
     this._lastToolExecutionTime = Date.now();
     try {
-      return await this.executeToolWithRetry(toolCall);
+      const execution = this.executeToolWithRetry(toolCall);
+      // timeoutPromise only ever rejects; its resolve type is unused by design.
+      const timeoutPromise = new Promise<{ result: string; error?: string }>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Tool execution timed out after ${ToolPipeline.TOOL_EXECUTION_TIMEOUT_MS}ms`)), ToolPipeline.TOOL_EXECUTION_TIMEOUT_MS);
+        timer.unref?.();
+      });
+      return await Promise.race([execution, timeoutPromise]);
+    } catch (error) {
+      return { result: '', error: error instanceof Error ? error.message : String(error) };
     } finally {
       this._activeToolExecutions--;
       this.processToolQueue();

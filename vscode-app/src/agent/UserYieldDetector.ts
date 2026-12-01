@@ -98,6 +98,30 @@ function stripNonProse(text: string): string {
 }
 
 /**
+ * Returns true when the text is narration-of-intent — the model describes
+ * what it "will do" or "intends" without emitting an actual tool call.
+ * These patterns commonly cause the agent to stall in REASONING because
+ * the completion logic (line 3053) thinks a prior tool call already satisfied
+ * the requirement and ends the turn prematurely.
+ *
+ * Patterns matched (mirrors AgentStateMachine.TRIMMED PLAN_ONLY detection):
+ *   - Starts with "I will"/"I'll"/"Let me"/"First, I"
+ *   - Contains "calling ", "going to", "i need to", "i should", "plan"
+ *   - Under 300 chars (short intent description rather than full answer)
+ * @task:T34 @doc:changelog.md#fixed
+ */
+export function isNarrationOfIntent(trimmed: string): boolean {
+  return trimmed.length < 300 && (
+    /^(I will|I'll|Let me|First,? I)/i.test(trimmed) ||
+    trimmed.toLowerCase().includes('calling ') ||
+    trimmed.toLowerCase().includes('going to') ||
+    trimmed.toLowerCase().includes('i need to') ||
+    trimmed.toLowerCase().includes('i should') ||
+    trimmed.toLowerCase().includes('plan')
+  );
+}
+
+/**
  * Returns true when the assistant message should yield control back to the user
  * (stop the autonomous loop and wait for a reply).
  *

@@ -56,7 +56,7 @@ import {Diagnostics} from './AgentBridge.Diagnostics';
 import {LLMAdapter} from './AgentBridge.LLMAdapter';
 import {SearchCache} from './SearchCache';
 import {ContextMeter} from './ContextMeter';
-import {detectUserDirectedQuestion} from './UserYieldDetector';
+import {detectUserDirectedQuestion, isNarrationOfIntent} from './UserYieldDetector';
 import {SessionManagerBridge} from './AgentBridge.SessionManagerBridge';
 import {ToolPipeline} from './AgentBridge.ToolPipeline';
 import {CommandExecutor} from './AgentBridge.CommandExecutor';
@@ -3043,7 +3043,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           const reasoningText = textBuffer.join('');
           const hasFinalMarker = /\bFINAL\s+ANSWER\b/i.test(reasoningText);
           const hadPriorToolCall = messages.some((m) => m.role === 'tool');
-          if (hasFinalMarker || hadPriorToolCall) {
+          // @task:T34 @doc:changelog.md#fixed
+          const trimmedReasoning = reasoningText.trim();
+          const isNarration = trimmedReasoning.length > 0 && isNarrationOfIntent(trimmedReasoning);
+          if (hasFinalMarker || (hadPriorToolCall && !isNarration)) {
             this.log(
               hasFinalMarker
                 ? 'Reasoning phase: FINAL ANSWER marker present — completing turn'
@@ -3332,8 +3335,10 @@ Do NOT call ${loopTool} again with similar arguments.`;
         let toolResult: { result: string; error?: string } | null = null;
 
         try {
-          this.log(`Executing tool: ${toolCall.name}`, 'info');
+          this.log(`Executing tool: ${toolCall.name} args=${JSON.stringify(toolCall.arguments)}`, 'info');
+          const toolExecStart = Date.now();
           const result = await this.executeToolRateLimited(toolCall);
+          this.log(`Tool execution finished: ${toolCall.name} (${Date.now() - toolExecStart}ms, error=${result.error ?? 'none'})`, result.error ? 'warn' : 'info');
           toolCallObj.result = result.result;
           if (result.error) toolCallObj.error = result.error;
           toolResult = result;

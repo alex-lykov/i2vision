@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- **Cancellation-aware tool execution.** `AgentBridge` now accepts a `CancellationTokenSource` and checks `isCancellationRequested` before each tool call in the streaming tool loop. When the user stops the agent, in-flight tool calls are aborted on the next iteration boundary instead of running to completion. Implementation: `AgentBridge.ts` (`_cancellationTokenSource`, `setCancellationTokenSource`, `getCancellationTokenSource`, tool loop check), `AgentTabManager.ts` (`setCancellationTokenSource` wiring).
+
 ### Changed
+- **Rate-limit interval / back-off is now capability-driven.** The three internal helpers (`enforceLLMCallInterval`, `increaseRateLimitBackoff`, `decayRateLimitBackoff`) no longer branch on `provider === 'free-deepseek'`. They call `getToolingChannel(profile, modelId) === 'prompt'` so the delay/back-off applies to any model that emits tool calls as text-JSON (free-deepseek, Atria-Dawn, 3dllm, inception) without hardcoding provider names. Implementation: `AgentBridge.ts` (`getToolingChannel` gate), `ProviderProfile.ts` (`toolingOverrides` + merged profile).
 - **State-machine nudges are now capability-aware (`experimental_supported_tools` / "Limit tools").** The REASONING-to-tools and action-violation nudges no longer hardcode a tool list; they read `AgentBridge.getOfferedToolNames()` (layer + provider gate + allow-list + user toggle) and name only tools the model actually has. When the allow-list exposes no tools (`mode: none`, or the toggle hides them) the reasoning nudge is skipped and the turn is allowed to complete instead of pushing the model to call a tool it does not have; the action-violation nudge is suppressed when no mutating tool is offered. This keeps prompts/nudges consistent with the tool surface the model is given. Implementation: `AgentBridge.ts` (`getOfferedToolNames`, REASONING + action-violation nudge blocks).
 
 ### Fixed

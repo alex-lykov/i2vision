@@ -64,7 +64,7 @@ import {LegacyTools} from './AgentBridge.LegacyTools';
 import {ProviderRulesResolver} from './settings/resolver/ProviderRulesResolver';
 import {ProviderPromptBuilder} from '../providers/ProviderPromptBuilder';
 import {ProviderPromptConfigLoader} from '../providers/ProviderPromptConfigLoader';
-import {getProviderProfile, getSearchExecutor, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
+import {getProviderProfile, getSearchExecutor, getExperimentalSupportedTools, PROVIDER_PROFILES, type ProviderId} from '../providers/ProviderProfile';
 import {isWebSearchUsableForProvider} from '../providers/ToolRequestComposer';
 import {getProjectContextBlock} from '../providers/ProjectContextProvider';
 
@@ -1007,6 +1007,20 @@ export class AgentBridge {
     const name = (tool as any).function?.name ?? (tool as any).name;
     if (name === 'web_search') {
       return isWebSearchUsableForProvider(this.config.model.provider);
+    }
+    // YAML-managed `experimental_supported_tools` allow-list (Codex semantics):
+    // `none` hides every built-in tool, `allowlist` hides any tool not listed,
+    // `all` (or no declaration) leaves the tool set untouched.
+    // (`@anchor:provider-capability-overlay`)
+    const supported = getExperimentalSupportedTools(
+      getProviderProfile(this.config.model.provider),
+      this.config.model.id,
+    );
+    if (supported) {
+      if (supported.mode === 'none') return false;
+      if (supported.mode === 'allowlist') {
+        return (supported.tools ?? []).includes(name);
+      }
     }
     return true;
   }

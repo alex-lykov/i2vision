@@ -7,6 +7,7 @@
 
 import type {LLMProviderCapabilities} from '../types/provider-types';
 import {DEEPSEEK_MODELS} from './deepseek/DeepSeekModels';
+import {applyProviderOverlay} from './ProviderCapabilityRegistry';
 
 export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai';
 
@@ -133,6 +134,26 @@ export interface CustomParamCapability {
 }
 
 /**
+ * Experimental supported-tools capability for a provider/model. Mirrors the
+ * Codex model-catalog `experimental_supported_tools` field: a per-model
+ * allow-list of built-in tools the model may be offered. (`@anchor:provider-capabilities`)
+ *
+ * - `allowlist` — only `tools` are offered to the model.
+ * - `all`       — no restriction (every built-in tool is offered).
+ * - `none`      — no built-in tools at all (pure chat model).
+ *
+ * `ui.reflected` gates whether the agent tab surfaces the list; `false` keeps
+ * the capability data-only (no UI change).
+ */
+export interface ExperimentalSupportedToolsCapability {
+  mode: 'allowlist' | 'all' | 'none';
+  /** Required when `mode === 'allowlist'`. */
+  tools?: string[];
+  /** Whether the agent-tab UI reflects this capability. */
+  ui?: { reflected: boolean };
+}
+
+/**
  * Declarative provider capabilities — single source of truth for what
  * a provider/model supports. Drives UI generation, settings validation,
  * and provider request building. (`@anchor:provider-capabilities`)
@@ -141,6 +162,8 @@ export interface ProviderCapabilities {
   reasoning?: ReasoningCapability;
   vision?: VisionCapability;
   customParams?: Record<string, CustomParamCapability>;
+  /** Per-model built-in tool allow-list (Codex `experimental_supported_tools`). */
+  experimentalSupportedTools?: Record<string, ExperimentalSupportedToolsCapability>;
 }
 
 /**
@@ -217,6 +240,27 @@ export function getTooling(profile: ProviderProfile, modelId?: string): Provider
   return (profile.transport as any)?.nativeToolCalls
     ? { functionChannel: 'native', wireToolShape: 'openai-functions' }
     : { functionChannel: 'prompt', wireToolShape: 'none' };
+}
+
+/**
+ * Resolve the experimental supported-tools capability for a model, or
+ * `undefined` when the profile declares none. Per-model, case-insensitive so a
+ * config id ('atria-dawn') matches a profile key ('Atria-Dawn').
+ * (`@anchor:provider-capabilities`)
+ */
+export function getExperimentalSupportedTools(
+  profile: ProviderProfile,
+  modelId?: string,
+): ExperimentalSupportedToolsCapability | undefined {
+  const table = profile.capabilities?.experimentalSupportedTools;
+  if (!table || !modelId) return undefined;
+  const exact = table[modelId];
+  if (exact) return exact;
+  const lower = modelId.toLowerCase();
+  for (const [key, value] of Object.entries(table)) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return undefined;
 }
 
 /** Who performs search for this provider. */
@@ -642,7 +686,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
 export function getProviderProfile(providerId: string): ProviderProfile {
   // Normalize alias ids ('3d-llm' -> '3dllm') so lookups don't silently fall back to ollama.
   const key = (providerId in PROVIDER_PROFILES ? providerId : providerId.replace(/-/g, '')) as ProviderId;
-  return PROVIDER_PROFILES[key] ?? PROVIDER_PROFILES.ollama;
+  const base = PROVIDER_PROFILES[key] ?? PROVIDER_PROFILES.ollama;
+  // YAML-managed overlay: a capability file may override individual fields
+  // (e.g. `capabilities.experimentalSupportedTools`) while the hardcoded
+  // profile stays the base. No overlay registered -> base is returned as-is.
+  // (`@anchor:provider-capability-overlay`)
+  return applyProviderOverlay(base);
 }
 
 /**
@@ -739,11 +788,14 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
   const changedProviders: string[] = [];
 
   for (const [providerId, stored] of Object.entries(providers)) {
-    const profile = PROVIDER_PROFILES[providerId as ProviderId];
-    if (!profile || !stored || typeof stored !== 'object') {
+    // Existence is checked against the base inventory (getProviderProfile falls
+    // back to ollama for unknown ids, which must not happen here). Known ids are
+    // then read through the merged view so a YAML overlay's capabilities apply.
+    if (!(providerId in PROVIDER_PROFILES) || !stored || typeof stored !== 'object') {
       nextProviders[providerId] = stored;
       continue;
     }
+    const profile = getProviderProfile(providerId);
 
     const before = JSON.stringify(stored);
     const block: ProviderSettingsBlock = { ...stored };

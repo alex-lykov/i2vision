@@ -47,6 +47,7 @@ jest.mock('../../vscode', () => require('vscode'), { virtual: true });
 
 import { AgentBridge } from '../AgentBridge';
 import { PROVIDER_PROFILES } from '../../providers/ProviderProfile';
+import { providerCapabilityRegistry } from '../../providers/ProviderCapabilityRegistry';
 
 type ToolFilter = 'all' | 'fix_only' | 'read_only' | 'action_only';
 
@@ -72,9 +73,9 @@ const prot: any = AgentBridge.prototype;
  * `getToolFilterForState` are the real prototype methods, so the provider gate
  * under test is the shipped one.
  */
-function fakeThis(provider = 'deepseek') {
+function fakeThis(provider = 'deepseek', id?: string) {
   return {
-    config: { model: { provider } },
+    config: { model: { provider, id } },
     stateMachine: { state: 'IDLE', getToolFilter: () => undefined },
     currentLayer: 'code',
     _forceActionMode: false,
@@ -140,6 +141,36 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
       expect(names(getTools(fakeThis('ollama'), 'read_only'))).toContain('web_search');
     } finally {
       PROVIDER_PROFILES.ollama.search = original;
+    }
+  });
+
+  it('experimental_supported_tools allowlist drops unlisted tools (YAML overlay)', () => {
+    providerCapabilityRegistry.set('openai', {
+      capabilities: {
+        experimentalSupportedTools: {
+          'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] },
+        },
+      },
+    });
+    try {
+      const self = fakeThis('openai', 'Atria-Dawn');
+      // Only `read_file` survives the allow-list (web_search is also gated out
+      // for the openai provider's `none` search executor).
+      expect(names(getTools(self, 'all'))).toEqual(['read_file']);
+    } finally {
+      providerCapabilityRegistry.clear();
+    }
+  });
+
+  it('experimental_supported_tools mode:none hides every tool', () => {
+    providerCapabilityRegistry.set('openai', {
+      capabilities: { experimentalSupportedTools: { 'Atria-Dawn': { mode: 'none' } } },
+    });
+    try {
+      const self = fakeThis('openai', 'Atria-Dawn');
+      expect(names(getTools(self, 'all'))).toEqual([]);
+    } finally {
+      providerCapabilityRegistry.clear();
     }
   });
 });

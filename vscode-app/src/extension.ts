@@ -16,6 +16,7 @@ import { AgentSettingsManager } from './agent/AgentSettings';
 import { SettingsWebviewHost } from './agent/settings/view/SettingsWebviewHost';
 import { setUserYieldPhrases } from './agent/UserYieldDetector';
 import { initializeSearchProvider } from './searchProvider';
+import { ProviderCapabilitiesConfigLoader } from './providers/ProviderCapabilitiesConfigLoader';
 
 /**
  * Extension context
@@ -38,6 +39,18 @@ export async function activate(context: vscode.ExtensionContext) {
     
     outputChannel.appendLine('i2-Vision extension activated');
     outputChannel.appendLine(`Workspace: ${vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || 'No workspace'}`);
+
+    // Load YAML-managed provider capability overlays BEFORE any provider is
+    // resolved, so `getProviderProfile()` returns the merged view from the
+    // start. Non-blocking and non-fatal: a missing/bad file leaves the base
+    // TypeScript profile in charge. (`@anchor:provider-capability-overlay`)
+    try {
+        const capabilityLoader = new ProviderCapabilitiesConfigLoader(context.extensionPath);
+        const loaded = await capabilityLoader.initialize();
+        outputChannel.appendLine(`Provider capability overlays loaded: ${loaded.length ? loaded.join(', ') : '(none — using built-in profiles)'}`);
+    } catch (overlayErr: any) {
+        outputChannel.appendLine(`Provider capability overlay load failed (non-fatal): ${overlayErr?.message || overlayErr}`);
+    }
 
     // Get workspace root
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';

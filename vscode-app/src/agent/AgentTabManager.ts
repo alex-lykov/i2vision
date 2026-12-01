@@ -78,7 +78,9 @@ export function buildProviderOptions(selectedProvider: string): string {
  */
 export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean }> {
   const map: Record<string, { thinking: boolean; search: boolean }> = {};
-  for (const [id, profile] of Object.entries(PROVIDER_PROFILES)) {
+  for (const id of Object.keys(PROVIDER_PROFILES)) {
+    // Merged view: a YAML capability overlay may override `capabilities`.
+    const profile = getProviderProfile(id);
     const caps = profile.capabilities;
     map[id] = { 
       thinking: caps?.reasoning?.supported === true, 

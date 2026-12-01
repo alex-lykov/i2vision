@@ -53,3 +53,21 @@ if (fs.existsSync(promptsSrcDir)) {
 } else {
     console.error('WARNING: resources/provider-prompts not found at:', promptsSrcDir);
 }
+
+// Copy provider capability YAML overlays to out/resources/provider-capabilities
+const capsSrcDir = path.join(__dirname, '..', 'resources', 'provider-capabilities');
+const capsDestDir = path.join(__dirname, '..', 'out', 'resources', 'provider-capabilities');
+
+if (fs.existsSync(capsSrcDir)) {
+    if (!fs.existsSync(capsDestDir)) {
+        fs.mkdirSync(capsDestDir, { recursive: true });
+    }
+    for (const file of fs.readdirSync(capsSrcDir)) {
+        if (file.endsWith('.yaml') || file.endsWith('.yml')) {
+            fs.copyFileSync(path.join(capsSrcDir, file), path.join(capsDestDir, file));
+        }
+    }
+    console.log('Copied provider capability configs to out/resources/provider-capabilities');
+} else {
+    console.error('WARNING: resources/provider-capabilities not found at:', capsSrcDir);
+}

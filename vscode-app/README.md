@@ -309,6 +309,41 @@ generation, settings validation, and provider request building.
 - Each param declares `type` (boolean/string/number), `default`, and optional
   `models` list restricting which models accept it
 
+**Experimental Supported Tools** (`capabilities.experimentalSupportedTools`):
+- Per-model built-in tool allow-list, mirroring the Codex model-catalog
+  `experimental_supported_tools` field
+- `mode`: `allowlist` (only `tools` are offered) | `all` (no restriction) |
+  `none` (no built-in tools); `tools` is required for `allowlist`
+- `ui.reflected` — when `true`, the agent tab shows a read-only "Tools" chip
+  list for the active model; `false` keeps the capability data-only
+- Enforced in `AgentBridge.isToolUsable()`: an unlisted tool is dropped before
+  the turn, so the model is never offered a tool the profile excludes
+
+#### YAML-managed capability overlays
+
+Capabilities can be managed in YAML instead of TypeScript, **in parallel** with
+the built-in `PROVIDER_PROFILES`. A file
+`resources/provider-capabilities/<providerId>.yaml` is loaded at activation and
+merged onto the built-in profile field-by-field; a field the file omits keeps
+its TypeScript default, so elements migrate one at a time and deleting a field
+restores the built-in value. A missing or malformed file is non-fatal (the
+built-in profile stays in charge).
+
+```yaml
+# resources/provider-capabilities/openai.yaml
+providerId: openai
+capabilities:
+  experimentalSupportedTools:
+    Atria-Dawn:
+      mode: allowlist
+      tools: [read_file, write_file, apply_edits, run_terminal, run_build]
+      ui: { reflected: true }
+```
+
+`getProviderProfile()` returns the merged view, so every consumer
+(`buildToggleSupport`, `reconcileProviderSettings`, the agent-tab UI) sees the
+overlay without branching on a provider name. (`@anchor:provider-capability-overlay`)
+
 The agent tab's Model dropdown reads these capabilities at runtime: when the
 provider changes, a `provider_changed` message carries the full capability
 object, and `populateModelDropdown()` enables/disables the Reasoning toggle,

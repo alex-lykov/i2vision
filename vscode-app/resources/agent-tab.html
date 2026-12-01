@@ -498,6 +498,10 @@
           <input type="checkbox" id="visionToggle" onchange="onVisionToggle()" {visionChecked}>
           <label for="visionToggle">Vision</label>
         </div>
+        <div class="selector-group" id="experimentalToolsGroup" title="Built-in tools this model supports (from the provider capability config)" style="display:none; flex-wrap:wrap; gap:4px; align-items:center;">
+          <label>Tools:</label>
+          <span id="experimentalToolsList" style="display:inline-flex; flex-wrap:wrap; gap:4px;"></span>
+        </div>
       </div>
       <div class="context-meter-row" id="contextMeterRow">
         <div class="token-meter" id="tokenMeter">
@@ -1790,6 +1794,49 @@ function toggleHistorySidebar() {
       group.title = title;
     }
 
+    // Resolve the experimental supported-tools entry for the active model.
+    // The capabilities table is keyed by wire model id (e.g. 'Atria-Dawn') while
+    // the picker's currentModel may be a profile id (e.g. 'atria'), so fall back
+    // to the single entry when the id does not match.
+    // (`@anchor:provider-capability-overlay`)
+    function resolveExperimentalTools(capabilities, currentModel) {
+      const table = capabilities && capabilities.experimentalSupportedTools;
+      if (!table) return undefined;
+      const keys = Object.keys(table);
+      if (keys.length === 0) return undefined;
+      const target = String(currentModel || '').toLowerCase();
+      const match = keys.find(function(k) { return k.toLowerCase() === target; });
+      if (match) return table[match];
+      return keys.length === 1 ? table[keys[0]] : undefined;
+    }
+
+    function renderExperimentalTools(capabilities, currentModel) {
+      const group = document.getElementById('experimentalToolsGroup');
+      const list = document.getElementById('experimentalToolsList');
+      if (!group || !list) return;
+      const exp = resolveExperimentalTools(capabilities, currentModel);
+      list.innerHTML = '';
+      // Only render when the capability explicitly opts into UI reflection.
+      if (!exp || !exp.ui || exp.ui.reflected !== true) {
+        group.style.display = 'none';
+        return;
+      }
+      group.style.display = '';
+      const chip = function(text) {
+        const span = document.createElement('span');
+        span.textContent = text;
+        span.style.cssText = 'font-size:11px;padding:1px 6px;border:1px solid var(--vscode-widget-border, #444);border-radius:10px;opacity:0.9;';
+        list.appendChild(span);
+      };
+      if (exp.mode === 'none') {
+        chip('none');
+      } else if (exp.mode === 'all') {
+        chip('all built-in tools');
+      } else {
+        (exp.tools || []).forEach(chip);
+      }
+    }
+
     function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, capabilities) {
       // Use capabilities from provider profile for dynamic UI generation
       const reasoningSupported = capabilities?.reasoning?.supported === true;
@@ -1816,6 +1863,9 @@ function toggleHistorySidebar() {
       // Vision toggle - use capabilities with model overrides
       const visionForModel = visionModelOverrides[currentModel] !== false && visionSupported;
       visionToggleGroup.style.display = visionForModel ? '' : 'none';
+
+      // Built-in tools this model supports (YAML experimental_supported_tools).
+      renderExperimentalTools(capabilities, currentModel);
 
       // Update reasoning effort dropdown from message (provider/model change)
       if (reasoningEffortValue) {

@@ -918,6 +918,7 @@ export class AgentTabManager {
         case 'change_search': await this.changeSearch(message.enabled); break;
         case 'change_reasoning_effort': await this.changeReasoningEffort(message.effort); break;
         case 'change_vision': await this.changeVision(message.enabled); break;
+        case 'change_experimental_tools': await this.changeExperimentalTools(message.enabled); break;
         case 'fetch_models': await this.fetchAndSendModels(); break;
         case 'open_settings':
           try {
@@ -1299,6 +1300,7 @@ export class AgentTabManager {
         searchEnabled: agentConfig.model.searchEnabled ?? false,
         reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
         visionEnabled: agentConfig.model.vision ?? false,
+        experimentalToolsEnabled: agentConfig.model.experimentalToolsEnabled ?? true,
         capabilities: profile.capabilities
       });
     } catch (error: any) {
@@ -1410,6 +1412,24 @@ export class AgentTabManager {
     }
   }
 
+  private async changeExperimentalTools(enabled: boolean): Promise<void> {
+    if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
+    const tabState = this.tabs.get(this.activeTabId);
+    if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
+    this.log('Changing experimental_supported_tools enforcement to ' + enabled + ' for ' + tabState.layer + ' agent...');
+    try {
+      const agentConfig = this.agentProvider.getConfig(tabState.layer);
+      agentConfig.model.experimentalToolsEnabled = enabled;
+      await this.agentProvider.updateConfig(tabState.layer, { experimentalToolsEnabled: enabled });
+      if (this.currentAgentBridge) {
+        this.currentAgentBridge.updateConfig({ experimentalToolsEnabled: enabled } as any);
+      }
+      this.sendToWebview({ command: 'experimental_tools_changed', enabled });
+    } catch (error: any) {
+      this.log('Error changing experimental_supported_tools: ' + error.message);
+    }
+  }
+
   private async fetchAndSendModels(): Promise<void> {
     if (!this.activeTabId) return;
     const tabState = this.tabs.get(this.activeTabId);
@@ -1426,6 +1446,7 @@ export class AgentTabManager {
         currentProvider: providerId,
         reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
         visionEnabled: agentConfig.model.vision ?? false,
+        experimentalToolsEnabled: agentConfig.model.experimentalToolsEnabled ?? true,
         capabilities: profile.capabilities
       });
     } catch (error: any) {

@@ -111,7 +111,7 @@ export interface AgentConfig {
   templateVariables: Record<string, string>;
   ruleSetKeys?: string[];
   parserTemplateName?: string;
-  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; thinkingExplicit?: boolean; searchEnabled: boolean; reasoningEffort?: string; vision?: boolean };
+  model: { id: string; provider: string; contextLength: number; maxOutputTokens: number; temperature: number; topP: number; thinkingEnabled: boolean; thinkingSupported: boolean; thinkingExplicit?: boolean; searchEnabled: boolean; reasoningEffort?: string; vision?: boolean; experimentalToolsEnabled?: boolean };
   llm: { timeoutSeconds: number; modificationTimeoutSeconds: number; finalTurnBonusSeconds: number; maxRetries: number; retryBackoffMs: number[] };
   formattingRules: { rules: string; brief: string; reasoningHeader: string; toolCallHeader: string; eosMarker: string };
   iterationSettings: { maxIterations: number; maxConsecutiveToolCalls: number; enableKickstart: boolean; kickstartMinInvalidOutputs: number };
@@ -666,6 +666,7 @@ export class AgentBridge {
     if (updates.searchEnabled !== undefined) this.config.model.searchEnabled = updates.searchEnabled;
     if (updates.reasoningEffort !== undefined) this.config.model.reasoningEffort = updates.reasoningEffort;
     if (updates.vision !== undefined) this.config.model.vision = updates.vision;
+    if (updates.experimentalToolsEnabled !== undefined) this.config.model.experimentalToolsEnabled = updates.experimentalToolsEnabled;
 
     // Apply provider's declared context window if the YAML config understates it.
     // The proxy doesn't expose the actual model's context window over its API,
@@ -1010,13 +1011,15 @@ export class AgentBridge {
     }
     // YAML-managed `experimental_supported_tools` allow-list (Codex semantics):
     // `none` hides every built-in tool, `allowlist` hides any tool not listed,
-    // `all` (or no declaration) leaves the tool set untouched.
+    // `all` (or no declaration) leaves the tool set untouched. The user toggle
+    // (`experimentalToolsEnabled`, default on) can disable enforcement so every
+    // tool is offered again.
     // (`@anchor:provider-capability-overlay`)
     const supported = getExperimentalSupportedTools(
       getProviderProfile(this.config.model.provider),
       this.config.model.id,
     );
-    if (supported) {
+    if (supported && this.config.model.experimentalToolsEnabled !== false) {
       if (supported.mode === 'none') return false;
       if (supported.mode === 'allowlist') {
         return (supported.tools ?? []).includes(name);

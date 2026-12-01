@@ -315,10 +315,13 @@ generation, settings validation, and provider request building.
   `experimental_supported_tools` field
 - `mode`: `allowlist` (only `tools` are offered) | `all` (no restriction) |
   `none` (no built-in tools); `tools` is required for `allowlist`
-- `ui.reflected` — when `true`, the agent tab shows a read-only "Tools" chip
-  list for the active model; `false` keeps the capability data-only
+- `ui.reflected` — when `true`, the agent tab shows a **Limit tools** toggle plus
+  a read-only chip list of the allow-list for the active model; the toggle
+  enables/disables enforcement at runtime (off = every built-in tool is offered).
+  `false` keeps the capability data-only (no UI)
 - Enforced in `AgentBridge.isToolUsable()`: an unlisted tool is dropped before
-  the turn, so the model is never offered a tool the profile excludes
+  the turn (unless the toggle is off), so the model is never offered a tool the
+  profile excludes
 
 #### YAML-managed capability overlays
 

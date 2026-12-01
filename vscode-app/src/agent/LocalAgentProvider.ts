@@ -447,7 +447,10 @@ export class LocalAgentProvider {
         // key lets the provider apply its own default.
         thinkingExplicit: yamlConfig.model?.thinkingEnabled !== undefined,
         thinkingSupported: yamlConfig.model?.thinkingSupported ?? false,
-        searchEnabled: yamlConfig.model?.searchEnabled ?? false
+        searchEnabled: yamlConfig.model?.searchEnabled ?? false,
+        // Default on: when the model declares experimental_supported_tools the
+        // allow-list is enforced unless the user turned it off.
+        experimentalToolsEnabled: (yamlConfig.model as any)?.experimentalToolsEnabled ?? true
       },
       
       // LLM behavior section
@@ -860,7 +863,7 @@ export class LocalAgentProvider {
   /**
    * Update configuration for a layer (provider/model changes)
    */
-  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean; reasoningEffort?: string; vision?: boolean }): Promise<void> {
+  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean; reasoningEffort?: string; vision?: boolean; experimentalToolsEnabled?: boolean }): Promise<void> {
     const layerName = layer.toLowerCase();
     const cacheKey = `agent-${layerName}`;
 
@@ -887,6 +890,9 @@ export class LocalAgentProvider {
     }
     if (updates.vision !== undefined) {
       config.model.vision = updates.vision;
+    }
+    if (updates.experimentalToolsEnabled !== undefined) {
+      config.model.experimentalToolsEnabled = updates.experimentalToolsEnabled;
     }
 
     // Update cache

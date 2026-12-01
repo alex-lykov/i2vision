@@ -173,4 +173,22 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
       providerCapabilityRegistry.clear();
     }
   });
+
+  it('user toggle experimentalToolsEnabled=false disables the allow-list', () => {
+    providerCapabilityRegistry.set('openai', {
+      capabilities: {
+        experimentalSupportedTools: { 'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] } },
+      },
+    });
+    try {
+      const self: any = fakeThis('openai', 'Atria-Dawn');
+      self.config.model.experimentalToolsEnabled = false;
+      // Enforcement off: every layer tool is offered again (web_search still
+      // gated out for the openai provider's `none` search executor; write_file
+      // is layer-filtered out of LAYER_TOOLS).
+      expect(names(getTools(self, 'all'))).toEqual(['apply_edits', 'read_file', 'smart_search']);
+    } finally {
+      providerCapabilityRegistry.clear();
+    }
+  });
 });

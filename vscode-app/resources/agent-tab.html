@@ -498,8 +498,9 @@
           <input type="checkbox" id="visionToggle" onchange="onVisionToggle()" {visionChecked}>
           <label for="visionToggle">Vision</label>
         </div>
-        <div class="selector-group" id="experimentalToolsGroup" title="Built-in tools this model supports (from the provider capability config)" style="display:none; flex-wrap:wrap; gap:4px; align-items:center;">
-          <label>Tools:</label>
+        <div class="selector-group" id="experimentalToolsGroup" title="Limit this model to its declared built-in tools (experimental_supported_tools)" style="display:none; flex-wrap:wrap; gap:4px; align-items:center;">
+          <label for="experimentalToolsToggle">Limit tools:</label>
+          <input type="checkbox" id="experimentalToolsToggle" onchange="onExperimentalToolsToggle()">
           <span id="experimentalToolsList" style="display:inline-flex; flex-wrap:wrap; gap:4px;"></span>
         </div>
       </div>
@@ -1717,7 +1718,7 @@ function toggleHistorySidebar() {
           providerSelect.value = message.provider;
           reasoningToggle.checked = message.thinkingEnabled || false;
           searchToggle.checked = message.searchEnabled || false;
-          populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities);
+          populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities, message.experimentalToolsEnabled);
           vscode.postMessage({ command: 'fetch_models' });
           break;
         case 'model_changed':
@@ -1736,8 +1737,11 @@ function toggleHistorySidebar() {
         case 'vision_changed':
           visionToggle.checked = message.enabled;
           break;
+        case 'experimental_tools_changed':
+          renderExperimentalTools(lastCapabilities, lastModelId || modelSelect.value, message.enabled);
+          break;
         case 'models_list':
-          populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities);
+          populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities, message.experimentalToolsEnabled);
           break;
         case 'context_title':
           const titleEl = document.getElementById('conversationTitle');
@@ -1810,10 +1814,11 @@ function toggleHistorySidebar() {
       return keys.length === 1 ? table[keys[0]] : undefined;
     }
 
-    function renderExperimentalTools(capabilities, currentModel) {
+    function renderExperimentalTools(capabilities, currentModel, enabled) {
       const group = document.getElementById('experimentalToolsGroup');
       const list = document.getElementById('experimentalToolsList');
-      if (!group || !list) return;
+      const toggle = document.getElementById('experimentalToolsToggle');
+      if (!group || !list || !toggle) return;
       const exp = resolveExperimentalTools(capabilities, currentModel);
       list.innerHTML = '';
       // Only render when the capability explicitly opts into UI reflection.
@@ -1822,10 +1827,11 @@ function toggleHistorySidebar() {
         return;
       }
       group.style.display = '';
+      toggle.checked = enabled !== false;
       const chip = function(text) {
         const span = document.createElement('span');
         span.textContent = text;
-        span.style.cssText = 'font-size:11px;padding:1px 6px;border:1px solid var(--vscode-widget-border, #444);border-radius:10px;opacity:0.9;';
+        span.style.cssText = 'font-size:11px;padding:1px 6px;border:1px solid var(--vscode-widget-border, #444);border-radius:10px;opacity:' + (enabled === false ? '0.5' : '0.9') + ';';
         list.appendChild(span);
       };
       if (exp.mode === 'none') {
@@ -1837,7 +1843,17 @@ function toggleHistorySidebar() {
       }
     }
 
-    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, capabilities) {
+    function onExperimentalToolsToggle() {
+      const toggle = document.getElementById('experimentalToolsToggle');
+      vscode.postMessage({ command: 'change_experimental_tools', enabled: toggle.checked });
+    }
+
+    var lastCapabilities = null;
+    var lastModelId = '';
+
+    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, capabilities, experimentalToolsEnabled) {
+      lastCapabilities = capabilities;
+      lastModelId = currentModel;
       // Use capabilities from provider profile for dynamic UI generation
       const reasoningSupported = capabilities?.reasoning?.supported === true;
       const visionSupported = capabilities?.vision?.supported === true;
@@ -1865,7 +1881,7 @@ function toggleHistorySidebar() {
       visionToggleGroup.style.display = visionForModel ? '' : 'none';
 
       // Built-in tools this model supports (YAML experimental_supported_tools).
-      renderExperimentalTools(capabilities, currentModel);
+      renderExperimentalTools(capabilities, currentModel, experimentalToolsEnabled);
 
       // Update reasoning effort dropdown from message (provider/model change)
       if (reasoningEffortValue) {

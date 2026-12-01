@@ -205,6 +205,12 @@ export function isExplorationToolCall(toolName: string, args?: Record<string, an
 /** Max text-only violations in ACTION state before hard stop */
 export const MAX_ACTION_VIOLATIONS = 2;
 
+/** Max consecutive text-only responses in ACTION state before forcing COMPLETE (final answer) */
+export const MAX_ACTION_TEXT_ONLY = 3;
+
+/** Max total exploration tool calls before forcing completion (prevents infinite exploration loops) */
+export const MAX_EXPLORATION_TURNS = 12;
+
 /** Max total consecutive text-only responses before global hard stop */
 export const MAX_CONSECUTIVE_TEXT_ONLY = 4;
 
@@ -691,12 +697,28 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-  // ACTION → COMPLETE (LLM provided final answer)
+  // ACTION → ACTION (LLM provided text-only instead of tools - violation)
+  // Text-only in ACTION does NOT immediately end the session; it counts as
+  // a violation. Only after MAX_ACTION_VIOLATIONS does it go to COMPLETE.
+  { 
+    from: AgentState.ACTION, 
+    to: AgentState.ACTION, 
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Text-only in ACTION, counting as violation',
+    guard: (ctx) => ctx.consecutiveActionViolations < MAX_ACTION_VIOLATIONS,
+    action: (ctx) => ({
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+      consecutiveActionViolations: ctx.consecutiveActionViolations + 1,
+    }),
+  },
+
+  // ACTION → COMPLETE (LLM provided final answer after exhausting action violations)
   { 
     from: AgentState.ACTION, 
     to: AgentState.COMPLETE, 
     event: AgentEvent.TEXT_ONLY,
-    description: 'Final answer provided, task complete',
+    description: 'Final answer provided after action violations exhausted',
+    guard: (ctx) => ctx.consecutiveActionViolations >= MAX_ACTION_VIOLATIONS,
   },
   
 

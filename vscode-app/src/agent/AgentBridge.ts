@@ -28,6 +28,8 @@ import {
   EXPLORATION_TOOLS,
   isExplorationToolCall,
   MAX_ACTION_VIOLATIONS,
+  MAX_ACTION_TEXT_ONLY,
+  MAX_EXPLORATION_TURNS,
   MAX_CONSECUTIVE_TEXT_ONLY,
   StateContext,
 } from './AgentStateMachine';
@@ -288,6 +290,12 @@ export class AgentBridge {
   // Track consecutive empty responses (proxy parse failures) to bound retry loop
   private _consecutiveEmptyResponses: number = 0;
   private static readonly MAX_CONSECUTIVE_EMPTY_RESPONSES = 5;
+  
+  // Flag set by withStreamTimeout when a stream times out (used for non-streaming fallback)
+  private _streamJustTimedOut: boolean = false;
+  
+  // Nudge escalation tracker — records how many times each nudge type was sent
+  private _nudgeTypeCounts: Map<string, number> = new Map();
   
   // ACTION mode protocol violation tracking — now managed by state machine context
   // (consecutiveActionViolations). This counter is removed; use stateMachine.context.consecutiveActionViolations.
@@ -789,6 +797,16 @@ export class AgentBridge {
   private logToolExecution(toolName: string, args: Record<string, any>, startTime: number): void {
     this.diag.logToolExecution(toolName, args, startTime);
   }
+
+  /** Track nudge type frequency for escalation. Returns the current count for that type. */
+  private trackNudge(type: string): number {
+    const n = (this._nudgeTypeCounts.get(type) || 0) + 1;
+    this._nudgeTypeCounts.set(type, n);
+    return n;
+  }
+
+  /** Escalation threshold: after this many repeats of the same nudge type, switch strategy. */
+  private static readonly MAX_NUDGE_REPEATS = 3;
 
   /** Detect task type from user input */
   private detectTaskType(userInput: string): string {
@@ -1912,8 +1930,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.llmAdapter.lastKnownMessageChars = messages.reduce((s, m) => s + m.content.length, 0);
         } else {
           const streamResponse = rawResponse as AsyncGenerator<LLMChunk>;
-          const streamChunkTimeoutMs = (this.config.streaming?.streamChunkTimeoutSeconds || 30) * 1000;
-          const timedStream = this.withStreamTimeout(streamResponse, streamChunkTimeoutMs);
+          // ADAPTIVE STREAM TIMEOUT: Reduce timeout after consecutive empty
+          // responses so we fall back to non-streaming sooner instead of
+          // waiting the full 30s on a flaky proxy.
+          const baseTimeoutMs = (this.config.streaming?.streamChunkTimeoutSeconds || 30) * 1000;
+          const adaptiveTimeoutMs = Math.max(
+            5000,
+            Math.floor(baseTimeoutMs / (1 + this._consecutiveEmptyResponses * 0.5))
+          );
+          const timedStream = this.withStreamTimeout(streamResponse, adaptiveTimeoutMs);
           let reasoningCaptured = false; let gotAnything = false;
           let thinkingStreamed = false;
           let _chunkDiagCount = 0;
@@ -2331,6 +2356,29 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             }
           }
         }
+        // NON-STREAMING FALLBACK: If the stream timed out without tool calls,
+        // retry with non-streaming to get a complete response instead of
+        // continuing with a truncated partial response.
+        if (this._streamJustTimedOut && streamingToolCalls.length === 0 && options.streaming) {
+          this._streamJustTimedOut = false;
+          this.log('Stream timed out with no tool calls — falling back to non-streaming LLM call');
+          const fallbackResponse = await this.callLLM(messages, tools);
+          responseText = fallbackResponse.content;
+          streamingToolCalls = fallbackResponse.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: AgentBridge.normalizeToolArguments(tc.arguments) }));
+          if (streamingToolCalls.length === 0 && responseText) {
+            const parsed = this.parseToolCallsFromText(responseText, iteration);
+            if (parsed.length > 0) {
+              streamingToolCalls = parsed;
+            }
+          }
+          if (responseText && responseText.length > 0) {
+            textBuffer = [responseText];
+          }
+          if (fallbackResponse.tokenUsage) {
+            this._lastTokenUsage = fallbackResponse.tokenUsage;
+            this.llmAdapter.lastKnownPromptTokens = fallbackResponse.tokenUsage.prompt;
+          }
+        }
       } else {
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
@@ -2457,11 +2505,16 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           return;
         }
         
-        // Force retry with strong nudge
+        // Force retry with strong nudge + progressive backoff delay
         const emptyResponseNudge = `❌ ERROR: Your response was empty. The proxy failed to parse your output from ${providerLabel}.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.`;
         
         messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
         this.log('Empty response nudge added - forcing retry');
+        
+        // Progressive backoff: wait longer after each consecutive empty response
+        const backoffMs = Math.min(this._consecutiveEmptyResponses * 1000, 10000);
+        this.log(`Empty response backoff: waiting ${backoffMs}ms before retry`);
+        await new Promise(resolve => setTimeout(resolve, backoffMs));
         
         // Reset misbehavior counter since this is a proxy issue, not model misbehavior
         this._consecutiveTextResponsesWithoutToolCalls = 0;
@@ -2538,6 +2591,24 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const explorationCount = this._toolCallHistory.filter(tc => EXPLORATION_TOOLS.includes(tc.toolName)).length;
       const actionCount = this._toolCallHistory.filter(tc => [...ACTION_TOOLS, ...['run_terminal', 'run_build']].includes(tc.toolName)).length;
       const hasDoneWork = (explorationCount + actionCount) >= 2;
+
+      // EXPLORATION TURN CAP: Total exploration tool calls across the session
+      // capped at MAX_EXPLORATION_TURNS to prevent infinite exploration loops.
+      // After the cap, force completion — the model must summarize or act.
+      if (explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
+        this.log(`Exploration turn cap reached (${explorationCount}/${MAX_EXPLORATION_TURNS}) - forcing completion`, 'warn');
+        const capNudge = `You have made ${explorationCount} exploration calls without taking action. You have gathered enough information.\n\nProvide a FINAL ANSWER summarizing your findings now. Do NOT make more exploration calls.`;
+        messages.push({ role: 'user', content: capNudge, _isNudge: true });
+        if (options.streaming) {
+          if (!textAlreadyStreamed) {
+            for (const textChunk of textBuffer) {
+              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+            }
+          }
+          yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+        }
+        return;
+      }
 
       // An explicit `FINAL ANSWER:` marker is the model's own turn-end signal — the
       // highest-precision completion indicator the regex recognises. Do NOT gate it on
@@ -2618,8 +2689,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             // T10 FIX: no literal JSON examples in the nudge. Literal example
             // objects cause the model to mirror them back as text, which is
             // re-detected as misbehavior (self-reinforcing loop).
+            const misbehaviorNudgeCount = this.trackNudge('misbehavior');
             const nudgeMessage = 'You are producing prose that DESCRIBES tool calls but you are NOT emitting actual tool calls. Your previous reply made no changes to the workspace.\n\nRequired behavior: invoke the tool directly through the structured tool-call channel (the function/arguments mechanism), not by writing the call in your text. Do not include raw call syntax, code fences, XML tags, or placeholder objects in your prose. Every tool invocation must supply all required arguments with non-empty values.\n\nDo not say "I will read" or "Let me check" — actually invoke the tool.';
             messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+            this.log(`Misbehavior nudge sent (repeat #${misbehaviorNudgeCount})`);
             // T10 FIX: same terminal trap as the reset branch — do not dispatch
             // TEXT_ONLY while in ACTION (ACTION --TEXT_ONLY--> COMPLETE).
             if (this.stateMachine.state !== AgentState.ACTION) {
@@ -2794,9 +2867,32 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
         // GLOBAL HARD STOP: Max consecutive text-only responses across ALL states
         if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
+          const nudgeCount = this.trackNudge('text-only-global');
           const nudgeMessage = `You have provided ${ctx.consecutiveTextOnly} consecutive text-only responses without using tools. You MUST call a tool to act on the task, or provide a FINAL ANSWER if the task is complete. Text-only analysis makes no changes.`;
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
-          this.log(`Text-only streak at ${ctx.consecutiveTextOnly} - nudging model to use tools (continuing)`, 'warn');
+          this.log(`[NUDGE:text-only-global#${nudgeCount}] ${nudgeMessage}`, 'warn');
+          // Escalation: if the same nudge repeats MAX_NUDGE_REPEATS times, hard stop
+          if (nudgeCount >= AgentBridge.MAX_NUDGE_REPEATS) {
+            const hardStopMessage = `❌ CRITICAL: Text-only global nudge repeated ${nudgeCount} times. Model is stuck narrating without tool calls or a final answer. Terminating session.`;
+            this.log(`[ESCALATION] Hard stop after ${nudgeCount} repeated text-only nudges`, 'error');
+            messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            this._nudgeTypeCounts.clear();
+            return;
+          }
+          continue;
+        }
+
+        // ACTION-SPECIFIC TEXT-ONLY LIMIT: After the model has already taken
+        // at least one tool call, text-only narration in ACTION means it is
+        // stuck repeating itself. Force COMPLETE so the model treats its text
+        // as a final answer instead of looping forever.
+        if (currentState === AgentState.ACTION
+          && this._toolCallHistory
+          && this._toolCallHistory.length > 0
+          && ctx.consecutiveTextOnly >= MAX_ACTION_TEXT_ONLY) {
+          this.log(`ACTION text-only limit reached (${ctx.consecutiveTextOnly}/${MAX_ACTION_TEXT_ONLY}) - forcing COMPLETE as final answer`, 'warn');
+          this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
           continue;
         }
 
@@ -2834,9 +2930,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
 
           // First violation: Strong nudge
+          const violationNudgeCount = this.trackNudge('action-violation');
           const violationNudge = `⚠️ ACTION REQUIRED: You provided text-only output after already taking action. This is violation #${violations}/${MAX_ACTION_VIOLATIONS}.\n\nYou MUST call a tool that MUTATES the workspace (apply_edits, write_file, run_terminal, git_commit).\n\nThis is your ONLY warning. Next violation terminates the session.`;
           messages.push({ role: 'user', content: violationNudge, _isNudge: true });
-          this.log(`[PROTOCOL ERROR] Violation ${violations} - nudge sent`, 'warn');
+          this.log(`[NUDGE:action-violation#${violationNudgeCount}] ${violationNudge}`, 'warn');
           continue;
         }
 
@@ -2848,6 +2945,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         }
 
         // REASONING state: Allow analysis (max 2 turns, enforced by state machine)
+        // After the first reasoning turn, nudge the model to call tools instead
+        // of continuing to reason without acting.
         if (currentState === AgentState.REASONING) {
           // Yield text to user if not already streamed (non-streaming path)
           if (options.streaming && !textAlreadyStreamed) {
@@ -2857,6 +2956,24 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             textAlreadyStreamed = true;
           }
           this.log(`Reasoning phase: Allowing text analysis (turn ${ctx.consecutiveReasoning}/2, text-only count: ${ctx.consecutiveTextOnly})`);
+          // On the second reasoning turn, nudge the model to call tools.
+          // The force override to PLAN_ONLY only triggers at consecutiveReasoning >= 2
+          // (3rd turn), so we nudge earlier to avoid 3 iterations of pure narration.
+          if (ctx.consecutiveReasoning >= 1) {
+            const reasoningNudgeCount = this.trackNudge('reasoning-to-tools');
+            const reasoningNudge = `You've analyzed the task. Now STOP reasoning and CALL A TOOL to act on it.\n\nYou MUST invoke a tool (read_file, list_directory, search_files, apply_edits, write_file, run_terminal) through the structured tool-calling channel. Do not just describe what you would do — actually call it.`;
+            messages.push({ role: 'user', content: reasoningNudge, _isNudge: true });
+            this.log(`Reasoning nudge #${reasoningNudgeCount} sent — model must call tools next`);
+            // Escalation: hard stop if reasoning nudge repeats MAX_NUDGE_REPEATS times
+            if (reasoningNudgeCount >= AgentBridge.MAX_NUDGE_REPEATS) {
+              const hardStopMessage = `❌ CRITICAL: Reasoning-to-tools nudge repeated ${reasoningNudgeCount} times. Model is stuck narrating without calling tools. Terminating session.`;
+              this.log(`[ESCALATION] Hard stop after ${reasoningNudgeCount} repeated reasoning nudges`, 'error');
+              messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
+              this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+              this._nudgeTypeCounts.clear();
+              return;
+            }
+          }
           continue;
         }
 
@@ -2907,15 +3024,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
 
           messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+          this.log(`[NUDGE:plan-only-tool-enforcement] ${nudgeMessage}`, 'warn');
           continue;
         }
 
-        // Default: early text-only (before action phase) — gentle nudge,
-        // but ACTUALLY increment the streak counter so the global hard-stop at
-        // the top of this branch can fire. Previously nothing ever incremented
-        // ctx.consecutiveTextOnly, so it stayed 0 forever (see log lines
-        // "Text-only response (consecutiveTextOnly: 0)" repeated at 11:21:06/11/17).
-        ctx.consecutiveTextOnly++;
+        // Default: early text-only (before action phase) — gentle nudge.
+        // NOTE: ctx.consecutiveTextOnly is already updated by the state machine
+        // transition that ran before this branch. Do NOT increment here — that
+        // caused double counting (state machine + this line).
         this.log(`Text-only response (consecutiveTextOnly: ${ctx.consecutiveTextOnly}): model provided analysis without tool calls`);
         if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
           this.log(`Text-only streak at ${ctx.consecutiveTextOnly} - nudging model to use tools (continuing)`, 'warn');
@@ -2965,6 +3081,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         }
 
         messages.push({ role: 'user', content: nudgeMessage, _isNudge: true });
+        this.log(`[NUDGE:default-text-only] ${nudgeMessage}`, 'warn');
         continue;
       }
 
@@ -4556,14 +4673,18 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     timeoutMs: number
   ): AsyncGenerator<T> {
     const iterator = generator[Symbol.asyncIterator]();
-    const startedAt = Date.now();
     let lastMeaningfulChunk = Date.now();
     try {
       while (true) {
         const now = Date.now();
-        const elapsed = Math.max(now - startedAt, now - lastMeaningfulChunk);
+        // Per-chunk stall detection: timeout if no meaningful chunk has
+        // arrived within timeoutMs. (Previously used Math.max(now - startedAt,
+        // now - lastMeaningfulChunk) which made total elapsed time dominate,
+        // killing streams that were still producing chunks.)
+        const elapsed = Math.max(0, now - lastMeaningfulChunk);
         if (elapsed >= timeoutMs) {
           this.log(`[StreamTimeout] Stream stalled after ${timeoutMs}ms — breaking`);
+          this._streamJustTimedOut = true;
           break;
         }
         const remaining = timeoutMs - elapsed;

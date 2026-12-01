@@ -2274,17 +2274,33 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           // If the stream yielded nothing, fallback to non‑streaming call
           // Unless reasoning was streamed — treat that as the response instead of hanging on callLLM().
           if (!gotAnything) {
-            if (thinkingStreamed && iterationReasoning.trim().length > 0) {
+            // A reasoning-only stream is the model's internal monologue, not an
+            // answer. Promote it to the response ONLY when it is substantive;
+            // narration-of-intent ("Let me explore…", "I'll check…") must NOT be
+            // promoted, or it becomes a fake text-only answer that drives the
+            // generic nudge loop while the model keeps narrating and never emits
+            // a tool call. (`@anchor:reasoning-only-retry`)
+            const reasoningOnly = thinkingStreamed && iterationReasoning.trim().length > 0;
+            const reasoningIsNarration = reasoningOnly && isNarrationOfIntent(iterationReasoning.trim());
+            if (reasoningOnly && !reasoningIsNarration) {
               this.log('[AgentBridge] Streaming yielded only reasoning – using it as response, skipping non‑streaming fallback');
               responseText = iterationReasoning;
               textBuffer = [responseText];
               gotAnything = true;
             } else {
-              this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
+              this.log(reasoningIsNarration
+                ? '[AgentBridge] Reasoning-only stream was narration-of-intent – retrying non‑streaming for a real answer/tool call'
+                : '[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
               const plainResponse = await this.callLLM(messages, tools);
               const plain = plainResponse as LLMResponse;
-              responseText = plain.content || (plain as any).reasoning || '';
-              this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${((plain as any).reasoning || '').length}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
+              const plainContent = (plain.content || '').trim();
+              const plainReasoning = (plain as any).reasoning || '';
+              // Do not let a narration-of-intent reasoning trace masquerade as the
+              // answer: leave responseText empty so the empty-response nudge (which
+              // carries the JSON tool-call contract) fires instead.
+              const promoteReasoning = plainReasoning.trim().length > 0 && !isNarrationOfIntent(plainReasoning.trim());
+              responseText = plainContent || (promoteReasoning ? plainReasoning : '');
+              this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${(plain as any).reasoning?.length || 0}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
               this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
               let reasoningText = (plain as any).reasoning || '';
               if (reasoningText) {

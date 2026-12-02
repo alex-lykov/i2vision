@@ -1,0 +1,72 @@
+id: atria
+label: Atria
+kind: openai-compatible
+
+baseUrl: https://discovery-api.intern-ai.org.cn/v1
+
+auth:
+  type: api-key-header
+  keySetting: atria.apiKey
+  header: Authorization
+
+endpoints:
+  chat: /chat/completions
+  models: /models
+  health: /models
+
+capabilities:
+  streaming: true
+  structuredMessages: true
+  nativeToolCalls: false
+  sessionManagement: false
+  contextCompaction: false
+  reasoning: true
+  webSearch: false
+  vision: false
+  maxContextLength: 512000
+
+models:
+  - id: Atria-Dawn
+    default: true
+    wire:
+      model: Atria-Dawn
+    options:
+      thinking:
+        wireKey: thinking_enabled
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: max
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+
+legacyAliases: {}
+
+retry:
+  attempts: 3
+  backoff:
+    base: 1000
+    max: 10000
+
+stream:
+  reader: sse-keepalive
+  errorEvent: error
+  idleTimeoutMs: 60000
+  maxDurationMs: 600000
+
+tooling:
+  mode: prompt
+  extractors:
+    - tag-tool-call
+    - dsml
+    - fenced-json
+    - tool-call-prefix
+
+sanitize:
+  stripTags: []
+  stripFencedLangs: []
+
+quirks:
+  optionsBlock: false

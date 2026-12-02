@@ -72,16 +72,16 @@
             "type": "object",
             "additionalProperties": false,
             "patternProperties": {
-              "^[a-zA-Z][a-zA-Z0-9_]*$": {
-                "type": "object",
-                "required": ["wireKey"],
-                "additionalProperties": false,
-                "properties": {
-                  "wireKey": { "type": "string" },
-                  "mirror": { "type": "array", "items": { "type": "string" } },
-                  "default": { "type": "boolean" }
+                "^[a-zA-Z][a-zA-Z0-9_]*$": {
+                  "type": "object",
+                  "required": ["wireKey"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "wireKey": { "type": "string" },
+                    "mirror": { "type": "array", "items": { "type": "string" } },
+                    "default": { "type": ["boolean", "string", "number"] }
+                  }
                 }
-              }
             }
           },
           "capabilities": {

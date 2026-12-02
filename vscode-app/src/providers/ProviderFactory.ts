@@ -326,28 +326,42 @@ export class ProviderFactory {
       }
 
       case 'atria': {
-        // Atria-Dawn behind an OpenAI-compatible gateway. Same transport as the
-        // `openai` provider; the base URL defaults to the profile's endpoint and
-        // the key resolves from `ATRIA_API_KEY` / settings. Text-only reasoning
-        // model: vision is pinned off. (`@anchor:provider-config-resolution`)
+        const registry = this.getProviderRegistry();
+        const config = registry?.get('atria');
+
+        // Resolve base URL: registry config > settings > profile > default
         const baseUrl =
+          config?.baseUrl ||
           this.resolveBaseUrlSetting(model, 'atria') ||
           this.resolveProviderSetting<string>(model, 'atria', 'url', 'baseUrl') ||
           getProviderProfile('atria').baseUrl ||
           'https://discovery-api.intern-ai.org.cn/v1';
+
+        // Resolve apiKey: registry config auth (currently not carried over; falls back to settings)
         const apiKey =
           this.resolveProviderSetting<string>(model, 'atria', 'authentication', 'apiKey') ||
           this.resolveApiKey('atria');
+
+        // Resolve default model: registry config > settings > profile > defaults
         const defaultModel =
+          config?.defaultModel ||
           this.resolveProviderSetting<string>(model, 'atria', 'model', 'model') ||
           (model.options?.defaultModel as string) ||
           model.id ||
           getProviderProfile('atria').defaultModel;
+
+        // Resolve retry: registry config attempts > default 3
+        const maxAttempts = config?.retry?.attempts !== undefined
+          ? config.retry.attempts + 1
+          : 3;
+
+        const fdErrorHandler = new ErrorHandler({ maxAttempts });
+
         const provider = new OpenAIProvider(
           baseUrl,
           apiKey,
           defaultModel,
-          this.errorHandler,
+          fdErrorHandler,
           this.outputChannel,
           {
             stream: model.options?.stream as boolean | undefined,

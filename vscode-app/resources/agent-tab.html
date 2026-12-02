@@ -971,6 +971,16 @@
     let proxyDashboardVisible = false;
     let proxyDashboardInitialized = false;
     
+    // Per-provider: hide reasoning effort dropdown when the provider only
+    // supports on/off boolean reasoning (e.g. free-deepseek). The effort
+    // dropdown is only shown when the provider's capability declares
+    // `allowedEfforts`.
+    let currentProviderId = '{currentProvider}';
+    let reasoningEffortSupported = TOGGLE_SUPPORT[currentProviderId]?.reasoningEffortSupported ?? true;
+    if (!reasoningEffortSupported) {
+      document.getElementById('reasoningEffortGroup').style.display = 'none';
+    }
+    
     window.addEventListener('load', function() {
       vscode.postMessage({ command: 'fetch_models' });
       // Fetch history + tasks on load. `load` fires every time the webview HTML
@@ -1511,6 +1521,14 @@ function toggleHistorySidebar() {
       const provider = providerSelect.value;
       vscode.postMessage({ command: 'change_provider', provider: provider });
       vscode.postMessage({ command: 'fetch_models' });
+      // Re-evaluate reasoning effort dropdown visibility for the new provider
+      currentProviderId = providerSelect.value;
+      reasoningEffortSupported = TOGGLE_SUPPORT[currentProviderId]?.reasoningEffortSupported ?? true;
+      if (!reasoningEffortSupported) {
+        document.getElementById('reasoningEffortGroup').style.display = 'none';
+      } else {
+        document.getElementById('reasoningEffortGroup').style.display = reasoningToggle.checked ? '' : 'none';
+      }
     }
     
     function onModelChange() {
@@ -1525,7 +1543,7 @@ function toggleHistorySidebar() {
     function onReasoningToggle() {
       vscode.postMessage({ command: 'change_thinking', enabled: reasoningToggle.checked });
       // Show/hide reasoning effort dropdown
-      reasoningEffortGroup.style.display = reasoningToggle.checked ? '' : 'none';
+      reasoningEffortGroup.style.display = (reasoningToggle.checked && reasoningEffortSupported) ? '' : 'none';
     }
 
     function onReasoningEffortChange() {
@@ -1719,6 +1737,14 @@ function toggleHistorySidebar() {
           reasoningToggle.checked = message.thinkingEnabled || false;
           searchToggle.checked = message.searchEnabled || false;
           populateModelDropdown([], '', message.provider, message.reasoningEffort, message.visionEnabled, message.capabilities, message.experimentalToolsEnabled);
+          // Re-evaluate reasoning effort dropdown visibility for the new provider
+          currentProviderId = message.provider;
+          reasoningEffortSupported = TOGGLE_SUPPORT[currentProviderId]?.reasoningEffortSupported ?? true;
+          if (!reasoningEffortSupported) {
+            document.getElementById('reasoningEffortGroup').style.display = 'none';
+          } else {
+            document.getElementById('reasoningEffortGroup').style.display = reasoningToggle.checked ? '' : 'none';
+          }
           vscode.postMessage({ command: 'fetch_models' });
           break;
         case 'model_changed':
@@ -1726,7 +1752,7 @@ function toggleHistorySidebar() {
           break;
         case 'thinking_changed':
           reasoningToggle.checked = message.enabled;
-          reasoningEffortGroup.style.display = message.enabled ? '' : 'none';
+          reasoningEffortGroup.style.display = (message.enabled && reasoningEffortSupported) ? '' : 'none';
           break;
         case 'search_changed':
           searchToggle.checked = message.enabled;
@@ -1857,7 +1883,7 @@ function toggleHistorySidebar() {
       // Use capabilities from provider profile for dynamic UI generation
       const reasoningSupported = capabilities?.reasoning?.supported === true;
       const visionSupported = capabilities?.vision?.supported === true;
-      const allowedEfforts = capabilities?.reasoning?.allowedEfforts || ['low', 'high', 'max'];
+      const allowedEfforts = capabilities?.reasoning?.allowedEfforts || [];
       const visionModelOverrides = capabilities?.vision?.modelOverrides || {};
       
       applyToggleSupport('reasoningToggleGroup', reasoningToggle, reasoningSupported,
@@ -1865,16 +1891,19 @@ function toggleHistorySidebar() {
       applyToggleSupport('searchToggleGroup', searchToggle, false,
         'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
       
-      // Reasoning effort dropdown - only show when reasoning is enabled
-      reasoningEffortGroup.style.display = reasoningToggle.checked ? '' : 'none';
-      
-      // Update allowed efforts in dropdown based on capabilities
-      if (reasoningSupported) {
-        const effortOptions = reasoningEffort.querySelectorAll('option');
-        effortOptions.forEach(function(opt) {
-          opt.disabled = !allowedEfforts.includes(opt.value);
-        });
-      }
+        // Reasoning effort dropdown - only show when reasoning is enabled and
+        // the capability declares effort levels (boolean-only providers omit
+        // allowedEfforts, e.g. the free-deepseek overlay).
+        const reasoningEffortSupportedByCap = Array.isArray(allowedEfforts) && allowedEfforts.length > 0;
+        reasoningEffortGroup.style.display = (reasoningToggle.checked && reasoningSupported && reasoningEffortSupportedByCap) ? '' : 'none';
+        
+        // Update allowed efforts in dropdown based on capabilities
+        if (reasoningSupported && reasoningEffortSupportedByCap) {
+          const effortOptions = reasoningEffort.querySelectorAll('option');
+          effortOptions.forEach(function(opt) {
+            opt.disabled = !allowedEfforts.includes(opt.value);
+          });
+        }
       
       // Vision toggle - use capabilities with model overrides
       const visionForModel = visionModelOverrides[currentModel] !== false && visionSupported;

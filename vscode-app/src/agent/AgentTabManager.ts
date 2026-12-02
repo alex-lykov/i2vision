@@ -76,17 +76,20 @@ export function buildProviderOptions(selectedProvider: string): string {
  * option, so the UI matches what the provider actually honours.
  * Now derives from `profile.capabilities.reasoning.supported` and
  * `profile.search.executor` instead of deprecated `supportsThinking`.
- * (`@anchor:provider-list`)
+ * Also reports whether reasoning effort levels are supported (for providers
+ * with effort dropdown) vs boolean-only on/off. (`@anchor:provider-list`)
  */
-export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean }> {
-  const map: Record<string, { thinking: boolean; search: boolean }> = {};
+export function buildToggleSupport(): Record<string, { thinking: boolean; search: boolean; reasoningEffortSupported: boolean }> {
+  const map: Record<string, { thinking: boolean; search: boolean; reasoningEffortSupported: boolean }> = {};
   for (const id of Object.keys(PROVIDER_PROFILES)) {
     // Merged view: a YAML capability overlay may override `capabilities`.
     const profile = getProviderProfile(id);
     const caps = profile.capabilities;
+    const effortSupported = Array.isArray(caps?.reasoning?.allowedEfforts) && caps.reasoning.allowedEfforts.length > 0;
     map[id] = { 
       thinking: caps?.reasoning?.supported === true, 
-      search: profile.search?.executor !== 'none' && profile.search?.executor !== undefined 
+      search: profile.search?.executor !== 'none' && profile.search?.executor !== undefined,
+      reasoningEffortSupported: effortSupported
     };
   }
   return map;

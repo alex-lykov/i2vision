@@ -1,0 +1,15 @@
+# Free-DeepSeek Provider Capability Overlay (YAML-managed)
+#
+# Loaded at activation by ProviderCapabilitiesConfigLoader and merged onto the
+# built-in `free-deepseek` profile in ProviderProfile.ts. Declares only what it manages;
+# everything else keeps the TypeScript default. (`@anchor:provider-capability-overlay`)
+#
+# Reasoning: free-deepseek uses a simple on/off toggle for thinking,
+# without effort levels (low/high/max). This overlay sets reasoning supported
+# without effort configuration, so the agent tab will show only a toggle
+# without an effort dropdown.
+providerId: free-deepseek
+
+capabilities:
+  reasoning:
+    supported: true

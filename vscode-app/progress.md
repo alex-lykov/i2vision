@@ -7,6 +7,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Status | Progress | Docs |
 |----|-------|--------|----------|------|
+| T36 | Free-DeepSeek now uses a boolean reasoning toggle instead of effort levels | in-progress | 20% | tasks/T36-free-deepseek-boolean-reasoning.md |
 | T25 | smart_search as IntelliJ-style Search Everywhere (VS Code index + cache) | in-progress | 10% | tasks/T25-implement-smart-search-as-intellij-style-search-everywhere.md |
 | T4 | Fix stale AGENTS.md context reload on new session | blocked | 95% | tasks/T4-fix-stale-agents-md-context-reload-on-new-session.md |
 

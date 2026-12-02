@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-02 — T36: Free-DeepSeek boolean reasoning toggle
+- Outcome: Free-DeepSeek now exposes a simple Reasoning on/off toggle instead of effort levels (low/high/max). A new YAML-managed capability overlay at `resources/provider-capabilities/free-deepseek.yaml` declares `capabilities.reasoning.supported: true` with no `allowedEfforts`/`defaultEffort`, so the merged profile carries reasoning as boolean-only. The agent tab reads this via `buildToggleSupport()` (`reasoningEffortSupported` flag) and hides the reasoning-effort dropdown for providers with no effort list, showing just the Reasoning toggle instead. The UI change is transparent to existing tasks — the model continues using `thinking_enabled` as before, but the UI now only shows the toggle without an effort dropdown. Implementation: `resources/provider-capabilities/free-deepseek.yaml` (new), `src/agent/AgentTabManager.ts` (`buildToggleSupport`), `resources/agent-tab.html` (effort dropdown gating).
+- Key decision: The YAML overlay declares only what it manages; everything else keeps the TypeScript default. The `buildToggleSupport()` function now computes `reasoningEffortSupported` from the presence of `allowedEfforts`, and the webview gates the effort dropdown on that flag in three places (startup, toggle handler, `thinking_changed` handler).
+- Commit: pending
+- Task: tasks/T36-free-deepseek-boolean-reasoning.md
+
 ## 2026-12-01 — T35: Atria-Dawn text-JSON tool-call contract
 - Outcome: Atria-Dawn (openai provider, per-model `nativeToolCalls=false`) was told to use the native `tool_calls` field while `AgentBridge.parseToolCallsFromText` parses tool calls from reply text, so the model narrated instead of acting. `openai.yaml` `toolCallingFormat`/`behavioralRules` (and the `ProviderPromptConfigLoader` openai default) now specify a single text-JSON object (`{"name":...,"arguments":{...}}`, no fences/DSML, `FINAL ANSWER:` when done). REASONING/PLAN_ONLY/default text-only nudges in `AgentBridge` now carry the exact JSON shape + offered tool names (`getOfferedToolNames`).
 - Key decision: Keep the misbehavior nudge JSON-example-free (T10 anti-mirror-loop) and channel-agnostic; only the prompt and the actionable nudges carry the literal JSON shape. `atria.yaml` documents the transport with `@anchor:atria-text-json-tool-calls`.

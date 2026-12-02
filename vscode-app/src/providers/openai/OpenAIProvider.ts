@@ -391,8 +391,14 @@ export class OpenAIProvider implements LLMProvider {
       }
     }
 
-    // Emit final aggregated response.
-    yield this.toResponse(fullContent, model, fullReasoning, usage, request, toolCalls.length > 0 ? toolCalls : undefined);
+    // Emit final aggregated response. Marked `done: true` so the agent loop
+    // treats it as the terminal chunk and suppresses the text/reasoning that was
+    // already delivered as deltas (otherwise the REASONING card renders twice).
+    // (`@anchor:reasoning-dedupe`)
+    yield {
+      ...this.toResponse(fullContent, model, fullReasoning, usage, request, toolCalls.length > 0 ? toolCalls : undefined),
+      done: true,
+    };
   }
 
   /** Build final LLMResponse, extracting tool calls from native format or text. */

@@ -1867,6 +1867,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // `text` delta downstream. A terminal chunk that repeats the body would
       // append the whole answer a second time.
       let textDeltasForwarded = false;
+      // Reasoning deltas are streamed to the webview as they arrive;
+      // a terminal chunk that repeats the full reasoning trace would render a
+      // second, duplicate REASONING card. Track delta delivery so the terminal
+      // echo can be suppressed, mirroring `textDeltasForwarded`.
+      // (`@anchor:reasoning-dedupe`)
+      let reasoningDeltasForwarded = false;
       let toolCallDetected = false;
       // @task:T23 — When the provider supports native tool calls, text-format
       // detection (bare JSON, YAML call_list, tool_call:) is unnecessary and
@@ -2005,10 +2011,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // content for the empty-response check: a reasoning-only stream
               // yields no text and no tool calls, so the non-streaming fallback
               // must still be able to run. (`@anchor:reasoning-not-productive`)
-              iterationReasoning += chunk.reasoning;
-              yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
-              yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
-              thinkingStreamed = true;
+              // @anchor:reasoning-dedupe — Skip the terminal aggregated echo
+              // when the same reasoning was already delivered as deltas
+              // (doubled REASONING card).
+              const reasoningEcho = chunk.done === true && reasoningDeltasForwarded;
+              if (!reasoningEcho) {
+                iterationReasoning += chunk.reasoning;
+                yield { type: 'reasoning', reasoning: chunk.reasoning, timestamp: Date.now() };
+                yield { type: 'thinkingChunk', text: chunk.reasoning, timestamp: Date.now() };
+                thinkingStreamed = true;
+                if (chunk.done !== true) reasoningDeltasForwarded = true;
+              }
             }
             // @task:T23 — a terminal chunk that repeats text already delivered
             // as deltas would be appended to the answer buffer twice, which

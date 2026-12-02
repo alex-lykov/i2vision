@@ -36,6 +36,7 @@ import type {
   SmartSearchOptions,
   SmartSearchResponse,
   SymbolSearchResult,
+  TextSearchOutcome,
   TextSearchResult,
 } from './types';
 
@@ -46,6 +47,44 @@ const DEFAULT_LIMIT = 15;
 const DEFAULT_BUDGET = 2000;
 const MAX_SNIPPETS_PER_FILE = 3;
 const MAX_SNIPPET_LENGTH = 120;
+
+// Per-primitive ceiling. The symbol provider (`executeWorkspaceSymbolProvider`)
+// is the usual culprit: a language server that is still warming up — or absent,
+// as for Kotlin/Java here — can leave the command pending indefinitely, which
+// would block the whole agent loop until the 60s tool timeout. Bounding each
+// primitive lets a hung provider degrade to "no hits in this category" instead.
+const PRIMITIVE_TIMEOUT_MS = 15000;
+
+/**
+ * Race a promise against a timeout. On timeout (or rejection) the fallback is
+ * returned so one stuck provider never blocks the search. `onTimeout` is called
+ * once when the bound is hit.
+ */
+function withTimeout<T>(
+  promise: Promise<T>,
+  fallback: T,
+  onTimeout?: () => void,
+  ms: number = PRIMITIVE_TIMEOUT_MS,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      onTimeout?.();
+      resolve(fallback);
+    }, ms);
+    timer.unref?.();
+  });
+  return Promise.race([
+    promise.catch((error) => {
+      // Preserve the invalid-regex tool error; only swallow other failures.
+      if (error instanceof InvalidRegexError) throw error;
+      return fallback;
+    }),
+    timeout,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -456,28 +495,40 @@ export class SearchService {
 
     const [symbols, textOutcome, files] = await Promise.all([
       wantsSymbols
-        ? searchSymbols(query, { kind: options.kind, limit: symbolLimit, caseSensitive }).catch(() => [])
+        ? withTimeout<SymbolSearchResult[]>(
+          searchSymbols(query, { kind: options.kind, limit: symbolLimit, caseSensitive }).catch(() => []),
+          [],
+          () => this.log?.(`[smart_search] symbol provider timed out after ${PRIMITIVE_TIMEOUT_MS}ms — continuing without symbols`),
+        )
         : Promise.resolve([] as SymbolSearchResult[]),
       wantsText
-        ? searchTextOccurrences(query, {
-          isRegex: options.isRegex,
-          isWordMatch: options.isWordMatch,
-          caseSensitive,
-          include: options.include,
-          exclude: options.exclude,
-          limit: textLimit,
-        }).catch((error) => {
-          if (error instanceof InvalidRegexError) throw error;
-          return emptyText;
-        })
+        ? withTimeout<TextSearchOutcome>(
+          searchTextOccurrences(query, {
+            isRegex: options.isRegex,
+            isWordMatch: options.isWordMatch,
+            caseSensitive,
+            include: options.include,
+            exclude: options.exclude,
+            limit: textLimit,
+          }).catch((error) => {
+            if (error instanceof InvalidRegexError) throw error;
+            return emptyText;
+          }),
+          emptyText,
+          () => this.log?.(`[smart_search] text search timed out after ${PRIMITIVE_TIMEOUT_MS}ms — continuing without text hits`),
+        )
         : Promise.resolve(emptyText),
       wantsFiles
-        ? Promise.resolve(this.index.search(query, {
-          limit: fileLimit,
-          caseSensitive,
-          include: options.include,
-          exclude: options.exclude,
-        }))
+        ? withTimeout<FileSearchResult[]>(
+          this.index.ensureBuilt().then(() => this.index.search(query, {
+            limit: fileLimit,
+            caseSensitive,
+            include: options.include,
+            exclude: options.exclude,
+          })),
+          [],
+          () => this.log?.(`[smart_search] file index timed out after ${PRIMITIVE_TIMEOUT_MS}ms — continuing without file hits`),
+        )
         : Promise.resolve([] as FileSearchResult[]),
     ]);
 

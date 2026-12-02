@@ -1856,6 +1856,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       }
 
       let responseText = '';
+      // True when `responseText` was filled ONLY from the model's reasoning trace
+      // because the provider returned empty `content` (a reasoning model that
+      // narrated instead of acting). Such a turn is NOT a final answer: the
+      // REASONING completion gate must treat it as narration and nudge for a tool
+      // call rather than ending the turn. (`@anchor:reasoning-only-answer`)
+      let responseIsReasoningOnly = false;
       let streamingToolCalls: LLMToolCall[] = [];
       // @task:T23 — Tool call IDs already started via `tool_call_started` during
       // streaming (bare JSON/YAML detection). Prevents duplicate `tool_start`
@@ -2299,6 +2305,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               this.log('[AgentBridge] Streaming yielded only reasoning – using it as response, skipping non‑streaming fallback');
               responseText = iterationReasoning;
               textBuffer = [responseText];
+              responseIsReasoningOnly = true;
               gotAnything = true;
             } else {
               this.log(reasoningIsNarration
@@ -2313,6 +2320,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               // carries the JSON tool-call contract) fires instead.
               const promoteReasoning = plainReasoning.trim().length > 0 && !isNarrationOfIntent(plainReasoning.trim());
               responseText = plainContent || (promoteReasoning ? plainReasoning : '');
+              responseIsReasoningOnly = !plainContent && promoteReasoning;
               this.log(`[NON-STREAM FALLBACK] plain.content length: ${plain.content?.length || 0}, reasoning length: ${(plain as any).reasoning?.length || 0}, first 100 chars: "${(plain.content || '').substring(0, 100)}"`);
               this.log(`[NON-STREAM FALLBACK] responseText set to: ${responseText?.length || 0} chars`);
               let reasoningText = (plain as any).reasoning || '';
@@ -3072,8 +3080,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         // After the first reasoning turn, nudge the model to call tools instead
         // of continuing to reason without acting.
         if (currentState === AgentState.REASONING) {
-          // Yield text to user if not already streamed (non-streaming path)
-          if (options.streaming && !textAlreadyStreamed) {
+          // Yield text to user if not already streamed (non-streaming path).
+          // A reasoning-only turn was already shown as a REASONING card — do not
+          // re-emit it as the answer text.
+          if (options.streaming && !textAlreadyStreamed && !responseIsReasoningOnly) {
             for (const textChunk of textBuffer) {
               yield { type: 'text', text: textChunk, timestamp: Date.now() };
             }
@@ -3089,8 +3099,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           const hasFinalMarker = /\bFINAL\s+ANSWER\b/i.test(reasoningText);
           const hadPriorToolCall = messages.some((m) => m.role === 'tool');
           // @task:T34 @doc:changelog.md#fixed
+          // A response that is ONLY the promoted reasoning trace (empty content)
+          // is narration, not an answer, regardless of length — never complete on
+          // it. (`@anchor:reasoning-only-answer`)
           const trimmedReasoning = reasoningText.trim();
-          const isNarration = trimmedReasoning.length > 0 && isNarrationOfIntent(trimmedReasoning);
+          const isNarration = responseIsReasoningOnly
+            || (trimmedReasoning.length > 0 && isNarrationOfIntent(trimmedReasoning));
           if (hasFinalMarker || (hadPriorToolCall && !isNarration)) {
             this.log(
               hasFinalMarker

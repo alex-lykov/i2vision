@@ -1,0 +1,127 @@
+id: free-deepseek
+label: Free-DeepSeek
+kind: openai-compatible
+
+baseUrl: http://localhost:9655
+
+auth:
+  type: none
+  keySetting: freeDeepseek.apiKey
+  header: Authorization
+
+endpoints:
+  chat: /v1/chat/completions
+  models: /v1/models
+  sessions: /v1/sessions
+  resetSession: /reset-session?agent={session}
+  health: /v1/models
+
+capabilities:
+  streaming: true
+  structuredMessages: true
+  nativeToolCalls: false
+  sessionManagement: true
+  contextCompaction: true
+  reasoning: true
+  webSearch: true
+  vision: false
+  maxContextLength: 64000
+
+models:
+  - id: deepseek-v4.1-flash
+    default: true
+    wire:
+      model: deepseek-v4.1-flash
+    options:
+      thinking:
+        wireKey: thinking_enabled
+        mirror:
+          - thinking
+        default: false
+      search:
+        wireKey: search_enabled
+        mirror:
+          - search
+        default: false
+    capabilities:
+      reasoning: true
+      webSearch: true
+      vision: false
+
+legacyAliases:
+  deepseek-chat:
+    thinking: false
+    search: false
+  deepseek-v3:
+    thinking: false
+    search: false
+  deepseek-default:
+    thinking: false
+    search: false
+  deepseek-coder:
+    thinking: false
+    search: false
+  deepseek-reasoner:
+    thinking: true
+    search: false
+  deepseek-r1:
+    thinking: true
+    search: false
+  deepseek-expert:
+    thinking: false
+    search: false
+  deepseek-v4-pro:
+    thinking: true
+    search: false
+  deepseek-chat-search:
+    thinking: false
+    search: true
+  deepseek-default-search:
+    thinking: false
+    search: true
+  deepseek-reasoner-search:
+    thinking: true
+    search: true
+  deepseek-r1-search:
+    thinking: true
+    search: true
+  deepseek-expert-search:
+    thinking: false
+    search: true
+  deepseek-vision:
+    thinking: false
+    search: false
+
+retry:
+  attempts: 0
+  backoff:
+    base: 1000
+    max: 10000
+
+stream:
+  reader: sse-keepalive
+  errorEvent: error
+  idleTimeoutMs: 60000
+  maxDurationMs: 600000
+
+tooling:
+  mode: prompt
+  extractors:
+    - tag-tool-call
+    - dsml
+    - fenced-json
+    - tool-call-prefix
+
+sanitize:
+  stripTags:
+    - file_action
+    - tool_call
+  stripFencedLangs:
+    - xml
+    - tool_call
+    - file_action
+
+quirks:
+  sessionHeader: x-agent-session
+  readyzGate: true
+  optionsBlock: true

@@ -573,6 +573,7 @@
         "typescript": "^5.4.0"
     },
     "dependencies": {
+        "ajv": "^6.15.0",
         "glob": "^10.3.0",
         "js-yaml": "^4.1.0"
     }

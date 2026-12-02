@@ -42,6 +42,16 @@ export function isFreeDeepSeekLogicalModel(modelId: string): boolean {
   return /^deepseek-v4[.-]1?[.-]?flash$/i.test((modelId || '').trim());
 }
 
+/**
+ * True for legacy proxy ids that the reworked proxy marks `supported: false`
+ * (expert-search, vision). Callers should not enable thinking/search for these
+ * beyond what ALIAS_PRESETS supplies. (`@anchor:free-deepseek-unsupported-aliases`)
+ */
+export function isDeprecatedUnsupportedAlias(modelId: string): boolean {
+  const key = (modelId || '').trim().toLowerCase();
+  return key === 'deepseek-expert-search' || key === 'deepseek-vision';
+}
+
 export interface FreeDeepSeekSelection {
   thinking: boolean;
   search: boolean;
@@ -54,19 +64,29 @@ export interface FreeDeepSeekSelection {
  * (`@anchor:free-deepseek-legacy-presets`)
  */
 const ALIAS_PRESETS: Record<string, Omit<FreeDeepSeekSelection, 'vision'> & { vision?: boolean }> = {
+  // Canonical model — no preset flags needed, defaults stay off.
+  'deepseek-v4.1-flash': { thinking: false, search: false },
+  'deepseek-v4-flash': { thinking: false, search: false },
+  // Legacy input-only aliases. Values mirror server.js LEGACY_MODEL_ALIASES
+  // exactly; they only seed defaults when a stored config still names one.
   'deepseek-chat': { thinking: false, search: false },
   'deepseek-v3': { thinking: false, search: false },
   'deepseek-default': { thinking: false, search: false },
+  'deepseek-coder': { thinking: false, search: false },
   'deepseek-reasoner': { thinking: true, search: false },
   'deepseek-r1': { thinking: true, search: false },
-  'deepseek-expert': { thinking: true, search: false },
+  // NOTE: expert mode is rejected upstream (server.js: { thinking: false }).
+  'deepseek-expert': { thinking: false, search: false },
   'deepseek-v4-pro': { thinking: true, search: false },
   'deepseek-chat-search': { thinking: false, search: true },
   'deepseek-default-search': { thinking: false, search: true },
-  'deepseek-expert-search': { thinking: true, search: true },
+  // NOTE: expert-search is unsupported upstream; preset reflects proxy defaults
+  // so a stale config does not silently enable thinking.
+  'deepseek-expert-search': { thinking: false, search: true },
   'deepseek-reasoner-search': { thinking: true, search: true },
   'deepseek-r1-search': { thinking: true, search: true },
-  'deepseek-vision': { thinking: false, search: false, vision: true },
+  // NOTE: vision is `supported: false` upstream (backend_err_by_model).
+  'deepseek-vision': { thinking: false, search: false },
 };
 
 /**

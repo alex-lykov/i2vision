@@ -1,0 +1,173 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://i2vision.dev/schemas/provider-definition.json",
+  "title": "Provider Definition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "label", "kind", "baseUrl", "auth", "endpoints", "models", "capabilities", "retry", "stream", "tooling", "sanitize", "quirks"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "label": { "type": "string", "minLength": 1 },
+    "kind": { "type": "string", "enum": ["openai-compatible", "ollama", "openai-responses"] },
+    "baseUrl": { "type": "string", "format": "uri" },
+    "auth": {
+      "type": "object",
+      "required": ["type", "keySetting", "header"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["none", "bearer", "bearer-optional", "api-key-header", "query"] },
+        "keySetting": { "type": "string", "pattern": "^[a-zA-Z0-9.-]+\\.[a-zA-Z0-9.-]+$" },
+        "header": { "type": "string" }
+      }
+    },
+    "endpoints": {
+      "type": "object",
+      "required": ["chat", "models"],
+      "additionalProperties": false,
+      "properties": {
+        "chat": { "type": "string", "pattern": "^/" },
+        "models": { "type": "string", "pattern": "^/" },
+        "sessions": { "type": "string", "pattern": "^/" },
+        "resetSession": { "type": "string", "pattern": "^/" },
+        "health": { "type": "string", "pattern": "^/" }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "streaming": { "type": "boolean" },
+        "structuredMessages": { "type": "boolean" },
+        "nativeToolCalls": { "type": "boolean" },
+        "sessionManagement": { "type": "boolean" },
+        "contextCompaction": { "type": "boolean" },
+        "reasoning": { "type": "boolean" },
+        "webSearch": { "type": "boolean" },
+        "vision": { "type": "boolean" },
+        "maxContextLength": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "models": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "wire", "options"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "default": { "type": "boolean" },
+          "deprecated": { "type": "boolean" },
+          "unsupported": { "type": "string" },
+          "wire": {
+            "type": "object",
+            "required": ["model"],
+            "additionalProperties": false,
+            "properties": {
+              "model": { "type": "string" }
+            }
+          },
+          "options": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[a-zA-Z][a-zA-Z0-9_]*$": {
+                "type": "object",
+                "required": ["wireKey"],
+                "additionalProperties": false,
+                "properties": {
+                  "wireKey": { "type": "string" },
+                  "mirror": { "type": "array", "items": { "type": "string" } },
+                  "default": { "type": "boolean" }
+                }
+              }
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "reasoning": { "type": "boolean" },
+              "webSearch": { "type": "boolean" },
+              "vision": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "legacyAliases": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-zA-Z][a-zA-Z0-9_-]*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "thinking": { "type": "boolean" },
+            "search": { "type": "boolean" },
+            "vision": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "required": ["attempts", "backoff"],
+      "additionalProperties": false,
+      "properties": {
+        "attempts": { "type": "integer", "minimum": 0 },
+        "backoff": {
+          "type": "object",
+          "required": ["base", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "base": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "required": ["reader", "errorEvent", "idleTimeoutMs", "maxDurationMs"],
+      "additionalProperties": false,
+      "properties": {
+        "reader": { "type": "string", "enum": ["sse", "sse-keepalive", "ndjson"] },
+        "errorEvent": { "type": "string" },
+        "idleTimeoutMs": { "type": "integer", "minimum": 1000 },
+        "maxDurationMs": { "type": "integer", "minimum": 1000 }
+      }
+    },
+    "tooling": {
+      "type": "object",
+      "required": ["mode", "extractors"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["prompt", "native", "hybrid"] },
+        "extractors": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["tag-tool-call", "dsml", "fenced-json", "tool-call-prefix", "balanced-brace", "prose-prefix", "invoke-xml", "bare-xml"] }
+        }
+      }
+    },
+    "sanitize": {
+      "type": "object",
+      "required": ["stripTags", "stripFencedLangs"],
+      "additionalProperties": false,
+      "properties": {
+        "stripTags": { "type": "array", "items": { "type": "string" } },
+        "stripFencedLangs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "quirks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessionHeader": { "type": "string" },
+        "readyzGate": { "type": "boolean" },
+        "optionsBlock": { "type": "boolean" }
+      }
+    }
+  }
+}

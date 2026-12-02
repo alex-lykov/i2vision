@@ -17,12 +17,14 @@ import { DeepSeekProvider } from './deepseek/DeepSeekProvider';
 import { DEEPSEEK_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL } from './deepseek/DeepSeekModels';
 import { ThreeDLlmProvider } from './3dllm/ThreeDLlmProvider';
 import { FreeDeepSeekProvider, FREE_DEEPSEEK_REAL_MODEL } from './3dllm/FreeDeepSeekProvider';
+import { ProviderRegistry } from './registry/ProviderRegistry';
 import { InceptionProvider } from './inception/InceptionProvider';
 import { OpenAIProvider } from './openai/OpenAIProvider';
 
 export class ProviderFactory {
   private outputChannel?: vscode.OutputChannel;
   private errorHandler: ErrorHandler;
+  private providerRegistry: ProviderRegistry | null = null;
 
   constructor(outputChannel?: vscode.OutputChannel) {
     this.outputChannel = outputChannel;
@@ -32,6 +34,24 @@ export class ProviderFactory {
   private log(message: string): void {
     if (this.outputChannel) {
       this.outputChannel.appendLine(`[ProviderFactory] ${message}`);
+    }
+  }
+
+  /** Lazily resolve and initialize the ProviderRegistry using VS Code context. */
+  private getProviderRegistry(): ProviderRegistry | null {
+    if (this.providerRegistry !== null) return this.providerRegistry;
+    try {
+      const ext = vscode.extensions.getExtension('i2vision');
+      const extensionPath = ext?.extensionPath;
+      const projectRoot =
+        vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
+      if (!extensionPath) return null;
+      const registry = new ProviderRegistry(extensionPath, projectRoot);
+      this.providerRegistry = registry;
+      void registry.initialize(); // fire-and-forget; get() handles not-yet-loaded
+      return registry;
+    } catch {
+      return null;
     }
   }
 
@@ -191,7 +211,13 @@ export class ProviderFactory {
       }
 
       case 'free-deepseek': {
-        const baseUrl = this.resolveBaseUrl(model, 'free-deepseek');
+        const registry = this.getProviderRegistry();
+        const config = registry?.get('free-deepseek');
+
+        // Resolve base URL: registry config > model options > settings > profile > error
+        const baseUrl =
+          config?.baseUrl ||
+          this.resolveBaseUrl(model, 'free-deepseek');
         if (!baseUrl) {
           throw new Error(
             'free-deepseek: base URL is not configured. Set ' +
@@ -199,13 +225,20 @@ export class ProviderFactory {
             'to your FreeDeepseekAPI / WebDeepSeek proxy endpoint.'
           );
         }
+
+        // Resolve default model: registry config > model options > profile > constant
         const defaultModel =
+          config?.defaultModel ||
           (model.options?.defaultModel as string) ||
           getProviderProfile('free-deepseek').defaultModel ||
           FREE_DEEPSEEK_REAL_MODEL;
-        // free-deepseek blocks/auth-fails immediately on the proxy side, so
-        // disable client-side retry to avoid pointless extra attempts.
-        const fdErrorHandler = new ErrorHandler({ maxAttempts: 1 });
+
+        // Resolve retry: registry config > hardcoded fail-fast (maxAttempts: 1)
+        const maxAttempts = config?.retry.attempts !== undefined
+          ? config.retry.attempts + 1 // registry stores attempts=0 as "one try", ErrorHandler uses maxAttempts
+          : 1;
+        const fdErrorHandler = new ErrorHandler({ maxAttempts });
+
         const provider = new FreeDeepSeekProvider(
           baseUrl,
           defaultModel,

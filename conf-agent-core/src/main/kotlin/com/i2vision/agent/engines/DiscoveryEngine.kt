@@ -245,7 +245,7 @@ class DiscoveryEngine(
         // First check if the text contains a file_action block
         if (!text.contains("<file_action>")) return null
         
-        val pattern = Regex("<file_action>\\s*<action>([^<]+)</action>(.*?)\s*</file_action>", RegexOption.DOT_MATCHES_ALL)
+        val pattern = Regex("<file_action>\\s*<action>([^<]+)</action>(.*?)\\s*</file_action>", RegexOption.DOT_MATCHES_ALL)
         val match = pattern.find(text) ?: return null
         
         val toolName = match.groupValues[1].trim()
@@ -254,7 +254,7 @@ class DiscoveryEngine(
         // Build a JSON-like representation from the inner XML
         // Use a more robust pattern: match <tag>...content...</tag> where tag is a simple name
         val args = linkedMapOf<String, Any>()
-        val paramPattern = Regex("<([a-zA-Z_][a-zA-Z0-9_]*)\s*>(.*?)\s*</\\1\s*>", RegexOption.DOT_MATCHES_ALL)
+        val paramPattern = Regex("<([a-zA-Z_][a-zA-Z0-9_]*)\\s*>(.*?)\\s*</\\1\\s*>", RegexOption.DOT_MATCHES_ALL)
         paramPattern.findAll(innerContent).forEach { m ->
             val key = m.groupValues[1].trim()
             val value = m.groupValues[2].trim()

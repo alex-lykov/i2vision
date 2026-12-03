@@ -301,6 +301,11 @@ export class LocalAgentProvider {
       finalConfig.model.contextLength = activeProfile.maxContextLength;
       this.log(`contextLength from provider profile: ${oldCtx} -> ${activeProfile.maxContextLength}`);
     }
+    if (activeProfile.modelDefaults?.maxTokens && finalConfig.model.maxOutputTokens !== activeProfile.modelDefaults.maxTokens) {
+      const oldMax = finalConfig.model.maxOutputTokens;
+      finalConfig.model.maxOutputTokens = activeProfile.modelDefaults.maxTokens;
+      this.log(`maxOutputTokens from provider profile: ${oldMax} -> ${activeProfile.modelDefaults.maxTokens}`);
+    }
     
     this.configCache.set(cacheKey, finalConfig);
     return finalConfig;

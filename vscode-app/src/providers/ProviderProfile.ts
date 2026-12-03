@@ -723,7 +723,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       healthEndpoint: '/models',
     },
     pricing: null,
-    modelDefaults: { temperature: 0.2, maxTokens: 8192, topP: 0.95 },
+    modelDefaults: { temperature: 0.2, maxTokens: 65536, topP: 0.95 },
     supportsThinking: true,
     // Text-only reasoning model: the prompt channel teaches the text-JSON catalog
     // because the gateway does not emit native `tool_calls`. (`@anchor:tooling-descriptor`)

@@ -1067,6 +1067,9 @@ export class CLI {
               }
               const finishReason = choice?.finish_reason;
               const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
+              if (finishReason === 'length') {
+                this.log(`[SSE] ${modelId} response truncated (finish_reason=length) — max_tokens may be too low`);
+              }
               
               // Extract tool calls from SSE delta (OpenAI streaming format)
               // Tool calls arrive incrementally: index 0 gets id+name first, then arguments in chunks

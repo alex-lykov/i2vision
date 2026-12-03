@@ -1122,6 +1122,54 @@ export class CLI {
           }
         }
       }
+      // Flush any remaining buffer after stream ends (last line may lack trailing newline)
+      if (buffer.startsWith('data: ')) {
+        const data = buffer.slice(6).trim();
+        if (data && data !== '[DONE]') {
+          try {
+            const chunk = JSON.parse(data);
+            const choice = chunk.choices?.[0];
+            const text = choice?.delta?.content || '';
+            const reasoning = choice?.delta?.reasoning_content || choice?.delta?.reasoning || '';
+            const finishReason = choice?.finish_reason;
+            const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
+            if (finishReason === 'length') {
+              this.log(`[SSE] ${modelId} response truncated (finish_reason=length) — max_tokens may be too low`);
+            }
+            const deltaToolCalls = choice?.delta?.tool_calls;
+            if (deltaToolCalls && Array.isArray(deltaToolCalls)) {
+              for (const tc of deltaToolCalls) {
+                const idx = tc.index ?? 0;
+                const existing = accumulatedToolCalls.get(idx) || { id: '', name: '', arguments: '' };
+                if (tc.id) existing.id = tc.id;
+                if (tc.function?.name) existing.name = tc.function.name;
+                if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                accumulatedToolCalls.set(idx, existing);
+              }
+            }
+            let finalToolCalls: any[] | undefined;
+            if (isDone && accumulatedToolCalls.size > 0) {
+              finalToolCalls = Array.from(accumulatedToolCalls.entries())
+                .sort(([a], [b]) => a - b)
+                .map(([_, tc]) => ({ id: tc.id, name: tc.name, arguments: tc.arguments ? JSON.parse(tc.arguments) : {} }));
+            }
+            const rawSources = chunk.sources ?? chunk.references ?? chunk.citations
+              ?? choice?.sources ?? choice?.references ?? choice?.citations;
+            const sources = this.normalizeSearchSources(rawSources);
+            yield {
+              text, reasoning, done: isDone,
+              toolCalls: finalToolCalls,
+              sources: sources.length > 0 ? sources : undefined,
+              tokenUsage: chunk.usage ? { prompt: chunk.usage.prompt_tokens, completion: chunk.usage.completion_tokens, total: chunk.usage.total_tokens } : undefined
+            };
+          } catch (e) {
+            this.log(`Failed to parse final SSE buffer: ${e}`);
+          }
+        } else if (data === '[DONE]') {
+          // Stream ended with [DONE] — no more content expected
+        }
+        buffer = '';
+      }
     } finally {
       try { await reader.cancel(); } catch { /* already closed */ }
       try { reader.releaseLock(); } catch { /* already released */ }

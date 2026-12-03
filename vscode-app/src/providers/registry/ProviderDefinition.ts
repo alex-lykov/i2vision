@@ -66,12 +66,21 @@ export interface CapabilitiesConfig {
 
 /** Mirrors `ProviderProfile['capabilities']` — moves the UI-facing capability
  * descriptor from the hardcoded profile + provider-capabilities YAMLs into the
- * declarative ProviderDefinition so there is a single source of truth. */
+ * declarative ProviderDefinition so there is a single source of truth.
+ *
+ * Strict split: common settings (reasoning, vision) are top-level and always
+ * drive UI; custom settings (params, tools) are grouped under `custom` with a
+ * single `ui.reflected` mute so the agent tab can suppress all custom UI. */
 export interface ProviderCapabilities {
+  /** Common — standard capabilities, always shown in UI when supported. */
   reasoning?: { supported: boolean; defaultEffort?: string; allowedEfforts?: string[]; modelOverrides?: Record<string, { allowedEfforts?: string[] }> };
   vision?: { supported: boolean; modelOverrides?: Record<string, boolean> };
-  customParams?: Record<string, { type: 'boolean' | 'string' | 'number'; default?: any; models?: string[] }>;
-  experimentalSupportedTools?: Record<string, { mode: 'allowlist' | 'all' | 'none'; tools?: string[]; ui?: { reflected: boolean } }>;
+  /** Custom — provider-specific extensions. `ui.reflected: false` mutes all. */
+  custom?: {
+    ui?: { reflected: boolean };
+    params?: Record<string, { type: 'boolean' | 'string' | 'number'; default?: any; models?: string[] }>;
+    tools?: Record<string, { mode: 'allowlist' | 'all' | 'none'; tools?: string[]; ui?: { reflected: boolean } }>;
+  };
 }
 
 export interface ModelConfig {

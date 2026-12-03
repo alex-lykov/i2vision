@@ -147,8 +147,10 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
   it('experimental_supported_tools allowlist drops unlisted tools (YAML overlay)', () => {
     providerCapabilityRegistry.set('openai', {
       capabilities: {
-        experimentalSupportedTools: {
-          'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] },
+        custom: {
+          tools: {
+            'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] },
+          },
         },
       },
     });
@@ -164,7 +166,7 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
 
   it('experimental_supported_tools mode:none hides every tool', () => {
     providerCapabilityRegistry.set('openai', {
-      capabilities: { experimentalSupportedTools: { 'Atria-Dawn': { mode: 'none' } } },
+      capabilities: { custom: { tools: { 'Atria-Dawn': { mode: 'none' } } } },
     });
     try {
       const self = fakeThis('openai', 'Atria-Dawn');
@@ -177,7 +179,9 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
   it('user toggle experimentalToolsEnabled=false disables the allow-list', () => {
     providerCapabilityRegistry.set('openai', {
       capabilities: {
-        experimentalSupportedTools: { 'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] } },
+        custom: {
+          tools: { 'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'] } },
+        },
       },
     });
     try {

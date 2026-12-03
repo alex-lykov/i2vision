@@ -42,9 +42,9 @@ export type ProviderProfileOverlay = Partial<
 
 /**
  * Merge an overlay's `capabilities` onto a base's. Each capability kind
- * (`reasoning`, `vision`, `customParams`, `experimentalSupportedTools`) is
- * replaced wholesale when the overlay declares it, so a file can move one kind
- * to YAML while the others stay in TypeScript.
+ * (`reasoning`, `vision`, `custom`) is replaced wholesale when the overlay
+ * declares it, so a file can move one kind to YAML while the others stay in
+ * TypeScript.
  */
 function mergeCapabilities(
   base: ProviderProfile['capabilities'],

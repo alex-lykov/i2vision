@@ -1830,7 +1830,7 @@ function toggleHistorySidebar() {
     // to the single entry when the id does not match.
     // (`@anchor:provider-capability-overlay`)
     function resolveExperimentalTools(capabilities, currentModel) {
-      const table = capabilities && capabilities.experimentalSupportedTools;
+      const table = capabilities && capabilities.custom && capabilities.custom.tools;
       if (!table) return undefined;
       const keys = Object.keys(table);
       if (keys.length === 0) return undefined;
@@ -1847,8 +1847,9 @@ function toggleHistorySidebar() {
       if (!group || !list || !toggle) return;
       const exp = resolveExperimentalTools(capabilities, currentModel);
       list.innerHTML = '';
-      // Only render when the capability explicitly opts into UI reflection.
-      if (!exp || !exp.ui || exp.ui.reflected !== true) {
+      // Only render when custom UI is not muted and the capability opts in.
+      const customUi = capabilities && capabilities.custom && capabilities.custom.ui;
+      if (!exp || !customUi || customUi.reflected !== true) {
         group.style.display = 'none';
         return;
       }

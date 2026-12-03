@@ -32,8 +32,10 @@ describe('provider capability overlay (parallel managed config)', () => {
     const base = PROVIDER_PROFILES.openai;
     providerCapabilityRegistry.set('openai', {
       capabilities: {
-        experimentalSupportedTools: {
-          'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'], ui: { reflected: true } },
+        custom: {
+          tools: {
+            'Atria-Dawn': { mode: 'allowlist', tools: ['read_file'], ui: { reflected: true } },
+          },
         },
       },
     });
@@ -43,16 +45,18 @@ describe('provider capability overlay (parallel managed config)', () => {
     expect(merged.capabilities?.reasoning).toEqual(base.capabilities?.reasoning);
     expect(merged.capabilities?.vision).toEqual(base.capabilities?.vision);
     // The overlaid kind is present.
-    expect(merged.capabilities?.experimentalSupportedTools?.['Atria-Dawn'].mode).toBe('allowlist');
+    expect(merged.capabilities?.custom?.tools?.['Atria-Dawn'].mode).toBe('allowlist');
     // The base object is not mutated.
-    expect(base.capabilities?.experimentalSupportedTools).toBeUndefined();
+    expect(base.capabilities?.custom?.tools).toBeUndefined();
   });
 
   it('getProviderProfile returns the merged view', () => {
     providerCapabilityRegistry.set('openai', {
       capabilities: {
-        experimentalSupportedTools: {
-          'Atria-Dawn': { mode: 'none' },
+        custom: {
+          tools: {
+            'Atria-Dawn': { mode: 'none' },
+          },
         },
       },
     });
@@ -63,8 +67,10 @@ describe('provider capability overlay (parallel managed config)', () => {
   it('getExperimentalSupportedTools matches model ids case-insensitively', () => {
     providerCapabilityRegistry.set('openai', {
       capabilities: {
-        experimentalSupportedTools: {
-          'Atria-Dawn': { mode: 'all' },
+        custom: {
+          tools: {
+            'Atria-Dawn': { mode: 'all' },
+          },
         },
       },
     });

@@ -32,23 +32,37 @@
             "modelOverrides": { "type": "object" }
           }
         },
-        "customParams": { "type": "object" },
-        "experimentalSupportedTools": {
+        "custom": {
           "type": "object",
-          "patternProperties": {
-            "^[a-zA-Z0-9_-]+$": {
+          "additionalProperties": false,
+          "properties": {
+            "ui": {
               "type": "object",
-              "required": ["mode"],
+              "required": ["reflected"],
               "additionalProperties": false,
               "properties": {
-                "mode": { "type": "string", "enum": ["allowlist", "all", "none"] },
-                "tools": { "type": "array", "items": { "type": "string" } },
-                "ui": {
+                "reflected": { "type": "boolean" }
+              }
+            },
+            "params": { "type": "object" },
+            "tools": {
+              "type": "object",
+              "patternProperties": {
+                "^[a-zA-Z0-9_-]+$": {
                   "type": "object",
-                  "required": ["reflected"],
+                  "required": ["mode"],
                   "additionalProperties": false,
                   "properties": {
-                    "reflected": { "type": "boolean" }
+                    "mode": { "type": "string", "enum": ["allowlist", "all", "none"] },
+                    "tools": { "type": "array", "items": { "type": "string" } },
+                    "ui": {
+                      "type": "object",
+                      "required": ["reflected"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "reflected": { "type": "boolean" }
+                      }
+                    }
                   }
                 }
               }

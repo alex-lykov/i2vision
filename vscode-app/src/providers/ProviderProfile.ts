@@ -157,13 +157,22 @@ export interface ExperimentalSupportedToolsCapability {
  * Declarative provider capabilities — single source of truth for what
  * a provider/model supports. Drives UI generation, settings validation,
  * and provider request building. (`@anchor:provider-capabilities`)
+ *
+ * Strict split: common settings (reasoning, vision) are top-level and always
+ * drive UI; custom settings (params, tools) are grouped under `custom` with a
+ * single `ui.reflected` mute so the agent tab can suppress all custom UI.
  */
 export interface ProviderCapabilities {
+  /** Common — standard capabilities, always shown in UI when supported. */
   reasoning?: ReasoningCapability;
   vision?: VisionCapability;
-  customParams?: Record<string, CustomParamCapability>;
-  /** Per-model built-in tool allow-list (Codex `experimental_supported_tools`). */
-  experimentalSupportedTools?: Record<string, ExperimentalSupportedToolsCapability>;
+  /** Custom — provider-specific extensions. `ui.reflected: false` mutes all. */
+  custom?: {
+    ui?: { reflected: boolean };
+    params?: Record<string, CustomParamCapability>;
+    /** Per-model built-in tool allow-list (Codex `experimental_supported_tools`). */
+    tools?: Record<string, ExperimentalSupportedToolsCapability>;
+  };
 }
 
 /**
@@ -266,7 +275,7 @@ export function getExperimentalSupportedTools(
   profile: ProviderProfile,
   modelId?: string,
 ): ExperimentalSupportedToolsCapability | undefined {
-  const table = profile.capabilities?.experimentalSupportedTools;
+  const table = profile.capabilities?.custom?.tools;
   if (!table || !modelId) return undefined;
   const exact = table[modelId];
   if (exact) return exact;
@@ -622,10 +631,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     prompt: { toolRules: '' },
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
     capabilities: {
-      customParams: {
-        thinking: { type: 'boolean', default: false },
-        enable_thinking: { type: 'boolean', default: false },
-        reasoning_effort: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+      custom: {
+        params: {
+          thinking: { type: 'boolean', default: false },
+          enable_thinking: { type: 'boolean', default: false },
+          reasoning_effort: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+        },
       },
     },
   },
@@ -688,11 +699,13 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
           'Atria-Dawn': false,
         },
       },
-      customParams: {
-        reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
-        thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
-        enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
-        reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+      custom: {
+        params: {
+          reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
+          thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+          enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+          reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+        },
       },
     },
   },
@@ -733,10 +746,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
         allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       },
       vision: { supported: false },
-      customParams: {
-        thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
-        enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
-        reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+      custom: {
+        params: {
+          thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+          enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
+          reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+        },
       },
     },
   },
@@ -893,9 +908,9 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
       model.vision = false; // default off
     }
     
-    // Validate customParams against capabilities
-    if (caps?.customParams) {
-      for (const [paramName, paramCap] of Object.entries(caps.customParams)) {
+    // Validate custom params against capabilities
+    if (caps?.custom?.params) {
+      for (const [paramName, paramCap] of Object.entries(caps.custom.params)) {
         const modelSupports = !paramCap.models || paramCap.models.includes(model.model);
         if (modelSupports && model[paramName] === undefined && paramCap.default !== undefined) {
           model[paramName] = paramCap.default;

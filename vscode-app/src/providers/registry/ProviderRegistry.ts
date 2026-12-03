@@ -25,6 +25,7 @@ import {
   mergeProviderDefinition,
   extractDefaultModel,
 } from './ProviderDefinition';
+import { providerCapabilityRegistry } from '../ProviderCapabilityRegistry';
 
 /**
  * The on-disk shape of a provider definition file. Everything required by the

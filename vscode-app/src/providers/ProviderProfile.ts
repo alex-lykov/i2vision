@@ -660,7 +660,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // Native function channel. (`@anchor:tooling-descriptor`)
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     // Per-model tooling overrides (e.g. Atria-Dawn's prompt channel) are managed
-    // in YAML: resources/provider-capabilities/openai.yaml. (`@anchor:model-tooling`)
+    // in YAML: resources/providers/openai.yaml (providerCapabilities). (`@anchor:model-tooling`)
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
     capabilities: {
@@ -700,7 +700,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   // OpenAI-compatible gateway. Text-only reasoning model: no native tool calls
   // (prompt channel), no search backend, no vision. The built-in tool allow-list
   // (`experimental_supported_tools`) is managed in YAML:
-  // resources/provider-capabilities/atria.yaml. (`@anchor:provider-capability-overlay`)
+  // resources/providers/atria.yaml (providerCapabilities). (`@anchor:provider-capability-overlay`)
   atria: {
     id: 'atria',
     defaultModel: 'Atria-Dawn',

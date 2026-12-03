@@ -1,0 +1,82 @@
+id: openai
+label: OpenAI
+kind: openai-compatible
+
+baseUrl: https://api.openai.com/v1
+
+auth:
+  type: api-key-header
+  keySetting: openai.apiKey
+  header: Authorization
+
+endpoints:
+  chat: /chat/completions
+  models: /models
+  health: /models
+
+capabilities:
+  streaming: true
+  structuredMessages: true
+  nativeToolCalls: true
+  sessionManagement: false
+  contextCompaction: false
+  reasoning: true
+  webSearch: false
+  vision: true
+  maxContextLength: 128000
+
+models:
+  - id: gpt-4o-mini
+    default: true
+    wire:
+      model: gpt-4o-mini
+    options:
+      thinking:
+        wireKey: thinking_enabled
+        default: false
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: true
+
+legacyAliases: {}
+
+retry:
+  attempts: 3
+  backoff:
+    base: 1000
+    max: 10000
+
+stream:
+  reader: sse
+  errorEvent: error
+  idleTimeoutMs: 60000
+  maxDurationMs: 600000
+
+tooling:
+  mode: native
+  extractors: []
+
+sanitize:
+  stripTags: []
+  stripFencedLangs: []
+
+quirks: {}
+
+providerCapabilities:
+  experimentalSupportedTools:
+    Atria-Dawn:
+      mode: allowlist
+      tools:
+        - read_file
+        - write_file
+        - apply_edits
+        - list_directory
+        - search_files
+        - smart_search
+        - get_file_context
+        - run_terminal
+        - run_build
+        - git_commit
+      ui:
+        reflected: true

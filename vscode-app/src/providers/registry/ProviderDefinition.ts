@@ -30,6 +30,12 @@ export interface ProviderDefinition {
   tooling: ToolingConfig;
   sanitize: SanitizeConfig;
   quirks?: QuirksConfig;
+  /**
+   * Structured UI-facing capability descriptor. Migrates
+   * `provider-capabilities/<id>.yaml` into the single provider file so the
+   * agent tab and settings validation read one source. (`@anchor:provider-capability-overlay`)
+   */
+  providerCapabilities?: ProviderCapabilities;
 }
 
 export interface AuthConfig {
@@ -56,6 +62,16 @@ export interface CapabilitiesConfig {
   webSearch: boolean;
   vision: boolean;
   maxContextLength: number;
+}
+
+/** Mirrors `ProviderProfile['capabilities']` — moves the UI-facing capability
+ * descriptor from the hardcoded profile + provider-capabilities YAMLs into the
+ * declarative ProviderDefinition so there is a single source of truth. */
+export interface ProviderCapabilities {
+  reasoning?: { supported: boolean; defaultEffort?: string; allowedEfforts?: string[]; modelOverrides?: Record<string, { allowedEfforts?: string[] }> };
+  vision?: { supported: boolean; modelOverrides?: Record<string, boolean> };
+  customParams?: Record<string, { type: 'boolean' | 'string' | 'number'; default?: any; models?: string[] }>;
+  experimentalSupportedTools?: Record<string, { mode: 'allowlist' | 'all' | 'none'; tools?: string[]; ui?: { reflected: boolean } }>;
 }
 
 export interface ModelConfig {

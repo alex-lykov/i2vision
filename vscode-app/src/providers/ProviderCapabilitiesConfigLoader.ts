@@ -8,50 +8,47 @@
 /**
  * Provider Capability Config Loader
  *
- * Loads YAML-managed provider overlays from
- * `resources/provider-capabilities/{providerId}.yaml` and registers them on the
- * `providerCapabilityRegistry`. The hardcoded `PROVIDER_PROFILES` stays the base
- * schema; a file overrides only the fields it declares, so elements migrate one
- * at a time. A missing file is not an error — the base profile is used. This is
- * the parallel-managed-config seam. (`@anchor:provider-capability-overlay`)
+ * Reads structured capability descriptors from the unified provider
+ * definitions in `resources/providers/<id>.yaml` and registers them on the
+ * `providerCapabilityRegistry`. The hardcoded `PROVIDER_PROFILES` stays the
+ * base schema; a definition's `providerCapabilities` field overrides only what
+ * it declares, so elements migrate one at a time.
+ *
+* Replaces the legacy `resources/provider-capabilities/` directory —
+* capability data now lives in the same file as the provider definition
+* under `resources/providers/<id>.yaml` `providerCapabilities`.
+ * (`@anchor:provider-capability-overlay`)
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
-import {
-  providerCapabilityRegistry,
-  type ProviderProfileOverlay,
-} from './ProviderCapabilityRegistry';
-
-/** On-disk shape: a `providerId` tag plus the overlay fields. */
-interface ProviderCapabilityFile extends ProviderProfileOverlay {
-  providerId?: string;
-}
+import { providerCapabilityRegistry } from './ProviderCapabilityRegistry';
 
 export class ProviderCapabilitiesConfigLoader {
-  private configDir: string;
+  private providersDir: string;
 
   constructor(extensionPath: string) {
-    this.configDir = path.join(extensionPath, 'resources', 'provider-capabilities');
+    this.providersDir = path.join(extensionPath, 'resources', 'providers');
   }
 
   /**
-   * Load every `*.yaml` overlay in the config directory and register it.
-   * Returns the ids that were loaded. Never throws on a single bad file — the
-   * offending file is logged and skipped so one typo cannot break activation.
+   * Load every provider definition that declares `providerCapabilities` and
+   * register it as a capability overlay. Returns the ids that were registered.
+   * Never throws on a single bad file — logged and skipped.
    */
   async initialize(): Promise<string[]> {
-    if (!fs.existsSync(this.configDir)) {
-      return [];
-    }
+    if (!fs.existsSync(this.providersDir)) return [];
+
     const loaded: string[] = [];
-    for (const file of fs.readdirSync(this.configDir)) {
+    for (const file of fs.readdirSync(this.providersDir)) {
       if (!file.endsWith('.yaml') && !file.endsWith('.yml')) continue;
+      if (file.startsWith('_')) continue; // skip _schema.json
+
       const providerId = path.basename(file, path.extname(file));
       try {
-        const overlay = await this.load(providerId);
-        if (overlay) loaded.push(providerId);
+        const registered = await this.load(providerId);
+        if (registered) loaded.push(providerId);
       } catch (error: any) {
         // eslint-disable-next-line no-console
         console.error(`[ProviderCapabilities] failed to load ${file}: ${error?.message || error}`);
@@ -61,26 +58,26 @@ export class ProviderCapabilitiesConfigLoader {
   }
 
   /**
-   * Load a single provider's overlay and register it. Returns the overlay, or
-   * `undefined` when the file is absent. Throws on malformed YAML so callers
-   * (and tests) can assert.
+   * Load a single provider's structured capabilities from its definition file.
+   * Returns `true` when an overlay was registered, `false` otherwise.
    */
-  async load(providerId: string): Promise<ProviderProfileOverlay | undefined> {
+  async load(providerId: string): Promise<boolean> {
     const configPath = this.getConfigFilePath(providerId);
-    if (!fs.existsSync(configPath)) return undefined;
+    if (!fs.existsSync(configPath)) return false;
 
     const content = await fs.promises.readFile(configPath, 'utf-8');
-    const parsed = (yaml.load(content) || {}) as ProviderCapabilityFile;
+    const parsed = (yaml.load(content) || {}) as { providerCapabilities?: Record<string, unknown> };
 
-    // Everything except the `providerId` tag is the overlay payload.
-    const { providerId: _tag, ...overlay } = parsed;
-    providerCapabilityRegistry.set(providerId, overlay);
-    return overlay;
+    const caps = parsed.providerCapabilities;
+    if (!caps || typeof caps !== 'object') return false;
+
+    providerCapabilityRegistry.set(providerId, { capabilities: caps } as any);
+    return true;
   }
 
-  /** Path to a provider's capability file. */
+  /** Path to a provider's definition file. */
   getConfigFilePath(providerId: string): string {
-    return path.join(this.configDir, `${providerId}.yaml`);
+    return path.join(this.providersDir, `${providerId}.yaml`);
   }
 
   /** Clear all registered overlays (tests / reload). */

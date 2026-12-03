@@ -70,3 +70,21 @@ sanitize:
 
 quirks:
   optionsBlock: false
+
+providerCapabilities:
+  experimentalSupportedTools:
+    Atria-Dawn:
+      mode: allowlist
+      tools:
+        - read_file
+        - write_file
+        - apply_edits
+        - list_directory
+        - search_files
+        - smart_search
+        - get_file_context
+        - run_terminal
+        - run_build
+        - git_commit
+      ui:
+        reflected: false

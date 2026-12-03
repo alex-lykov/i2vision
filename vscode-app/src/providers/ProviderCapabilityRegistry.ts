@@ -11,7 +11,7 @@
  *
  * The hardcoded `PROVIDER_PROFILES` in `ProviderProfile.ts` stays the base
  * schema. A YAML capability file
- * (`resources/provider-capabilities/<providerId>.yaml`) may override individual
+ * (`resources/providers/<providerId>.yaml` `providerCapabilities` field) may override individual
  * fields; `applyProviderOverlay()` merges an overlay onto its base profile so
  * synchronous consumers (`getProviderProfile`, `buildToggleSupport`,
  * `reconcileProviderSettings`) transparently read the merged view.

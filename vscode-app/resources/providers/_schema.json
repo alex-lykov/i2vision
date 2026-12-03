@@ -10,6 +10,53 @@
     "label": { "type": "string", "minLength": 1 },
     "kind": { "type": "string", "enum": ["openai-compatible", "ollama", "openai-responses"] },
     "baseUrl": { "type": "string", "format": "uri" },
+    "providerCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reasoning": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "supported": { "type": "boolean" },
+            "defaultEffort": { "type": "string", "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
+            "allowedEfforts": { "type": "array", "items": { "type": "string" } },
+            "modelOverrides": { "type": "object" }
+          }
+        },
+        "vision": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "supported": { "type": "boolean" },
+            "modelOverrides": { "type": "object" }
+          }
+        },
+        "customParams": { "type": "object" },
+        "experimentalSupportedTools": {
+          "type": "object",
+          "patternProperties": {
+            "^[a-zA-Z0-9_-]+$": {
+              "type": "object",
+              "required": ["mode"],
+              "additionalProperties": false,
+              "properties": {
+                "mode": { "type": "string", "enum": ["allowlist", "all", "none"] },
+                "tools": { "type": "array", "items": { "type": "string" } },
+                "ui": {
+                  "type": "object",
+                  "required": ["reflected"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "reflected": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "auth": {
       "type": "object",
       "required": ["type", "keySetting", "header"],

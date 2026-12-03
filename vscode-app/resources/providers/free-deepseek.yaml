@@ -125,3 +125,7 @@ quirks:
   sessionHeader: x-agent-session
   readyzGate: true
   optionsBlock: true
+
+providerCapabilities:
+  reasoning:
+    supported: true

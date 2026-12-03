@@ -75,6 +75,7 @@ export interface ProviderCapabilities {
   /** Common — standard capabilities, always shown in UI when supported. */
   reasoning?: { supported: boolean; defaultEffort?: string; allowedEfforts?: string[]; modelOverrides?: Record<string, { allowedEfforts?: string[] }> };
   vision?: { supported: boolean; modelOverrides?: Record<string, boolean> };
+  search?: { executor: 'server' | 'proxy' | 'client' | 'none'; serverTools?: string[]; coexistWithFunctions?: boolean; systemRule?: string };
   /** Custom — provider-specific extensions. `ui.reflected: false` mutes all. */
   custom?: {
     ui?: { reflected: boolean };

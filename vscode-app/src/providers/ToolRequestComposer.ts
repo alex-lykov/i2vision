@@ -62,7 +62,7 @@ export interface ComposedToolRequest {
 
 /** The documented declaration for a DeepSeek web tool. (`@anchor:search-capability`) */
 export function serverToolDeclarations(profile: ProviderProfile): ServerToolDeclaration[] {
-  const names = profile.search?.serverTools ?? [];
+  const names = profile.capabilities?.search?.serverTools ?? [];
   return names.map((name) => ({ type: name, name }));
 }
 
@@ -104,7 +104,7 @@ export function composeToolRequest(
         if (declarations.length > 0) {
           // The API allows functions and server tools in one `tools[]`; a
           // backend that forbids it gets the server tools only.
-          bodyTools = profile.search?.coexistWithFunctions
+          bodyTools = profile.capabilities?.search?.coexistWithFunctions
             ? [...(bodyTools ?? []), ...declarations]
             : declarations;
           searchFlags.serverTools = declarations.map((declaration) => declaration.name);

@@ -72,6 +72,8 @@ quirks:
   optionsBlock: false
 
 providerCapabilities:
+  search:
+    executor: none
   custom:
     ui:
       reflected: false

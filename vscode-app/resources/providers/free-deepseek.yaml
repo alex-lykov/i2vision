@@ -129,3 +129,5 @@ quirks:
 providerCapabilities:
   reasoning:
     supported: true
+  search:
+    executor: proxy

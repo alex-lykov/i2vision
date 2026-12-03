@@ -165,7 +165,7 @@ describe('ProviderFactory', () => {
         const tooling = getTooling(profile);
         expect(tooling.functionChannel === 'native').toBe(tooling.wireToolShape === 'openai-functions');
         if (getSearchExecutor(profile) === 'server') {
-          expect(profile.search?.serverTools?.length).toBeGreaterThan(0);
+          expect(profile.capabilities?.search?.serverTools?.length).toBeGreaterThan(0);
         }
       }
     });

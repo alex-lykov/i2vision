@@ -34,7 +34,6 @@ export type ProviderProfileOverlay = Partial<
     | 'capabilities'
     | 'tooling'
     | 'toolingOverrides'
-    | 'search'
     | 'prompt'
     | 'supportsThinking'
   >

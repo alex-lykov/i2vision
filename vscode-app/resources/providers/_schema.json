@@ -32,6 +32,17 @@
             "modelOverrides": { "type": "object" }
           }
         },
+        "search": {
+          "type": "object",
+          "required": ["executor"],
+          "additionalProperties": false,
+          "properties": {
+            "executor": { "type": "string", "enum": ["server", "proxy", "client", "none"] },
+            "serverTools": { "type": "array", "items": { "type": "string" } },
+            "coexistWithFunctions": { "type": "boolean" },
+            "systemRule": { "type": "string" }
+          }
+        },
         "custom": {
           "type": "object",
           "additionalProperties": false,

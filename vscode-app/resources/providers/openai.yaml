@@ -64,6 +64,8 @@ sanitize:
 quirks: {}
 
 providerCapabilities:
+  search:
+    executor: none
   custom:
     ui:
       reflected: true

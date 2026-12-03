@@ -88,7 +88,7 @@ export function buildToggleSupport(): Record<string, { thinking: boolean; search
     const effortSupported = Array.isArray(caps?.reasoning?.allowedEfforts) && caps.reasoning.allowedEfforts.length > 0;
     map[id] = { 
       thinking: caps?.reasoning?.supported === true, 
-      search: profile.search?.executor !== 'none' && profile.search?.executor !== undefined,
+      search: caps?.search?.executor !== 'none' && caps?.search?.executor !== undefined,
       reasoningEffortSupported: effortSupported
     };
   }

@@ -130,17 +130,21 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
   });
 
   it('AC7/AC6: web_search visibility follows the search executor descriptor', () => {
-    const original = PROVIDER_PROFILES.ollama.search;
+    const original = PROVIDER_PROFILES.ollama.capabilities?.search;
     try {
       // Server-executor profile: hidden.
       expect(names(getTools(fakeThis('deepseek'), 'all'))).not.toContain('web_search');
       // Client-executor profile: the very same registry entry is offered.
-      PROVIDER_PROFILES.ollama.search = { executor: 'client' };
+      if (!PROVIDER_PROFILES.ollama.capabilities) PROVIDER_PROFILES.ollama.capabilities = {};
+      PROVIDER_PROFILES.ollama.capabilities.search = { executor: 'client' };
       expect(names(getTools(fakeThis('ollama'), 'all'))).toContain('web_search');
       // ...and it stays visible through the read_only branch as well.
       expect(names(getTools(fakeThis('ollama'), 'read_only'))).toContain('web_search');
     } finally {
-      PROVIDER_PROFILES.ollama.search = original;
+      if (PROVIDER_PROFILES.ollama.capabilities) {
+        if (original) PROVIDER_PROFILES.ollama.capabilities.search = original;
+        else delete PROVIDER_PROFILES.ollama.capabilities.search;
+      }
     }
   });
 

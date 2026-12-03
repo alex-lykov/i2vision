@@ -166,6 +166,7 @@ export interface ProviderCapabilities {
   /** Common — standard capabilities, always shown in UI when supported. */
   reasoning?: ReasoningCapability;
   vision?: VisionCapability;
+  search?: ProviderSearchConfig;
   /** Custom — provider-specific extensions. `ui.reflected: false` mutes all. */
   custom?: {
     ui?: { reflected: boolean };
@@ -288,7 +289,7 @@ export function getExperimentalSupportedTools(
 
 /** Who performs search for this provider. */
 export function getSearchExecutor(profile: ProviderProfile): SearchExecutor {
-  if (profile.search) return profile.search.executor;
+  if (profile.capabilities?.search) return profile.capabilities.search.executor;
   return profile.supportsSearch ? 'proxy' : 'none';
 }
 
@@ -359,20 +360,12 @@ export interface ProviderProfile {
    */
   supportsThinking?: boolean;
   /**
-   * @deprecated Superseded by `search.backend` (`@anchor:search-capability`). Kept only for
-   * backward compatibility with older configs and readers; the search
-   * descriptor below is the single source of truth.
+   * @deprecated Superseded by `capabilities.search` (`@anchor:search-capability`).
+   * Kept only for backward compatibility with older configs and readers.
    */
   supportsSearch?: boolean;
   /**
-   * Declarative search capability — which backend satisfies the generic
-   * `web_search` capability for this provider. `undefined` behaves like
-   * `{ backend: 'none' }`. No provider-name branch is needed downstream.
-   * (`@anchor:search-capability`)
-   */
-  search?: ProviderSearchConfig;
-  /**
-   * Declarative provider capabilities — reasoning, vision, custom params.
+   * Declarative provider capabilities — reasoning, vision, search, custom params.
    * Drives UI generation, settings validation, and provider request building.
    * (`@anchor:provider-capabilities`)
    */
@@ -458,11 +451,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // (api-docs `create-chat-completion`: "A list of tools the model may call:
     // functions, and the web tools …"). The 400 in the docs targets *other
     // server tools*, not functions. (`@anchor:tooling-descriptor`)
-    search: {
-      executor: 'server',
-      serverTools: [...SERVER_TOOL_NAMES],
-      coexistWithFunctions: true,
-    },
     maxContextLength: 1000000,
     // Must stay in sync with DeepSeekProvider.getCapabilities(): native
     // tool_calls, structured messages, stateless, `/chat/completions`.
@@ -511,6 +499,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
           'deepseek-v4-pro': false,
         },
       },
+      search: {
+        executor: 'server',
+        serverTools: [...SERVER_TOOL_NAMES],
+        coexistWithFunctions: true,
+      },
     },
   },
   'free-deepseek': {
@@ -526,8 +519,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     models: ['deepseek-v4.1-flash'],
     supportsThinking: true,
     supportsSearch: true,
-    // The proxy executes the search and emits `sources`. (`@anchor:search-capability`)
-    search: { executor: 'proxy' },
     maxContextLength: 64000,
     transport: {
       streaming: true,
@@ -571,6 +562,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
         defaultEffort: 'high',
         allowedEfforts: ['none', 'low', 'high', 'max'],
       },
+      search: { executor: 'proxy' },
     },
   },
   '3dllm': {
@@ -581,7 +573,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // the search itself, emitting `sources`. (`@anchor:search-capability`)
     supportsThinking: true,
     supportsSearch: true,
-    search: { executor: 'proxy' },
     transport: {
       streaming: true,
       structuredMessages: true,
@@ -605,6 +596,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
         defaultEffort: 'high',
         allowedEfforts: ['none', 'low', 'high', 'max'],
       },
+      search: { executor: 'proxy' },
     },
   },
   // Inception – a generic OpenAI‑compatible endpoint (no auth, streaming SSE)
@@ -664,7 +656,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // No search backend: the client-side `web_search` tool has nothing to run
     // here, so an enabled toggle is reported and dropped by `CLI.callLLM`
     // rather than sent as a flag no endpoint understands.
-    search: { executor: 'none' },
     // Pricing per 1M tokens (gpt-4o-mini): $0.15 in / $0.60 out.
     pricing: { inputPer1k: 0.00015, outputPer1k: 0.0006 },
     modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
@@ -699,6 +690,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
           'Atria-Dawn': false,
         },
       },
+      search: { executor: 'none' },
       custom: {
         params: {
           reasoning: { type: 'string', default: 'high', models: ['o1', 'o1-mini', 'o3-mini'] },
@@ -733,7 +725,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 8192, topP: 0.95 },
     supportsThinking: true,
-    search: { executor: 'none' },
     // Text-only reasoning model: the prompt channel teaches the text-JSON catalog
     // because the gateway does not emit native `tool_calls`. (`@anchor:tooling-descriptor`)
     tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
@@ -746,6 +737,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
         allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
       },
       vision: { supported: false },
+      search: { executor: 'none' },
       custom: {
         params: {
           thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
@@ -985,7 +977,7 @@ export function getSearchTurnRule(profile: ProviderProfile, searchEnabled: boole
   if (!searchEnabled) return undefined;
   const executor = getSearchExecutor(profile);
   if (executor === 'none') return undefined;
-  return profile.search?.systemRule ?? SEARCH_TURN_RULES[executor];
+  return profile.capabilities?.search?.systemRule ?? SEARCH_TURN_RULES[executor];
 }
 
 /**
@@ -1005,16 +997,17 @@ export function validateProviderProfiles(): string[] {
       problems.push(`${id}: 'openai-functions' wire shape without a native function channel`);
     }
     const executor = getSearchExecutor(profile);
-    if (executor === 'server' && !(profile.search?.serverTools?.length)) {
+    const search = profile.capabilities?.search;
+    if (executor === 'server' && !(search?.serverTools?.length)) {
       problems.push(`${id}: server executor without serverTools`);
     }
-    if (executor !== 'server' && profile.search?.serverTools?.length) {
+    if (executor !== 'server' && search?.serverTools?.length) {
       problems.push(`${id}: serverTools declared for a non-server executor`);
     }
     if (executor === 'client' && tooling.wireToolShape !== 'openai-functions') {
       problems.push(`${id}: client search executor needs a function-tool wire shape`);
     }
-    if (profile.search?.coexistWithFunctions && tooling.wireToolShape !== 'openai-functions') {
+    if (search?.coexistWithFunctions && tooling.wireToolShape !== 'openai-functions') {
       problems.push(`${id}: coexistWithFunctions needs a function-tool wire shape`);
     }
   }

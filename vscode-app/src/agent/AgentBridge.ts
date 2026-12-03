@@ -2071,6 +2071,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 const hasToolJsonPatterns = looksLikeToolJsonStart || streamBuffer.includes('"arguments"');
                 if (!skipTextFormatDetection && hasToolJsonPatterns) {
                   const bare = this.extractBareToolCallsFromStreamBuffer(streamBuffer);
+                  if (!bare && streamBuffer.length < 500) {
+                    this.log(`[BARE-JSON] no tool call extracted from buffer (${streamBuffer.length} chars): ${streamBuffer.substring(0, 80)}`);
+                  }
                   if (bare) {
                     toolCallDetected = true;
                     if (bare.textBefore.trim()) {
@@ -2398,6 +2401,9 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
           // Fallback: parse tool calls from text when provider returned no native tool_calls
           if (streamingToolCalls.length === 0) {
+            if (responseText.includes('"name"')) {
+              this.log(`[PARSE-FALLBACK] responseText (${responseText.length} chars): ${responseText.substring(0, 120)}`);
+            }
             const parsed = this.parseToolCallsFromText(responseText, iteration);
             if (parsed.length > 0) {
               streamingToolCalls = parsed;

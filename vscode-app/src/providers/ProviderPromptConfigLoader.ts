@@ -422,7 +422,7 @@ export class ProviderPromptConfigLoader {
    * Get all available provider IDs
    */
   getAvailableProviders(): string[] {
-    return ['3dllm', 'ollama', 'deepseek', 'mistral', 'openai'];
+    return ['3dllm', 'ollama', 'deepseek', 'mistral', 'openai', 'atria'];
   }
 
   /**

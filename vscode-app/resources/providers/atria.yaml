@@ -6,7 +6,7 @@ baseUrl: https://discovery-api.intern-ai.org.cn/v1
 
 auth:
   type: api-key-header
-  keySetting: atria.apiKey
+  keySetting: sk-845662518467410529c254855268149b510944a6c90c53881aaeb54e163d13f6
   header: Authorization
 
 endpoints:

@@ -535,11 +535,15 @@ export class CLI {
       case 'inception':
         baseUrl = config.inceptionUrl || 'http://localhost:9655';
         break;
+      case 'atria':
+        baseUrl = config.atriaUrl || 'https://discovery-api.intern-ai.org.cn/v1';
+        apiKey = config.atriaApiKey || process.env['ATRIA_API_KEY'];
+        break;
       default:
         // OpenAI-compatible (`openai`): the per-model profile carries its own
         // endpoint and key, so a regional/MaaS gateway keeps working.
         baseUrl = config.openAiUrl || 'https://api.openai.com';
-        apiKey = config.openAiApiKey || '';
+        apiKey = config.openAiApiKey || process.env['OPENAI_API_KEY'];
         break;
     }
 
@@ -556,36 +560,83 @@ export class CLI {
 
   private getProviderConfig(): any {
     try {
-      const config = vscode.workspace.getConfiguration('i2vision');
-      
+      const vsixConfig = vscode.workspace.getConfiguration('i2vision');
+      // Read provider settings from the agent settings file (.vscode/i2-vision-settings.json),
+      // mirroring SettingsStore.getSettingsPath(). Falls back to readAgentSettings()
+      // which uses the agent settings singleton.
+      let providers: any = {};
+      try {
+        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const settingsPath = workspaceRoot
+          ? path.join(workspaceRoot, '.vscode', 'i2-vision-settings.json')
+          : path.join(
+              path.dirname(vscode.extensions.getExtension('i2vision')?.extensionPath ?? ''),
+              'i2-vision-settings.json'
+            );
+        if (fs.existsSync(settingsPath)) {
+          const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
+          providers = parsed?.providers || {};
+        }
+      } catch { /* fall through to readAgentSettings() below */ }
+
+      // If direct file read found nothing, try the settings singleton.
+      if (!providers || Object.keys(providers).length === 0) {
+        try {
+          const agentSettings = readAgentSettings();
+          providers = agentSettings?.providers || {};
+        } catch { /* ignore */ }
+      }
+
       return {
-        ollamaUrl: config.get<string>('ollamaUrl') || 'http://localhost:11434',
-        ollamaModel: config.get<string>('ollamaModel') || 'llama3.2:3b',
+        ollamaUrl: vsixConfig.get<string>('ollamaUrl') || 'http://localhost:11434',
+        ollamaModel: vsixConfig.get<string>('ollamaModel') || 'llama3.2:3b',
         
-        deepSeekApiKey: config.get<string>('deepseek.apiKey') || process.env['DEEPSEEK_API_KEY'],
+        deepSeekApiKey:
+          providers.deepseek?.authentication?.apiKey ||
+          vsixConfig.get<string>('deepseek.apiKey') ||
+          process.env['DEEPSEEK_API_KEY'],
         deepSeekUrl:
-          config.get<string>('provider.deepseek.baseUrl') ||
-          config.get<string>('deepseek.url') ||
+          vsixConfig.get<string>('provider.deepseek.baseUrl') ||
+          vsixConfig.get<string>('deepseek.url') ||
+          providers.deepseek?.url?.baseUrl ||
           'https://api.deepseek.com',
         
-        mistralApiKey: config.get<string>('mistral.apiKey') || process.env['MISTRAL_API_KEY'],
-        mistralUrl: config.get<string>('mistral.url') || 'https://api.mistral.ai',
+        mistralApiKey:
+          providers.mistral?.authentication?.apiKey ||
+          vsixConfig.get<string>('mistral.apiKey') ||
+          process.env['MISTRAL_API_KEY'],
+        mistralUrl: vsixConfig.get<string>('mistral.url') || providers.mistral?.url?.baseUrl || 'https://api.mistral.ai',
         
-        threeDLlmUrl: config.get<string>('3dLlmUrl') || 'http://localhost:9655',
-        threeDLlmModel: config.get<string>('3dLlmModel') || 'deepseek-v4-pro',
+        threeDLlmUrl: vsixConfig.get<string>('3dLlmUrl') || 'http://localhost:9655',
+        threeDLlmModel: vsixConfig.get<string>('3dLlmModel') || 'deepseek-v4-pro',
 
         // Open providers are reached by id; the per-model profile (if any)
         // overrides this endpoint in `createProviderFromConfig()`.
-        openAiUrl: config.get<string>('openai.url') || 'https://api.openai.com',
-        openAiApiKey: config.get<string>('openai.apiKey') || process.env['OPENAI_API_KEY'],
-        inceptionUrl: config.get<string>('inception.url') || 'http://localhost:9655',
+        openAiUrl: vsixConfig.get<string>('openai.url') || providers.openai?.url?.baseUrl || 'https://api.openai.com',
+        openAiApiKey:
+          providers.openai?.authentication?.apiKey ||
+          vsixConfig.get<string>('openai.apiKey') ||
+          process.env['OPENAI_API_KEY'],
+        inceptionUrl: vsixConfig.get<string>('inception.url') || providers.inception?.url?.baseUrl || 'http://localhost:9655',
+
+        // Atria has its own gateway endpoint and API key settings.
+        // Prefer the agent settings file (already configured by user), then VS Code settings, then env var.
+        atriaUrl:
+          providers.atria?.url?.baseUrl ||
+          vsixConfig.get<string>('atria.url') ||
+          'https://discovery-api.intern-ai.org.cn/v1',
+        atriaApiKey:
+          providers.atria?.authentication?.apiKey ||
+          vsixConfig.get<string>('atria.apiKey') ||
+          process.env['ATRIA_API_KEY'],
 
         // FreeDeepSeek shares the proxy endpoint but always uses the single
         // real model id; thinking/search are request options.
         freeDeepseekUrl:
-          config.get<string>('freeDeepseek.url') ||
-          config.get<string>('proxy.baseUrl') ||
-          config.get<string>('3dLlmUrl') ||
+          vsixConfig.get<string>('freeDeepseek.url') ||
+          vsixConfig.get<string>('proxy.baseUrl') ||
+          vsixConfig.get<string>('3dLlmUrl') ||
+          providers['free-deepseek']?.url?.baseUrl ||
           'http://localhost:9655'
       };
     } catch (error: any) {
@@ -845,7 +896,7 @@ export class CLI {
             method: 'GET',
             // `mistralApiKey` is the shim's auth slot; `createProviderForProvider()`
             // fills it for whichever provider requires a bearer token.
-            headers: config.mistralApiKey ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : {}
+            headers: config.mistralApiKey ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : config.atriaApiKey ? { 'Authorization': `Bearer ${config.atriaApiKey}` } : {}
           });
           return response.ok;
         } catch {
@@ -859,7 +910,12 @@ export class CLI {
    * Call HTTP provider directly
    */
   private async callHTTPProvider(providerType: string, baseUrl: string, config: any, modelId: string, request: any): Promise<any> {
-    const url = `${baseUrl}${request.stream ? '/v1/chat/completions' : '/v1/chat/completions'}`;
+    // The baseUrl may already end in the API version (`.../v1` on discovery-api).
+    // Only append what is missing so we never hit `.../v1/v1/chat/completions`.
+    // Mirrors OpenAIProvider.chatCompletionsUrl logic. (`@anchor:chat-completions-url`)
+    const base = baseUrl.replace(/\/+$/, '');
+    const chatSuffix = /\/v\d+$/.test(base) ? '/chat/completions' : '/v1/chat/completions';
+    const url = `${base}${chatSuffix}`;
     
     const headers: Record<string, string> = {
       'Content-Type': 'application/json'
@@ -867,6 +923,9 @@ export class CLI {
     
     if (providerType === 'mistral') {
       headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
+    }
+    if (providerType === 'atria') {
+      headers['Authorization'] = `Bearer ${config.atriaApiKey}`;
     }
     
     const baseModel = bareModelId(modelId);
@@ -891,6 +950,12 @@ export class CLI {
     // *_enabled flags onto those booleans so both spellings agree.
     if (body.thinking === undefined && body.thinking_enabled !== undefined) body.thinking = body.thinking_enabled;
     if (body.search === undefined && body.search_enabled !== undefined) body.search = body.search_enabled;
+    // Atria (and DeepSeek-style gateways) expect thinking as an object { type: 'enabled'|'disabled' },
+    // not a bare boolean. Normalize so the gateway doesn't reject `thinking` without `type`.
+    // Mirrors DeepSeekProvider body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' }.
+    if (providerType === 'atria' && body.thinking !== undefined && typeof body.thinking !== 'object') {
+      body.thinking = { type: body.thinking ? 'enabled' : 'disabled' };
+    }
     if (request.user) body.user = request.user;
     if (request.tools && request.tools.length > 0) {
       body.tools = request.tools;

@@ -1000,7 +1000,8 @@ export class CLI {
       // Headers arrived — the connection is alive. Idle-timeout and abort are
       // handled inside parseSSEStream so a stalled stream cannot hang either.
       clearTimeout(connectTimer);
-      return this.parseSSEStream(response.body!, modelId, connectController);
+      const idleMs = config?.stream?.idleTimeoutMs ?? 30000;
+      return this.parseSSEStream(response.body!, modelId, connectController, idleMs);
     } else {
       try {
         const data = await response.json();
@@ -1014,13 +1015,13 @@ export class CLI {
   /**
    * Parse SSE stream from provider
    */
-  private async *parseSSEStream(stream: any, modelId: string, abortController?: AbortController): AsyncGenerator<any> {
+  private async *parseSSEStream(stream: any, modelId: string, abortController?: AbortController, idleTimeoutMs: number = 30000): AsyncGenerator<any> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     // Accumulate tool calls across SSE chunks (OpenAI format sends them incrementally)
     const accumulatedToolCalls: Map<number, { id: string; name: string; arguments: string }> = new Map();
-    const IDLE_MS = 30000;
+    const IDLE_MS = idleTimeoutMs;
 
     try {
       while (true) {

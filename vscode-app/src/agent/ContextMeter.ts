@@ -170,9 +170,8 @@ export class ContextMeter {
     this.modelId = modelId;
     this.customLimits = customLimits;
 
-    const baseLimits = DEFAULT_LIMITS[provider] || DEFAULT_LIMITS.ollama;
-    // Resolve effective context window: provider table wins over a stale
-    // caller default (e.g. 8192) unless an explicit custom limit is given.
+    const baseLimits = DEFAULT_LIMITS[provider] || { maxContextTokens: 0, maxMessages: Infinity, sessionTtlMs: Infinity, maxPromptChars: Infinity };
+    // Resolve effective context window: explicit custom limit > provider table > caller's contextLength.
     const providerContext = baseLimits.maxContextTokens;
     const resolvedContext =
       customLimits?.maxContextTokens ??

@@ -48,6 +48,8 @@ toolCallingFormat: |
     Describing what you intend to do is a FAILURE — emit the tool call instead.
   - Emit exactly ONE JSON object per turn, raw, with no code fences and no tags.
   - Use only the tools listed as available; every required argument must be present.
+  - Tool names must match EXACTLY as listed — do NOT invent compound names (e.g. `list_directory_recursive` does not exist; use `list_directory` with `recursive` as an argument).
+  - Never append extra text like `</think>` to tool call JSON.
   - When the task is complete, reply with a final answer that starts with `FINAL ANSWER:`.
 
   Examples (each is a COMPLETE reply):

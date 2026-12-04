@@ -714,7 +714,12 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     maxContextLength: 512000,
     baseUrl: 'https://discovery-api.intern-ai.org.cn/v1',
     transport: {
-      streaming: true,
+      // Non-streaming by default: Atria-Dawn (GLM-5.2) puts follow-up turns in
+      // the private reasoning_content channel and leaves content empty, so
+      // SSE streaming yields narration-only turns. The non-streaming path
+      // returns the full message in one shot.
+      // (@anchor:atria-non-stream-default)
+      streaming: false,
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
@@ -742,7 +747,10 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
         params: {
           thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
           enable_thinking: { type: 'boolean', default: false, models: ['Atria-Dawn'] },
-          reasoning_effort: { type: 'string', default: 'max', models: ['Atria-Dawn'] },
+          // Default effort is `low`: Atria-Dawn's streaming path puts follow-up
+          // turns in the reasoning channel, and excessive depth makes it
+          // narrate instead of emitting tool calls (session-log finding).
+          reasoning_effort: { type: 'string', default: 'low', models: ['Atria-Dawn'] },
         },
       },
     },

@@ -3416,6 +3416,12 @@ Do NOT call ${loopTool} again with similar arguments.`;
       // (`@anchor:tool-call-round-trip`)
       const deferredNotes: Array<{ role: 'user' | 'assistant' | 'system' | 'tool'; content: string; _isAuto?: boolean; _isNudge?: boolean }> = [];
 
+      // A tool call failed when it returned an error, or (read_file only) when
+      // the path did not exist. Any failure sends the state machine EXECUTE →
+      // PLAN (replan) instead of EXECUTE → VERIFY, so the model corrects the
+      // call from the feedback it just received instead of grinding forward
+      // through VERIFY iterations on the same broken calls. (`@anchor:tool-fail-replan`)
+      let hadToolFailure = false;
       for (const toolCall of streamingToolCalls) {
         // Check for cancellation before each tool execution
         const cancelSource = this.getCancellationTokenSource();
@@ -3452,6 +3458,13 @@ Do NOT call ${loopTool} again with similar arguments.`;
           toolCallObj.result = result.result;
           if (result.error) toolCallObj.error = result.error;
           toolResult = result;
+
+          // Track tool failures: any tool that returned an error, or a
+          // read_file on a missing path (FILE_NOT_FOUND is a result, not an
+          // error, but it is still a failed call the model must correct).
+          if (result.error || (toolCall.name === 'read_file' && typeof result.result === 'string' && result.result.trim() === 'FILE_NOT_FOUND')) {
+            hadToolFailure = true;
+          }
           
           if (result.error) {
             this.log(`Tool ${toolCall.name} failed: ${result.error}`, 'error');
@@ -4062,8 +4075,20 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         this.log('Force action mode nudge added - explicit tool restrictions');
       }
 
-      // STATE: VERIFY - Transition and check results
-      this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      // STATE: VERIFY vs PLAN - Transition based on tool execution outcome.
+      // Any tool failure (error, or read_file on a missing path) routes
+      // EXECUTE → PLAN so the model replans from the feedback it just got.
+      // Only a clean batch proceeds EXECUTE → VERIFY. (`@anchor:tool-fail-replan`)
+      if (hadToolFailure) {
+        const preFailState = this.stateMachine.state;
+        this.stateMachine.dispatch(AgentEvent.TOOL_FAILED);
+        if (this.stateMachine.state !== preFailState) {
+          this.logStateTransition(preFailState, this.stateMachine.state, AgentEvent.TOOL_FAILED, 'Tool failure → replan (EXECUTE→PLAN)');
+        }
+      } else {
+        // STATE: VERIFY - Transition and check results
+        this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      }
 
       // If a completion nudge was sent and the model responded with text‑only, force it to be treated as a final answer.
       if (this._forceCompleteOnNextText && currentIterationToolCalls.length === 0) {

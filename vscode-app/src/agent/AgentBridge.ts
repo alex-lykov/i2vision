@@ -1919,7 +1919,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // so streaming works for tool-only responses. Only skip streaming after repeated
       // tool-only responses as a safety net for providers that don't stream tool calls.
       const isToolOnlyLikely = this._consecutiveToolCallsWithoutResponse >= 3;
-      const useStreaming = options.streaming && !isToolOnlyLikely;
+      // If the provider declares streaming unsupported (e.g. Atria-Dawn puts
+      // reasoning in a private channel and leaves content empty), always use the
+      // non-streaming path which returns the full message in one shot.
+      const useStreaming = options.streaming
+        && this.llmAdapter.providerCapabilities?.streaming !== false
+        && !isToolOnlyLikely;
       
       if (useStreaming) {
         this.log(`loop iteration ${iteration}: calling LLM (msgs=${messages.length}, tools=${tools?.length || 0})`);

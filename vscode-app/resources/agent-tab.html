@@ -121,77 +121,122 @@
     .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
     .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
-    /* ===== TOOL CARDS (refined) ===== */
-    .tool-call-card{margin:6px 0;border-radius:8px;overflow:hidden;background:var(--vscode-editor-background);border:1px solid var(--vscode-widget-border);transition:all 0.2s ease;display:flex;flex-direction:column}
-    .tool-call-card:hover{border-color:var(--vscode-focusBorder);box-shadow:0 2px 8px rgba(0,0,0,0.15)}
-    .tool-call-card.running{border-color:var(--vscode-progressBar-background);background:var(--vscode-editor-background)}
+    /* ===== TOOL CARDS (refined) =====
+       Layout contract (collapsed == expanded header, one row):
+         .tool-call-card > .tool-call-header > [status dot] [category icon] [name + arg summary] [meta] [chevron]
+       The args live IN the header row as a monospace summary, so the collapsed
+       card already tells you WHAT was touched, and expanding only adds HOW. */
+    .tool-call-card{margin:6px 0;border-radius:6px;overflow:hidden;background:var(--vscode-editor-background);border:1px solid var(--vscode-widget-border);transition:border-color .15s ease,box-shadow .15s ease,max-height .3s ease,opacity .2s ease;display:flex;flex-direction:column}
+    .tool-call-card:hover{border-color:var(--vscode-focusBorder)}
+    .tool-call-card.running{border-color:var(--vscode-progressBar-background)}
     .tool-call-card.done{border-color:var(--vscode-terminal-successBackground)}
     .tool-call-card.error{border-color:var(--vscode-errorForeground)}
-    .tool-call-header{display:flex;align-items:center;gap:8px;padding:10px 14px;background-color:var(--vscode-editorWidget-background);cursor:pointer;user-select:none;border-bottom:1px solid var(--vscode-widget-border);font-size:0.85em}
-    .tool-call-header:hover{background-color:var(--vscode-button-hoverBackground)}
-    .tool-call-status-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:10px;font-size:0.7em;font-weight:700;letter-spacing:0.3px;flex:0 0 auto}
-    .tool-call-status-badge.running{background:rgba(99,110,250,0.15);color:#636efa;animation:pulse 1.5s infinite}
-    .tool-call-status-badge.done{background:rgba(46,160,67,0.15);color:#2ea043}
-    .tool-call-status-badge.error{background:rgba(248,81,73,0.15);color:#f85149}
+    /* Status accent bar: replaces the old "Done/Failed" pill with a compact,
+       always-visible left edge that does not compete with the tool name. */
+    .tool-call-card{position:relative;padding-left:3px}
+    .tool-call-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--vscode-widget-border)}
+    .tool-call-card.running::before{background:var(--vscode-progressBar-background)}
+    .tool-call-card.done::before{background:var(--vscode-terminal-successBackground)}
+    .tool-call-card.error::before{background:var(--vscode-errorForeground)}
+    .tool-call-header{display:flex;align-items:center;gap:9px;padding:8px 12px 8px 9px;background-color:transparent;cursor:pointer;user-select:none;font-size:0.85em;border:none}
+    .tool-call-header:hover{background-color:var(--vscode-list-hoverBackground)}
+    .tool-call-status-badge{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:16px;height:16px;border-radius:50%;background:rgba(128,128,128,.18);color:var(--vscode-descriptionForeground);font-size:10px;font-weight:700;line-height:1}
+    .tool-call-status-badge.running{background:rgba(99,110,250,0.2);color:#636efa;animation:pulse 1.5s infinite}
+    .tool-call-status-badge.done{background:rgba(46,160,67,0.2);color:#2ea043}
+    .tool-call-status-badge.error{background:rgba(248,81,73,0.2);color:#f85149}
+    /* Status dot used while a card is running (kept for the JSRunning badge markup) */
+    .tool-call-status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;animation:pulse 1.5s infinite}
     @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
-    .tool-call-category{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);flex:0 0 auto;font-size:12px}
-    .tool-call-name{font-weight:600;font-size:0.9em;color:var(--vscode-foreground);flex:1;min-width:0}
-    .tool-call-args-row{font-size:0.78em;color:var(--vscode-descriptionForeground);font-family:var(--vscode-editor-font-family);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%;margin-left:auto}
-    .tool-call-meta{font-size:0.7em;color:var(--vscode-descriptionForeground);flex:0 0 auto;display:flex;align-items:center;gap:6px}
-    .tool-call-toggle-icon{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);flex:0 0 auto;font-size:10px}
+    .tool-call-category{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);flex:0 0 auto;font-size:12px}
+    .tool-call-title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:0.85em}
+    .tool-call-name{font-weight:600;font-size:0.9em;color:var(--vscode-foreground);white-space:nowrap;flex:0 0 auto}
+    /* The identity argument (file path / query / command) — the answer to
+       "what did this touch?" while the card is still collapsed. */
+    .tool-call-arg-primary{font-family:var(--vscode-editor-font-family);font-size:0.78em;color:var(--vscode-descriptionForeground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+    .tool-call-args-row{flex:1;min-width:0;font-size:0.78em;color:var(--vscode-descriptionForeground);font-family:var(--vscode-editor-font-family);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tool-call-meta{font-size:0.72em;color:var(--vscode-descriptionForeground);flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+    .tool-call-meta-clock{padding:1px 6px;border-radius:9px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
+    .tool-call-toggle-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);flex:0 0 auto;transition:transform .15s ease}
+    .tool-call-toggle-icon svg{width:14px;height:14px;display:block}
     .tool-call-card.collapsed .tool-call-toggle-icon{transform:rotate(-90deg)}
-    .tool-call-card.collapsed .tool-call-body{display:none}
-    .tool-call-body{padding:10px 14px;background-color:var(--vscode-panel-background)}
-    .tool-call-body.empty{padding:6px 14px;color:var(--vscode-descriptionForeground);font-style:italic;font-size:0.8em}
-    .tool-card-result{margin:0}
-    .tool-card-result pre{margin:0;padding:8px 10px;background-color:var(--vscode-textCodeBlock-background);border-radius:6px;font-family:var(--vscode-editor-font-family);font-size:0.8em;overflow-x:auto;max-height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;line-height:1.5;color:var(--vscode-foreground)}
+    /* Progressive disclosure: secondary args are only visible when expanded. */
+    .tool-call-card.collapsed .tool-call-args-row{display:none}
+    .tool-call-card.collapsed .tool-call-body{max-height:0;opacity:0;overflow:hidden}
+    .tool-call-body{padding:0 12px 12px 9px;background-color:transparent;max-height:2000px;opacity:1;transition:max-height .3s ease,opacity .2s ease}
+    .tool-call-body.empty{padding:4px 12px 10px 9px;color:var(--vscode-descriptionForeground);font-style:italic;font-size:0.8em}
+    /* Result preview shown under the header while a card is collapsed. */
+    .tool-call-preview{margin:0 12px 8px 0;padding:5px 10px;font-family:var(--vscode-editor-font-family);font-size:0.74em;color:var(--vscode-descriptionForeground);background:var(--vscode-textCodeBlock-background);border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-height:40px;opacity:1;transition:max-height .3s ease,opacity .2s ease}
+    .tool-call-card:not(.collapsed) .tool-call-preview{max-height:0;opacity:0;overflow:hidden;margin-top:0;margin-bottom:0;padding-top:0;padding-bottom:0}
+    .tool-card-result{margin:0;position:relative}
+    .tool-card-result pre{margin:0;padding:9px 12px;background-color:var(--vscode-textCodeBlock-background);border:1px solid var(--vscode-widget-border);border-radius:6px;font-family:var(--vscode-editor-font-family);font-size:0.8em;overflow-x:auto;max-height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;line-height:1.5;color:var(--vscode-foreground)}
     .tool-card-result pre code{font-size:inherit;background:transparent;padding:0;border-radius:0}
-    .tool-call-diff{margin-top:6px;border:1px solid var(--vscode-panel-border);border-radius:4px;overflow:hidden}
-    .tool-call-diff-header{padding:4px 8px;font-weight:600;font-size:0.75em;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-panel-border);color:var(--vscode-descriptionForeground)}
-    .diff-line{display:flex;gap:6px;padding:2px 8px;white-space:pre-wrap;word-break:break-word;line-height:1.45;font-size:0.8em;font-family:var(--vscode-editor-font-family)}
+    .tool-card-result .copy-tool-btn{position:absolute;top:6px;right:6px}
+    .tool-call-diff{margin-top:2px;border:1px solid var(--vscode-widget-border);border-radius:6px;overflow:hidden}
+    .tool-call-diff-header{padding:5px 10px;font-weight:600;font-size:0.74em;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-widget-border);color:var(--vscode-descriptionForeground)}
+    .diff-line{display:flex;gap:6px;padding:2px 10px;white-space:pre-wrap;word-break:break-word;line-height:1.45;font-size:0.8em;font-family:var(--vscode-editor-font-family)}
     .diff-line.del{background:rgba(255,80,80,.1);color:var(--vscode-gitDecoration-deletedResourceForeground,#f14c4c)}
     .diff-line.add{background:rgba(80,220,120,.1);color:var(--vscode-gitDecoration-addedResourceForeground,#3fb950)}
     .diff-sign{opacity:.7;user-select:none;font-weight:700;width:16px;flex:0 0 auto}
     .diff-text{flex:1}
-    .copy-tool-btn{display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;margin-left:6px;border:none;background:transparent;color:var(--vscode-descriptionForeground,#999);cursor:pointer;border-radius:3px;opacity:.5;font-size:12px;line-height:1;transition:opacity .15s,background .15s}
+    .copy-tool-btn{display:inline-flex;align-items:center;justify-content:center;padding:3px;border:none;background:transparent;color:var(--vscode-descriptionForeground,#999);cursor:pointer;border-radius:4px;opacity:0;transition:opacity .15s ease,background .15s ease}
+    .tool-card-result:hover .copy-tool-btn,.tool-call-card:hover .copy-tool-btn{opacity:.75}
     .copy-tool-btn:hover{opacity:1;background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.2))}
     .copy-tool-btn.copied{color:var(--vscode-testing-iconPassed,#4caf50);opacity:1}
+    /* Copy button in tool card header: always visible but subtle. */
+    .tool-call-header-copy{display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+    .tool-call-header-copy .copy-tool-btn{opacity:0.65;position:static;margin:0 4px}
+    .tool-call-header-copy .copy-tool-btn:hover{opacity:1}
+    .tool-call-header-copy .copy-tool-btn.copied{opacity:1}
 
     /* ===== REASONING CARDS (refined) ===== */
-    .reasoning-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:8px;padding:0;margin:8px 0;transition:all 0.2s ease;overflow:hidden;display:flex;flex-direction:column}
-    .reasoning-card.collapsed{max-height:44px;overflow:hidden}
-    .reasoning-card-header{display:flex;align-items:center;gap:8px;padding:10px 14px;background-color:var(--vscode-button-secondaryBackground);cursor:pointer;user-select:none;font-weight:600;font-size:0.8em;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--vscode-widget-border)}
-    .reasoning-card-header:hover{background-color:var(--vscode-button-hoverBackground);color:var(--vscode-foreground)}
-    .reasoning-card-title{font-weight:700;color:var(--vscode-foreground)}
-    .reasoning-card-step{margin-left:auto;font-size:0.7em;color:var(--vscode-descriptionForeground);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);padding:1px 8px;border-radius:10px}
-    .reasoning-card-chevron{font-size:10px;transition:transform 0.15s ease;opacity:0.7}
+    .reasoning-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:6px;padding:0;margin:6px 0;transition:border-color .15s ease;overflow:hidden;display:flex;flex-direction:column}
+    .reasoning-card-header{display:flex;align-items:center;gap:9px;padding:8px 12px;cursor:pointer;user-select:none;font-size:0.8em;color:var(--vscode-descriptionForeground);border:none}
+    .reasoning-card-header:hover{background-color:var(--vscode-list-hoverBackground)}
+    .reasoning-card-title{font-weight:600;font-size:0.8em;text-transform:uppercase;letter-spacing:0.4px;color:var(--vscode-descriptionForeground)}
+    .reasoning-card-step{margin-left:auto;font-size:0.72em;color:var(--vscode-descriptionForeground);background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);padding:1px 8px;border-radius:10px;white-space:nowrap}
+    .reasoning-card-chevron{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);flex:0 0 auto;transition:transform .15s ease}
+    .reasoning-card-chevron svg{width:14px;height:14px;display:block}
     .reasoning-card.collapsed .reasoning-card-chevron{transform:rotate(-90deg)}
-    .reasoning-card-content{padding:12px 14px;font-size:0.85em;line-height:1.6;color:var(--vscode-foreground);white-space:pre-wrap;flex:1}
+    .reasoning-card.collapsed .reasoning-card-content{max-height:0;opacity:0;overflow:hidden;transition:max-height .3s ease,opacity .2s ease}
+    .reasoning-card-content{padding:10px 14px;font-size:0.85em;line-height:1.6;color:var(--vscode-foreground);white-space:pre-wrap;flex:1;border-top:1px solid var(--vscode-editorWidget-border);max-height:2000px;opacity:1;transition:max-height .3s ease,opacity .2s ease}
 
     /* ===== RESPONSE CARDS (refined) ===== */
-    .response-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:8px;padding:0;margin:8px 0;display:flex;flex-direction:column;overflow:hidden}
-    .response-card.streaming{border-color:var(--vscode-progressBar-background)}
-    .response-card.done{border-color:var(--vscode-terminal-successBackground)}
-    .response-card-header{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;font-size:0.78em;font-weight:600;color:var(--vscode-descriptionForeground);background-color:var(--vscode-button-secondaryBackground);border-bottom:1px solid var(--vscode-widget-border)}
-    .response-card-status{font-size:0.75em}
+    .response-card{background-color:var(--vscode-editorWidget-background);border:1px solid var(--vscode-editorWidget-border);border-radius:6px;padding:0;margin:6px 0;display:flex;flex-direction:column;overflow:hidden;position:relative;padding-left:3px}
+    .response-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--vscode-widget-border)}
+    .response-card.streaming::before{background:var(--vscode-progressBar-background);animation:pulse 1.5s infinite}
+    .response-card.done::before{background:var(--vscode-terminal-successBackground)}
+    .response-card-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;font-size:0.78em;font-weight:600;color:var(--vscode-descriptionForeground);background-color:transparent;border-bottom:1px solid var(--vscode-editorWidget-border);cursor:pointer;user-select:none}
+    .response-card-header:hover{background-color:var(--vscode-list-hoverBackground)}
+    .response-card-status{font-size:0.72em;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
     .response-card-status.streaming{color:var(--vscode-progressBar-background)}
     .response-card-status.done{color:#73c991}
-    .response-card-body{background-color:var(--vscode-textCodeBlock-background);padding:12px 14px;font-family:var(--vscode-font-family);font-size:0.9em;white-space:pre-wrap;word-break:break-word;line-height:1.6;max-height:none;overflow-y:visible;flex:1}
-    .response-card-footer{display:flex;justify-content:flex-end;align-items:center;padding:6px 14px;border-top:1px solid var(--vscode-widget-border);background-color:var(--vscode-editorWidget-background)}
-    .response-card-meta{font-size:0.7em;color:var(--vscode-descriptionForeground);margin-right:14px}
+    .response-card-body{background-color:var(--vscode-textCodeBlock-background);padding:12px 14px;font-family:var(--vscode-font-family);font-size:0.9em;white-space:pre-wrap;word-break:break-word;line-height:1.6;max-height:none;overflow-y:visible;flex:1;transition:max-height .3s ease,opacity .2s ease}
+    .response-card.collapsed .response-card-body{max-height:0;opacity:0;overflow:hidden;padding-top:0;padding-bottom:0}
+    .response-card.collapsed .response-card-footer{display:none}
+    .response-card-toggle-icon{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;color:var(--vscode-descriptionForeground);flex:0 0 auto;transition:transform .15s ease}
+    .response-card-toggle-icon svg{width:14px;height:14px;display:block}
+    .response-card.collapsed .response-card-toggle-icon{transform:rotate(-90deg)}
+    .response-card-footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:4px 10px;border-top:1px solid var(--vscode-editorWidget-border);background-color:var(--vscode-editorWidget-background)}
+    .response-card-meta{font-size:0.7em;color:var(--vscode-descriptionForeground);margin-right:6px;font-variant-numeric:tabular-nums}
 
     /* ===== SEARCH CARDS (refined) ===== */
-    .search-card{border:1px solid var(--vscode-panel-border);border-radius:8px;padding:10px 14px;margin:8px 0;background:var(--vscode-editor-background);display:flex;flex-direction:column;gap:8px}
-    .search-card.running{border-color:var(--vscode-progressBar-background)}
-    .search-card.done{border-color:var(--vscode-terminal-successBackground)}
-    .search-card-header{display:flex;align-items:center;gap:6px;font-weight:600;font-size:0.85em;color:var(--vscode-foreground)}
-    .search-card-query{color:var(--vscode-textLink-foreground);margin-left:4px}
-    .search-card-status{font-size:0.75em}
+    .search-card{border:1px solid var(--vscode-widget-border);border-radius:6px;padding:8px 12px;margin:6px 0;background:var(--vscode-editor-background);display:flex;flex-direction:column;gap:6px;position:relative;padding-left:9px}
+    .search-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:6px 0 0 6px;background:var(--vscode-widget-border)}
+    .search-card.running::before{background:var(--vscode-progressBar-background)}
+    .search-card.done::before{background:var(--vscode-terminal-successBackground)}
+    .search-card-header{display:flex;align-items:center;gap:8px;font-weight:600;font-size:0.85em;color:var(--vscode-foreground)}
+    .search-card-header .search-card-icon{flex:0 0 auto;color:var(--vscode-descriptionForeground)}
+    .search-card-query{color:var(--vscode-textLink-foreground);font-family:var(--vscode-editor-font-family);font-size:0.85em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .search-card-status{font-size:0.72em;margin-left:auto;flex:0 0 auto;color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums}
     .search-card-results{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
-    .search-card-results li{padding:6px 10px;border:1px solid var(--vscode-widget-border);border-radius:4px;background:var(--vscode-editor-background);font-size:0.85em}
+    .search-card-results li{padding:6px 10px;border:1px solid var(--vscode-widget-border);border-radius:4px;background:var(--vscode-editor-background);font-size:0.85em;transition:border-color .15s ease}
+    .search-card-results li:hover{border-color:var(--vscode-focusBorder)}
     .search-card-results li a{color:var(--vscode-textLink-foreground);text-decoration:none;font-weight:600}
     .search-card-results li a:hover{text-decoration:underline}
     .search-card-snippet{font-size:0.78em;color:var(--vscode-descriptionForeground);margin-top:3px;display:block}
+    .search-card-favicon{width:12px;height:12px;vertical-align:-2px;margin-right:6px;border-radius:2px;flex:0 0 auto}
+    .search-card-favicon.failed{display:none}
+    .search-card-host{font-size:0.72em;color:var(--vscode-descriptionForeground);margin-top:2px;font-family:var(--vscode-editor-font-family)}
     .search-card-empty{color:var(--vscode-descriptionForeground);font-style:italic;font-size:0.8em;padding:8px 0}
 
     /* ===== MESSAGES (refined) ===== */
@@ -381,20 +426,20 @@
     .message.state-paused{border-left-color:#888}
 
     /* Tool / response card state borders — each card visually belongs to its active state */
-    .tool-call-card{padding-left:10px;border-left:3px solid transparent}
-    .tool-call-card.state-idle{border-left-color:#888}
-    .tool-call-card.state-intent{border-left-color:#6495ed}
-    .tool-call-card.state-reasoning{border-left-color:#8a2be2}
-    .tool-call-card.state-planning{border-left-color:#ffd700}
-    .tool-call-card.state-action{border-left-color:#228b22}
-    .tool-call-card.state-constraints{border-left-color:#228b22}
-    .tool-call-card.state-sequence{border-left-color:#228b22}
-    .tool-call-card.state-execute{border-left-color:#228b22}
-    .tool-call-card.state-verify{border-left-color:#228b22}
-    .tool-call-card.state-belief-revision{border-left-color:#daa520}
-    .tool-call-card.state-complete{border-left-color:#2ea043}
-    .tool-call-card.state-failed{border-left-color:#f85149}
-    .tool-call-card.state-paused{border-left-color:#888}
+    .tool-call-card{border-left-width:1px}
+    .tool-call-card.state-idle::before{background:#888}
+    .tool-call-card.state-intent::before{background:#6495ed}
+    .tool-call-card.state-reasoning::before{background:#8a2be2}
+    .tool-call-card.state-planning::before{background:#ffd700}
+    .tool-call-card.state-action::before{background:#228b22}
+    .tool-call-card.state-constraints::before{background:#228b22}
+    .tool-call-card.state-sequence::before{background:#228b22}
+    .tool-call-card.state-execute::before{background:#228b22}
+    .tool-call-card.state-verify::before{background:#228b22}
+    .tool-call-card.state-belief-revision::before{background:#daa520}
+    .tool-call-card.state-complete::before{background:#2ea043}
+    .tool-call-card.state-failed::before{background:#f85149}
+    .tool-call-card.state-paused::before{background:#888}
     .reasoning-card{padding-left:10px;border-left:3px solid transparent}
     .reasoning-card.state-idle{border-left-color:#888}
     .reasoning-card.state-intent{border-left-color:#6495ed}
@@ -684,7 +729,7 @@
           if (!streamingElement) {
             streamingElement = document.createElement('div');
             streamingElement.className = 'response-card streaming state-' + currentState.toLowerCase();
-            streamingElement.innerHTML = '<div class="response-card-header"><span class="response-card-status streaming">&#9203; Streaming</span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
+            streamingElement.innerHTML = '<div class="response-card-header"><span class="response-card-status streaming"><span class="response-card-spinner" aria-hidden="true"></span>Streaming</span><span class="response-card-toggle-icon" style="opacity:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
             timeline.appendChild(streamingElement);
             currentTurnResponseCard = streamingElement;
             responseCardIsLast = true;
@@ -715,6 +760,28 @@
               status.className = 'response-card-status done';
               status.textContent = '\u2713 Done';
             }
+            // Make the response card collapsible now that it has content.
+            const header = targetElement.querySelector('.response-card-header');
+            if (header) {
+              const toggle = header.querySelector('.response-card-toggle-icon');
+              if (toggle) {
+                toggle.style.opacity = '1';
+                const toggleCard = function() {
+                  const card = targetElement;
+                  if (!card) return;
+                  const collapsed = card.classList.toggle('collapsed');
+                  header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                };
+                header.setAttribute('role', 'button');
+                header.setAttribute('tabindex', '0');
+                header.setAttribute('aria-expanded', 'true');
+                header.title = 'Toggle response';
+                header.addEventListener('click', toggleCard);
+                header.addEventListener('keydown', function(e) {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCard(); }
+                });
+              }
+            }
             const meta = targetElement.querySelector('.response-card-meta');
             if (meta && durationMs) {
               meta.textContent = (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
@@ -744,13 +811,14 @@
               else next = prev + chunkIn;
               existingEl.dataset.rawText = next;
               existingEl.textContent = next;
+              updateReasoningMeta(reasoningElement);
               scrollToBottom();
               return;
             }
           }
           const card = document.createElement('div');
           card.className = 'reasoning-card state-' + currentState.toLowerCase();
-          card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin-right:6px"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-chevron" aria-hidden="true">▾</span></div>' +
+          card.innerHTML = '<div class="reasoning-card-header"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:0 0 auto"><path d="M9.18 6.82a3 3 0 00-4.24 0 3 3 0 000 4.24l1.42 1.42"/><path d="M14.82 17.18a3 3 0 004.24 0 3 3 0 000-4.24l-1.42-1.42"/><path d="M14.83 9.17a3 3 0 00-4.24 0L9.17 10.59"/><path d="M9.17 13.41l1.42 1.42"/></svg><span class="reasoning-card-title">Reasoning</span><span class="reasoning-card-step"></span><span class="reasoning-card-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span></div>' +
             '<div class="reasoning-card-content">' + escapeHtml(reasoning) + '</div>';
           const headerEl = card.querySelector('.reasoning-card-header');
           if (headerEl) {
@@ -770,6 +838,7 @@
           reasoningElement = card;
           const firstContent = card.querySelector('.reasoning-card-content');
           if (firstContent) firstContent.dataset.rawText = chunkIn;
+          updateReasoningMeta(card);
           // Anchor reasoning right above the Processing indicator so Processing
           // stays the last item at the bottom until streaming replaces it.
           let anchor = thinkingEl;
@@ -845,7 +914,7 @@
             const sc = document.createElement('div');
             sc.className = 'search-card running';
             sc.dataset.toolName = 'web_search';
-            sc.innerHTML = '<div class="search-card-header">&#128269; <span class="search-card-query">' + escapeHtml(q) + '</span> <span class="search-card-status">&#9203;</span></div><ul class="search-card-results" style="list-style:none;margin:0;padding:0;"></ul>';
+            sc.innerHTML = '<div class="search-card-header"><span class="search-card-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg></span><span class="search-card-query">' + escapeHtml(q) + '</span><span class="search-card-status">searching…</span></div><ul class="search-card-results" style="list-style:none;margin:0;padding:0;"></ul>';
             timeline.appendChild(sc);
             return;
           }
@@ -859,7 +928,7 @@
           const statusSpan = cardEl.querySelector('.tool-call-status-badge');
           if (statusSpan) {
             statusSpan.className = 'tool-call-status-badge running';
-            statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--vscode-progressBar-background);animation:pulse 1.5s infinite"></span>Running';
+            statusSpan.innerHTML = '<span class="tool-call-status-dot" style="background:var(--vscode-progressBar-background)"></span>';
           }
           const toggleIcon = cardEl.querySelector('.tool-call-toggle-icon');
           if (toggleIcon) toggleIcon.remove();
@@ -899,7 +968,11 @@
               if (ul) {
                 ul.innerHTML = outcome === 'sources'
                   ? sources.map(function(s) {
-                      return '<li style="margin:4px 0;"><a href="' + escapeHtml(s.url || '#') + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
+                      const url = s.url || '#';
+                      const host = url.replace(/^https?:\/\//, '').split('/')[0];
+                      const favicon = host ? '<img class="search-card-favicon" src="https://' + escapeHtml(host) + '/favicon.ico" alt="" onerror="this.classList.add(\'failed\')">' : '';
+                      return '<li style="margin:4px 0;">' + favicon + '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--vscode-textLink-foreground);">' + escapeHtml(s.title || s.url || 'result') + '</a>'
+                        + (host ? '<div class="search-card-host">' + escapeHtml(host) + '</div>' : '')
                         + (s.snippet ? '<div class="search-card-snippet">' + escapeHtml(s.snippet) + '</div>' : '') + '</li>';
                     }).join('')
                   : (outcome === 'unavailable'
@@ -907,7 +980,7 @@
                       : '<li class="search-card-empty">No sources returned</li>');
               }
               const st = target.querySelector('.search-card-status');
-              if (st) st.textContent = outcome === 'unavailable' ? '\u2014' : '\u2713';
+              if (st) st.textContent = outcome === 'unavailable' ? 'unavailable' : (outcome === 'sources' ? sources.length + ' result' + (sources.length === 1 ? '' : 's') : 'no results');
             }
             return;
           }
@@ -931,13 +1004,13 @@
             const statusSpan = targetCard.querySelector('.tool-call-status-badge');
             if (statusSpan) {
               statusSpan.className = 'tool-call-status-badge ' + (isError ? 'error' : 'done');
-              statusSpan.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:' + (isError ? 'var(--vscode-errorForeground)' : 'var(--vscode-terminal-successBackground)') + '"></span>' + (isError ? 'Failed' : 'Done');
+              statusSpan.textContent = isError ? '!' : (result ? '✓' : '·');
             }
             const header = targetCard.querySelector('.tool-call-header');
             if (header && !header.querySelector('.tool-call-toggle-icon')) {
               const toggleIcon = document.createElement('span');
               toggleIcon.className = 'tool-call-toggle-icon';
-              toggleIcon.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
+              toggleIcon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
               header.appendChild(toggleIcon);
             }
             if (durationMs && durationMs > 0) {
@@ -945,15 +1018,31 @@
               if (!meta) {
                 meta = document.createElement('span');
                 meta.className = 'tool-call-meta';
+                meta.title = 'Duration';
                 header.appendChild(meta);
               }
-              meta.innerHTML = '<span class="codicon codicon-clock" style="font-size:10px"></span>' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's');
+              meta.innerHTML = '<span class="tool-call-meta-clock">' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's') + '</span>';
             }
             const body = targetCard.querySelector('.tool-call-body');
             if (body && result) {
               body.innerHTML = '<div class="tool-card-result"><pre>' + escapeHtml(result.substring(0, 5000)) + '</pre></div><button class="copy-tool-btn" title="Copy result" onclick="copyToolResult(this)" aria-label="Copy tool result"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button>';
             } else if (body && !result) {
               body.innerHTML = '<div class="tool-call-body empty">No output</div>';
+            }
+            // Refresh the one-line result preview under the header so the
+            // collapsed card still summarises the outcome.
+            let preview = targetCard.querySelector('.tool-call-preview');
+            const previewText = getResultPreview(targetCard.dataset.toolName || '', null, result);
+            if (previewText) {
+              if (!preview) {
+                preview = document.createElement('div');
+                preview.className = 'tool-call-preview';
+                targetCard.appendChild(preview);
+              }
+              preview.textContent = previewText;
+              preview.title = previewText;
+            } else if (preview) {
+              preview.remove();
             }
             console.log('[agent-tab] updateToolCard DONE', toolName, 'targetCard classes=', targetCard.className);
           } else {
@@ -2193,6 +2282,102 @@ function toggleHistorySidebar() {
   }
   return '';
 }
+    /**
+     * Per-tool ordered candidate keys for the "identity" argument — the one
+     * shown next to the tool name in the collapsed header.
+     */
+    const PRIMARY_ARG_KEYS = {
+      'read_file': ['path', 'file_path', 'file'],
+      'write_file': ['path', 'file_path', 'file'],
+      'apply_edits': ['path', 'file_path', 'file'],
+      'apply_patch': ['path', 'file_path', 'file'],
+      'revert_file': ['path', 'file_path', 'file'],
+      'get_file_context': ['path', 'file_path', 'file'],
+      'list_directory': ['path', 'dir', 'directory'],
+      'list_files': ['path', 'dir', 'directory', 'pattern'],
+      'search_files': ['pattern', 'query', 'path', 'regex'],
+      'smart_search': ['query', 'pattern'],
+      'web_search': ['query', 'q'],
+      'run_command': ['command', 'cmd'],
+      'run_build': ['task', 'target', 'command'],
+      'run_terminal': ['command', 'cmd'],
+      'git_diff': ['ref', 'base', 'head', 'path'],
+      'git_log': ['limit', 'ref', 'path'],
+      'git_status': ['path'],
+      'git_branch': ['branch', 'action'],
+      'git_commit': ['message'],
+      'find_definition': ['symbol', 'query', 'path'],
+      'find_references': ['symbol', 'query', 'path'],
+      'find_symbols': ['query', 'pattern'],
+      'find_implementations': ['symbol', 'query'],
+      'document_symbols': ['path', 'file_path'],
+      'kill_port': ['port'],
+      'kill_terminal': ['terminal_id', 'id', 'name']
+    };
+
+    /**
+     * The one argument that identifies what this call touched. Shown directly
+     * next to the tool name so a collapsed card already answers "what file /
+     * query / command was this?" without expanding.
+     */
+    function getPrimaryToolArg(toolName, args) {
+      if (!args || typeof args !== 'object') return null;
+      const pick = function (key) {
+        const v = args[key];
+        return (typeof v === 'string' || typeof v === 'number') ? String(v) : null;
+      };
+      const candidates = PRIMARY_ARG_KEYS[toolName] || [];
+      for (let i = 0; i < candidates.length; i++) {
+        const v = pick(candidates[i]);
+        if (v) return { key: candidates[i], value: v };
+      }
+      return null;
+    }
+
+    /**
+     * Compact monospace summary of the remaining arguments (the ones that are
+     * not already shown as the primary arg), e.g. `recursive=true, max=20`.
+     */
+    function getSecondaryArgsText(toolName, args) {
+      if (!args || typeof args !== 'object') return '';
+      const primary = getPrimaryToolArg(toolName, args);
+      const pairs = [];
+      for (var key in args) {
+        if (!args.hasOwnProperty(key)) continue;
+        if (primary && key === primary.key) continue;
+        var val = args[key];
+        if (typeof val === 'string' && val.length > 60) val = val.substring(0, 57) + '...';
+        if (val === null || val === undefined || val === '') continue;
+        pairs.push(key + '=' + (typeof val === 'string' ? '"' + val + '"' : val));
+      }
+      return pairs.join(', ');
+    }
+
+    /** Collapse a result into a one-line preview for the collapsed card. */
+    function getResultPreview(toolName, args, result) {
+      const diff = getDiffSummary(toolName, args);
+      if (diff) return diff;
+      if (!result) return '';
+      const text = String(result).replace(/\s+/g, ' ').trim();
+      if (!text) return '';
+      return text.length > 140 ? text.substring(0, 137) + '…' : text;
+    }
+
+    function getDiffSummary(toolName, args) {
+      if (toolName !== 'apply_edits' && toolName !== 'apply_patch' && toolName !== 'write_file') return '';
+      let files = [];
+      if (toolName === 'write_file') {
+        files = [(args && args.path) || 'file'];
+      } else {
+        const edits = (args && args.edits) || [];
+        files = edits.map(function (e, i) { return e && e.path ? e.path : ((args && args.path) || ('edit ' + (i + 1))); });
+      }
+      if (!files.length) return '';
+      return files.length === 1
+        ? '1 change in ' + files[0]
+        : files.length + ' changes: ' + files.slice(0, 3).join(', ') + (files.length > 3 ? ' +' + (files.length - 3) : '');
+    }
+
     function createToolCardHTML(toolName, args, result, durationMs, isError, toolCallId) {
       const categoryInfo = getToolCategory(toolName);
       const categoryBadge = categoryInfo ?
@@ -2201,34 +2386,20 @@ function toggleHistorySidebar() {
         '</div>' : '';
 
       const statusBadge = isError ? 'error' : 'done';
-      const statusLabel = isError ? 'Failed' : 'Done';
-      const statusColor = isError ? 'var(--vscode-errorForeground)' : 'var(--vscode-terminal-successBackground)';
+      const statusGlyph = isError ? '!' : (result ? '✓' : '·');
+      const primary = getPrimaryToolArg(toolName, args);
+      const primaryDisplay = primary ? '<span class="tool-call-arg-primary" title="' + escapeHtml(primary.key + ': ' + primary.value) + '">' + escapeHtml(primary.value) + '</span>' : '';
+      const secondaryArgs = getSecondaryArgsText(toolName, args);
+      const argsDisplay = '<div class="tool-call-args-row" title="' + escapeHtml(secondaryArgs) + '">' + escapeHtml(secondaryArgs) + '</div>';
       var diffHtml = buildDiffHtml(toolName, args);
-
-      // Format args as a compact secondary line
-      var argsDisplay = '';
-      if (args) {
-        try {
-          var argPairs = [];
-          for (var key in args) {
-            if (args.hasOwnProperty(key)) {
-              var val = args[key];
-              if (typeof val === 'string' && val.length > 60) val = val.substring(0, 57) + '...';
-              argPairs.push(key + '=' + (typeof val === 'string' ? '"' + val + '"' : val));
-            }
-          }
-          if (argPairs.length > 0) {
-            argsDisplay = '<div class="tool-call-args-row" title="' + escapeHtml(argPairs.join(', ')) + '">' + escapeHtml(argPairs.join(', ')) + '</div>';
-          }
-        } catch (e) {}
-      }
 
       var durationDisplay = '';
       if (durationMs && durationMs > 0) {
-        durationDisplay = '<span class="tool-call-meta"><span class="codicon codicon-clock" style="font-size:10px"></span>' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's') + '</span>';
+        durationDisplay = '<span class="tool-call-meta" title="Duration"><span class="tool-call-meta-clock">' + (durationMs < 1000 ? durationMs + 'ms' : (durationMs/1000).toFixed(1) + 's') + '</span></span>';
       }
 
       var copyBtn = '<button class="copy-tool-btn" title="Copy result" onclick="copyToolResult(this)" aria-label="Copy tool result"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button>';
+      var headerCopyBtn = result && !diffHtml ? copyBtn : '';
 
       // Result content: diff for edits/writes, otherwise pre block
       var resultContent = '';
@@ -2240,18 +2411,27 @@ function toggleHistorySidebar() {
         resultContent = '<div class="tool-call-body empty">No output</div>';
       }
 
-      return '<div class="tool-call-card' + (isError ? ' error' : ' done collapsed') + '"' + (toolCallId ? ' data-tool-call-id="' + toolCallId + '"' : '') + '>' +
-        '<div class="tool-call-header" onclick="toggleToolCallCard(this)">' +
-          '<span class="tool-call-status-badge ' + statusBadge + '">' +
-            '<span style="width:8px;height:8px;border-radius:50%;display:inline-block;background:' + statusColor + '"></span>' +
-            statusLabel +
-          '</span>' +
+      var previewDisplay = '';
+      const previewText = getResultPreview(toolName, args, result);
+      if (previewText && !diffHtml) {
+        previewDisplay = '<div class="tool-call-preview" title="' + escapeHtml(previewText) + '">' + escapeHtml(previewText) + '</div>';
+      }
+
+      return '<div class="tool-call-card' + (isError ? ' error' : ' done collapsed') + '"' + (toolCallId ? ' data-tool-call-id="' + toolCallId + '"' : '') + ' data-tool-name="' + escapeHtml(toolName) + '">' +
+        '<div class="tool-call-header" onclick="toggleToolCallCard(this)" role="button" tabindex="0" aria-expanded="' + (isError ? 'true' : 'false') + '">' +
+          '<span class="tool-call-status-badge ' + statusBadge + '">' + statusGlyph + '</span>' +
           categoryBadge +
-          '<span class="tool-call-name">' + escapeHtml(toolName.replace(/_/g, ' ')) + '</span>' +
+          '<span class="tool-call-title">' +
+            '<span class="tool-call-name">' + escapeHtml(toolName.replace(/_/g, ' ')) + '</span>' +
+            primaryDisplay +
+          '</span>' +
+          argsDisplay +
           durationDisplay +
+          '<span class="tool-call-header-copy">' + headerCopyBtn + '</span>' +
+          '<span class="tool-call-toggle-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span>' +
         '</div>' +
-        (argsDisplay ? argsDisplay : '') +
         '<div class="tool-call-body">' + resultContent + '</div>' +
+        previewDisplay +
         '</div>';
     }
 
@@ -2282,11 +2462,27 @@ function toggleHistorySidebar() {
       if (content) {
         const card = document.createElement('div');
         card.className = 'response-card done state-' + currentState.toLowerCase();
-        card.innerHTML = '<div class="response-card-body"></div><div class="response-card-footer" style="display:flex;justify-content:flex-end;padding:2px 6px;"><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
+        card.innerHTML = '<div class="response-card-header"><span class="response-card-status done">\u2713 Done</span><span class="response-card-toggle-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span></div><div class="response-card-body"></div><div class="response-card-footer"><span class="response-card-meta"></span><button class="copy-card-button" title="Copy output" aria-label="Copy output" onclick="copyCardContent(this)"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 1.5A1.5 1.5 0 0 1 5.5 0h6A1.5 1.5 0 0 1 13 1.5V2h1.5A1.5 1.5 0 0 1 16 3.5v11A1.5 1.5 0 0 1 14.5 16h-9A1.5 1.5 0 0 1 4 14.5V14H2.5A1.5 1.5 0 0 1 1 12.5v-11A1.5 1.5 0 0 1 2.5 0H4v1.5z"/></svg></button></div>';
         const body = card.querySelector('.response-card-body');
         if (body) {
           body.dataset.rawText = content;
           body.innerHTML = renderMarkdown(content);
+        }
+        // Wire the collapsible toggle on the restored response card.
+        const header = card.querySelector('.response-card-header');
+        if (header) {
+          header.setAttribute('role', 'button');
+          header.setAttribute('tabindex', '0');
+          header.setAttribute('aria-expanded', 'true');
+          header.title = 'Toggle response';
+          const toggleCard = function() {
+            const collapsed = card.classList.toggle('collapsed');
+            header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+          };
+          header.addEventListener('click', toggleCard);
+          header.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCard(); }
+          });
         }
         timeline.appendChild(card);
       }
@@ -2402,9 +2598,36 @@ function toggleHistorySidebar() {
     
     function toggleToolCallCard(header) {
       const card = header.parentElement;
-      card.classList.toggle('collapsed');
+      const collapsed = card.classList.toggle('collapsed');
+      header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     }
-    
+
+    // Keyboard equivalent for the tool-card header (it is a role="button").
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const header = e.target && e.target.closest && e.target.closest('.tool-call-header');
+      if (!header) return;
+      e.preventDefault();
+      toggleToolCallCard(header);
+    });
+
+    /**
+     * Keep the reasoning card's compact meta label in sync with its content so
+     * the collapsed card still tells the user how much was thought, and (for
+     * restored turns) what it was about: `123 words · first line…`.
+     */
+    function updateReasoningMeta(card) {
+      const content = card.querySelector('.reasoning-card-content');
+      const meta = card.querySelector('.reasoning-card-step');
+      if (!content || !meta) return;
+      const text = (content.dataset.rawText || content.textContent || '').trim();
+      if (!text) { meta.textContent = ''; return; }
+      const words = text.split(/\s+/).filter(Boolean).length;
+      const firstLine = text.split('\n')[0].replace(/\s+/g, ' ').trim();
+      meta.textContent = words + ' word' + (words === 1 ? '' : 's')
+        + (firstLine ? ' · ' + (firstLine.length > 48 ? firstLine.substring(0, 45) + '…' : firstLine) : '');
+    }
+
     function collapseAllToolCardsExceptLast() {
       const cards = timeline.querySelectorAll('.tool-call-card.done');
       cards.forEach(function(card, index) {

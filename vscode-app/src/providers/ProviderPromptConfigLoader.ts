@@ -20,6 +20,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 
+export interface GenericConstraint {
+  key: string;
+  text: string;
+}
+
 export interface ProviderPromptFileConfig {
   providerId: string;
   baseTemplate: string;
@@ -27,6 +32,11 @@ export interface ProviderPromptFileConfig {
   behavioralRules: string[];
   constraints: string[];
 }
+
+export const GENERIC_CONSTRAINTS: GenericConstraint[] = [
+  { key: 'exploration-limit', text: 'Maximum 10 exploration tool calls before making an edit' },
+  { key: 'no-test-modifications', text: 'No test file modifications unless explicitly requested' },
+];
 
 export class ProviderPromptConfigLoader {
   private extensionPath: string;
@@ -84,6 +94,11 @@ export class ProviderPromptConfigLoader {
       
       if (!config || !config.baseTemplate) {
         throw new Error('Invalid config structure');
+      }
+      
+      // Coerce constraints to an array (YAML `constraints:` with no items parses to null)
+      if (!Array.isArray(config.constraints)) {
+        config.constraints = [];
       }
       
       this.cache.set(providerId, config);

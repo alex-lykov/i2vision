@@ -15,7 +15,7 @@
 import type { ProviderRule } from '../agent/settings/model/ProviderRule';
 import type { ProviderProfile } from './ProviderProfile';
 import { getProviderProfile } from './ProviderProfile';
-import { ProviderPromptConfigLoader, type ProviderPromptFileConfig } from './ProviderPromptConfigLoader';
+import { ProviderPromptConfigLoader, type ProviderPromptFileConfig, type GenericConstraint, GENERIC_CONSTRAINTS } from './ProviderPromptConfigLoader';
 
 export interface ProviderPromptBuilderOptions {
   /** Provider ID (e.g., "ollama", "deepseek", "3dllm") */
@@ -103,10 +103,16 @@ export class ProviderPromptBuilder {
       }
     }
 
-    // Append constraints
-    if (config.constraints.length > 0) {
+    // Append constraints: generic baseline + per-provider overrides/additions.
+    // Common rules (exploration budget, test-file policy) live once in
+    // GENERIC_CONSTRAINTS; a provider file only needs to repeat one to override
+    // it (matched by topic, so "Maximum 5 exploration…" replaces the 10-call
+    // default). Provider-only constraints are appended, so a provider can still
+    // add anything unique to it. (`@anchor:generic-constraints-merge`)
+    const mergedConstraints = ProviderPromptBuilder.mergeConstraints(config.constraints);
+    if (mergedConstraints.length > 0) {
       prompt += '\n\n## CONSTRAINTS\n';
-      for (const constraint of config.constraints) {
+      for (const constraint of mergedConstraints) {
         prompt += `- ${constraint}\n`;
       }
     }
@@ -119,6 +125,63 @@ export class ProviderPromptBuilder {
     }
 
     return prompt;
+  }
+
+  /**
+   * Merge generic constraints with per-provider overrides.
+   * Generic constraints (exploration budget, test-file policy) are defined once
+   * in GENERIC_CONSTRAINTS; a provider only needs to repeat a constraint to override
+   * it (matched by topic — first word after "maximum N " / "no "), otherwise new
+   * constraints are appended.
+   */
+  static mergeConstraints(providerConstraints: string[]): string[] {
+    const merged: string[] = [];
+    const overriddenKeys = new Set<string>();
+    const pcList = Array.isArray(providerConstraints) ? providerConstraints : [];
+
+    // Baseline: generic constraints
+    for (const gc of GENERIC_CONSTRAINTS) {
+      merged.push(gc.text);
+    }
+
+    // Provider constraints override matching generic topics or add new ones
+    for (const pc of pcList) {
+      const providerTopic = ProviderPromptBuilder.constraintTopic(pc);
+      let matched: GenericConstraint | undefined;
+      for (const gc of GENERIC_CONSTRAINTS) {
+        if (!overriddenKeys.has(gc.key) && ProviderPromptBuilder.constraintTopic(gc.text) === providerTopic) {
+          matched = gc;
+          break;
+        }
+      }
+      if (matched) {
+        // Replace the generic's entry with the provider override
+        const idx = merged.indexOf(matched.text);
+        if (idx >= 0) {
+          merged[idx] = pc;
+        }
+        overriddenKeys.add(matched.key);
+      } else {
+        // Truly new constraint (not matching any generic topic)
+        merged.push(pc);
+      }
+    }
+
+    return merged;
+  }
+
+  /**
+   * Extract the topic word of a constraint (e.g.
+   * "Maximum 5 exploration tool calls..." -> "exploration";
+   * "No test file modifications..." -> "test").
+   */
+  private static constraintTopic(constraint: string): string {
+    return constraint
+      .toLowerCase()
+      .trim()
+      .replace(/^(maximum \d+ |no |the |a |an )/, '')
+      .trim()
+      .split(/\s+/)[0];
   }
 
   /**

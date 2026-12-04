@@ -65,6 +65,4 @@ behavioralRules:
   - Paths: relative to workspace root, use forward slashes (/)
 
 # Constraints (appended as bullet points)
-constraints:
-  - Maximum 10 exploration tool calls before making an edit
-  - No test file modifications unless explicitly requested
+constraints: []

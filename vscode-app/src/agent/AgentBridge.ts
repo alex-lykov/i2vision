@@ -2718,6 +2718,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         (this as any)._unparsedToolCallNudges = ((this as any)._unparsedToolCallNudges || 0) + 1;
         const n = (this as any)._unparsedToolCallNudges as number;
         this.log(`[PARSE-LOOP] tool-call payload present but 0 parsed (attempt ${n})`, 'error');
+        this.log(`[PARSE-LOOP] raw responseText (${responseText.length} chars): ${responseText.substring(0, 200)}`, 'error');
         if (n <= 2) {
           messages.push({ role: 'user', _isNudge: true, content:
             '⚠️ Your previous reply contained a tool call that could not be parsed.\n' +
@@ -4462,6 +4463,31 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     return undefined;
   }
 
+  /**
+   * Append the closing brace(s) a truncated JSON object is missing. Scans
+   * outside string literals so braces inside values do not skew the count.
+   * Returns the input unchanged when it is already balanced (or has too many
+   * closes). (`@anchor:append-missing-braces`)
+   */
+  private appendMissingBraces(text: string): string {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let k = 0; k < text.length; k++) {
+      const ch = text[k];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+    }
+    return depth > 0 ? text + '}'.repeat(depth) : text;
+  }
+
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
     // Strategy 0: DSML invokes BEFORE sanitization. stripDSMLTokens() below
     // erases the opening tag including its name attribute, so tool identity
@@ -4591,6 +4617,25 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         if (args && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length > 0) {
           toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name, arguments: AgentBridge.normalizeToolArguments(args) });
           this.log(`Extracted tool call via prefix: ${name}(${Object.keys(args).join(',')})`);
+        }
+      }
+    }
+
+    // Strategy 2c: incomplete-JSON repair — the model emitted
+    // {"name":...,"arguments":{...} but the stream cut off before the closing
+    // brace(s). The brace-balancer above needs a balanced object, so it skips
+    // this. If name+arguments are present but nothing parsed, append the missing
+    // closing braces and retry a direct parse. (`@anchor:tool-call-brace-repair`)
+    if (toolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
+      const firstBrace = responseText.indexOf('{');
+      if (firstBrace >= 0) {
+        const repaired = this.appendMissingBraces(responseText.slice(firstBrace));
+        if (repaired !== responseText.slice(firstBrace)) {
+          const obj = this.safeParseJson(repaired, 'Strategy2c-brace-repair');
+          if (obj && obj.name && typeof obj.name === 'string') {
+            toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name: obj.name, arguments: AgentBridge.normalizeToolArguments(obj.arguments ?? obj.args ?? {}) });
+            this.log(`Extracted tool call via brace-repair: ${obj.name}`);
+          }
         }
       }
     }

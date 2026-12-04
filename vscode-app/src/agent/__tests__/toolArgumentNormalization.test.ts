@@ -142,4 +142,12 @@ describe('parseToolCallsFromText argument shapes', () => {
     expect(AgentBridge.normalizeToolName('list_directory\n')).toBe('list_directory');
     expect(AgentBridge.normalizeToolName('search_files')).toBe('search_files');
   });
+
+  it('AC14: truncated JSON (missing closing braces) is repaired and extracted', () => {
+    const text = '{"name":"smart_search","arguments":{"query":"collapsed card layout"';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('smart_search');
+    expect(calls[0].arguments).toEqual({ query: 'collapsed card layout' });
+  });
 });

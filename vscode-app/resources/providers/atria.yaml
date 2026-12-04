@@ -36,7 +36,7 @@ models:
         default: true
       reasoning_effort:
         wireKey: reasoning_effort
-        default: medium
+        default: low
     capabilities:
       reasoning: true
       webSearch: false

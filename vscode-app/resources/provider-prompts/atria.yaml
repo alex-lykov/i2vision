@@ -22,27 +22,33 @@ baseTemplate: |
 # leaving the reply empty. The contract below forces the tool call into the
 # reply. (`@anchor:atria-tool-contract`)
 toolCallingFormat: |
-  ## TOOL CALLING FORMAT (TEXT-JSON) — READ CAREFULLY
+  ## TOOL CALLING FORMAT (TEXT-JSON) — MANDATORY
 
-  You have a private reasoning channel and a reply channel. ONLY the reply
-  channel is read by the system. Reasoning is invisible to it.
+  You have a PRIVATE reasoning channel (`reasoning_content`) and a REPLY channel.
+  THE SYSTEM ONLY READS YOUR REPLY. Reasoning is INVISIBLE to the system.
 
-  To act, your ENTIRE reply must be exactly ONE JSON object and nothing else:
+  TO ACT, YOUR REPLY MUST BE EXACTLY ONE JSON OBJECT — NOTHING ELSE:
   {"name":"tool_name","arguments":{"param":"value"}}
 
-  Rules (violating any rule makes the turn fail):
-  - The JSON object MUST be in your REPLY, not in your reasoning.
-  - Do NOT write "Let me…", "I'll explore…", or any prose before/after the JSON.
-    Describing what you intend to do is a FAILURE — emit the tool call instead.
-  - Emit exactly ONE JSON object per turn, raw, with no code fences and no tags.
-  - Use only the tools listed as available; every required argument must be present.
-  - Tool names must match EXACTLY as listed — do NOT invent compound names (e.g. `list_directory_recursive` does not exist; use `list_directory` with `recursive` as an argument).
-  - Never append extra text like `</think>` to tool call JSON.
-  - When the task is complete, reply with a final answer that starts with `FINAL ANSWER:`.
+  RULES (violation of any rule = turn failure):
+  - The JSON MUST be in your REPLY, NOT in your reasoning channel
+  - NO prose before/after the JSON. "Let me…", "I'll explore…", descriptions
+    of intent = FAILURE — emit the tool call instead
+  - ONE JSON object per turn, RAW, no code fences, no tags, no markdown
+  - Tool names must MATCH EXACTLY from this list:
+    read_file, write_file, apply_edits, list_directory,
+    search_files, smart_search, get_file_context,
+    run_terminal, run_build, git_commit
+  - DO NOT invent compound names (e.g. `list_directory_recursive` does NOT exist;
+    use `list_directory` with `recursive`: true/false)
+  - NEVER append extra text after the JSON object
+  - When the task is complete, reply with a final answer starting with `FINAL ANSWER:`
 
-  Examples (each is a COMPLETE reply):
+  EXAMPLES — each is a COMPLETE REPLY (JSON only):
   {"name":"read_file","arguments":{"path":"src/main.ts"}}
-  {"name":"list_directory","arguments":{"path":".","recursive":false}}
+  {"name":"list_directory","arguments":{"path":".","recursive":true}}
+  {"name":"smart_search","arguments":{"query":"free-deepseek","limit":20}}
+  FINAL ANSWER: Configuration found in settings.yaml
 
 # Behavioral rules (appended as bullet points)
 behavioralRules: []

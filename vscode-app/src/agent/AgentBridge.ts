@@ -2530,6 +2530,17 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       } else {
         const response = await this.callLLM(messages, tools);
         responseText = response.content;
+        // Non-streaming reasoning model (Atria-Dawn with thinking on) returns the
+        // whole turn in `reasoning` and leaves `content` empty. Surface it so the
+        // user sees the model thinking and so the empty-response nudge can quote
+        // what it planned instead of acting. (`@anchor:non-stream-reasoning-only`)
+        const nonStreamReasoning = (response as any).reasoning || '';
+        if (nonStreamReasoning) {
+          iterationReasoning = nonStreamReasoning;
+          yield { type: 'reasoning', reasoning: nonStreamReasoning, timestamp: Date.now() };
+          yield { type: 'thinkingChunk', text: nonStreamReasoning, timestamp: Date.now() };
+          yield { type: 'thinkingComplete', timestamp: Date.now() };
+        }
         streamingToolCalls = response.toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: AgentBridge.normalizeToolArguments(tc.arguments) }));
         // Fallback: parse tool calls from text when provider returned no native tool_calls
         if (streamingToolCalls.length === 0 && responseText) {
@@ -2663,7 +2674,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         }
         
         // Force retry with strong nudge + progressive backoff delay
-        const emptyResponseNudge = `❌ ERROR: Your response was empty. The proxy failed to parse your output from ${providerLabel}.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.`;
+        const reasoningTrace = iterationReasoning?.trim();
+        const emptyResponseNudge = reasoningTrace
+          ? `❌ ERROR: Your REPLY was empty — the system only reads the reply channel.\n\nYou wrote in your REASONING:\n${reasoningTrace.substring(0, 500)}\n\nBUT YOU EMITTED NO TOOL CALL IN YOUR REPLY.\n\nCRITICAL: You MUST output exactly ONE JSON tool call object as your REPLY text:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT narrate in reasoning — ACT by emitting the JSON in your reply.`
+          : `❌ ERROR: Your response was empty. The proxy failed to parse your output from ${providerLabel}.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.`;
         
         messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
         this.log('Empty response nudge added - forcing retry');

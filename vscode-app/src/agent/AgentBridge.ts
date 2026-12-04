@@ -2662,6 +2662,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         
         messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
         this.log('Empty response nudge added - forcing retry');
+        // Surface the retry to the user: a reasoning model (Atria-Dawn) that
+        // returns empty content every turn otherwise looks like a silent hang
+        // until the 5th hard stop. (`@anchor:empty-response-visible`)
+        if (options.streaming) {
+          yield { type: 'thinking', message: `⚠️ Model returned empty content — retrying with the tool-call contract (${this._consecutiveEmptyResponses}/${AgentBridge.MAX_CONSECUTIVE_EMPTY_RESPONSES})`, timestamp: Date.now() };
+        }
         
         // Progressive backoff: wait longer after each consecutive empty response
         const backoffMs = Math.min(this._consecutiveEmptyResponses * 1000, 10000);

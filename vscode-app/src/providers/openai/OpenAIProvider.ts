@@ -47,6 +47,11 @@ export class OpenAIProvider implements LLMProvider {
   // the stream at the source lets the non-streaming fallback / nudge path run
   // promptly. Any received bytes (including SSE keep-alives) reset the timer.
   private readonly STREAM_IDLE_TIMEOUT_MS: number = 20000;
+  // Body-read ceiling for a NON-streaming call. The handshake timeout above only
+  // covers headers; a gateway that sends headers then stalls the body (Atria-Dawn
+  // non-streaming does this) would otherwise hang response.json() unbounded. This
+  // is a fallback ceiling, not a generation budget. (`@anchor:non-stream-body-timeout`)
+  private readonly NON_STREAM_BODY_TIMEOUT_MS: number = 30000;
   private readonly MAX_RETRY_ATTEMPTS: number = 3;
   private readonly BASE_RETRY_DELAY_MS: number = 1000;
   private readonly MAX_RETRY_DELAY_MS: number = 10000;
@@ -244,11 +249,13 @@ export class OpenAIProvider implements LLMProvider {
                 body: JSON.stringify(body),
                 signal: controller.signal,
               });
-            } finally {
+            } catch (e) {
               clearTimeout(timeout);
+              throw e;
             }
 
             if (!response.ok) {
+              clearTimeout(timeout);
               const errorText = await response.text().catch(() => '');
               const err: any = new Error(`OpenAI API error: ${response.status} ${response.statusText}${errorText ? ' - ' + errorText : ''}`);
               err.status = response.status;
@@ -256,14 +263,25 @@ export class OpenAIProvider implements LLMProvider {
             }
 
             if (!useStream) {
-              const json: any = await response.json();
-              const text = json.choices?.[0]?.message?.content || '';
-              const reasoning = json.choices?.[0]?.message?.reasoning_content || '';
-              const toolCalls = json.choices?.[0]?.message?.tool_calls;
-              return this.toResponse(text, model, reasoning, json.usage, request, toolCalls);
+              // Bound the body read: the handshake timeout is cleared only after
+              // the body is fully read, so a stalled body aborts within
+              // NON_STREAM_BODY_TIMEOUT_MS instead of hanging. (`@anchor:non-stream-body-timeout`)
+              const bodyTimer = setTimeout(() => controller.abort(), this.NON_STREAM_BODY_TIMEOUT_MS);
+              try {
+                const json: any = await response.json();
+                const text = json.choices?.[0]?.message?.content || '';
+                const reasoning = json.choices?.[0]?.message?.reasoning_content || '';
+                const toolCalls = json.choices?.[0]?.message?.tool_calls;
+                return this.toResponse(text, model, reasoning, json.usage, request, toolCalls);
+              } finally {
+                clearTimeout(bodyTimer);
+                clearTimeout(timeout);
+              }
             }
 
-            // Streaming – return async generator.
+            // Streaming – return async generator. Clear the handshake timeout;
+            // streamResponse() enforces its own per-read idle guard.
+            clearTimeout(timeout);
             return this.streamResponse(response, model, request);
           },
           'OpenAI',
@@ -272,7 +290,10 @@ export class OpenAIProvider implements LLMProvider {
       } catch (error: any) {
         lastError = error;
         const status = error?.status;
-        const isTransient = status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || !status;
+        // An abort is our own timeout (handshake or non-stream body), not a
+        // transient 5xx — retrying it just stacks more 30s waits. Fail fast.
+        const isAbort = error?.name === 'AbortError' || /aborted/i.test(error?.message || '');
+        const isTransient = !isAbort && (status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || !status);
         if (!isTransient || attempt === this.MAX_RETRY_ATTEMPTS) {
           throw error;
         }

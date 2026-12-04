@@ -2333,10 +2333,19 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               textBuffer = [responseText];
               responseIsReasoningOnly = true;
               gotAnything = true;
+            } else if (reasoningIsNarration) {
+              // Narration-of-intent ("Let me look deeper…"). A non-streaming retry
+              // returns the SAME empty content for a reasoning model (Atria-Dawn
+              // puts the whole turn in reasoning_content), so it is a ~20s detour
+              // that ends in the empty-response nudge anyway. Skip it: leave
+              // responseText empty so the nudge (which carries the JSON tool-call
+              // contract) fires on the next iteration. (`@anchor:narration-skip-nonstream`)
+              this.log('[AgentBridge] Reasoning-only narration – skipping non‑streaming retry, nudging for a tool call');
+              responseText = '';
+              textBuffer = [''];
+              gotAnything = true; // narration was streamed; not an empty transport
             } else {
-              this.log(reasoningIsNarration
-                ? '[AgentBridge] Reasoning-only stream was narration-of-intent – retrying non‑streaming for a real answer/tool call'
-                : '[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
+              this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
               const plainResponse = await this.callLLM(messages, tools);
               const plain = plainResponse as LLMResponse;
               const plainContent = (plain.content || '').trim();

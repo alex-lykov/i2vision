@@ -50,6 +50,14 @@ retry:
     base: 1000
     max: 10000
 
+transport:
+  # Non-streaming by default: Atria-Dawn (GLM-5.2) puts follow-up turns in the
+  # private reasoning_content channel and leaves content empty, so SSE streaming
+  # yields narration-only turns. The non-streaming path returns the full message
+  # (content + tool_calls) in one shot. Toggle `providers.atria.model.stream` in
+  # Settings → Providers to re-enable SSE. (`@anchor:atria-non-stream-default`)
+  streaming: false
+
 stream:
   reader: sse-keepalive
   errorEvent: error

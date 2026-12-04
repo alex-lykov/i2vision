@@ -313,7 +313,7 @@ export class ProviderFactory {
           // provider-wide switches) — see `CLI.createProviderFromConfig`.
           //
           {
-            stream: model.options?.stream as boolean | undefined,
+            stream: (model as any).stream ?? model.options?.stream as boolean | undefined,
             thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
             maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
             searchEnabled: model.options?.searchEnabled as boolean | undefined,
@@ -364,7 +364,7 @@ export class ProviderFactory {
           fdErrorHandler,
           this.outputChannel,
           {
-            stream: model.options?.stream as boolean | undefined,
+            stream: (model as any).stream ?? model.options?.stream as boolean | undefined,
             thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
             maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
             searchEnabled: model.options?.searchEnabled as boolean | undefined,

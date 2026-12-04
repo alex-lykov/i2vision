@@ -27,20 +27,30 @@ baseTemplate: |
 # Text-JSON contract: the extension parses tool calls from message text
 # (AgentBridge.parseToolCallsFromText) for OpenAI-compatible gateways that do
 # not return a native `tool_calls` field.
+#
+# Atria-Dawn (GLM-5.2) is a reasoning model: it thinks in a PRIVATE
+# `reasoning_content` channel and only its REPLY TEXT is read by the system.
+# The failure mode is narrating intent ("Let me explore…") in reasoning and
+# leaving the reply empty. The contract below forces the tool call into the
+# reply. (`@anchor:atria-tool-contract`)
 toolCallingFormat: |
-  ## TOOL CALLING FORMAT (TEXT-JSON)
+  ## TOOL CALLING FORMAT (TEXT-JSON) — READ CAREFULLY
 
-  Call tools by emitting a single JSON object in your reply text:
+  You have a private reasoning channel and a reply channel. ONLY the reply
+  channel is read by the system. Reasoning is invisible to it.
+
+  To act, your ENTIRE reply must be exactly ONE JSON object and nothing else:
   {"name":"tool_name","arguments":{"param":"value"}}
 
-  Rules:
-  - Use only tools that are currently available
-  - When action is required, emit exactly ONE JSON tool call object and nothing else
-  - No code fences, no XML/DSML tags, no "Calling:" prose — the raw JSON object only
-  - Every required argument MUST be present and non-empty
-  - When the task is complete, reply with a final answer that starts with `FINAL ANSWER:`
+  Rules (violating any rule makes the turn fail):
+  - The JSON object MUST be in your REPLY, not in your reasoning.
+  - Do NOT write "Let me…", "I'll explore…", or any prose before/after the JSON.
+    Describing what you intend to do is a FAILURE — emit the tool call instead.
+  - Emit exactly ONE JSON object per turn, raw, with no code fences and no tags.
+  - Use only the tools listed as available; every required argument must be present.
+  - When the task is complete, reply with a final answer that starts with `FINAL ANSWER:`.
 
-  Examples:
+  Examples (each is a COMPLETE reply):
   {"name":"read_file","arguments":{"path":"src/main.ts"}}
   {"name":"list_directory","arguments":{"path":".","recursive":false}}
 

@@ -4503,6 +4503,17 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     return depth > 0 ? text + '}'.repeat(depth) : text;
   }
 
+  /**
+   * Insert a `null` value for an object key that has none. Atria-Dawn emits
+   * `"recursive":}` (the boolean value is dropped), which is invalid JSON.
+   * The `(?=[},])` lookahead only fills a key immediately followed by a
+   * close brace or separator, so real values are untouched.
+   * (`@anchor:repair-missing-values`)
+   */
+  private repairMissingValues(text: string): string {
+    return text.replace(/("(?:[^"\\]|\\.)*")\s*:\s*(?=[},])/g, '$1:null');
+  }
+
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
     // Strategy 0: DSML invokes BEFORE sanitization. stripDSMLTokens() below
     // erases the opening tag including its name attribute, so tool identity
@@ -4644,7 +4655,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     if (toolCalls.length === 0 && responseText.includes('"name"') && responseText.includes('"arguments"')) {
       const firstBrace = responseText.indexOf('{');
       if (firstBrace >= 0) {
-        const repaired = this.appendMissingBraces(responseText.slice(firstBrace));
+        const repaired = this.repairMissingValues(this.appendMissingBraces(responseText.slice(firstBrace)));
         if (repaired !== responseText.slice(firstBrace)) {
           const obj = this.safeParseJson(repaired, 'Strategy2c-brace-repair');
           if (obj && obj.name && typeof obj.name === 'string') {
@@ -4819,7 +4830,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           if (jsonStr.includes('"name"') && jsonStr.includes('"arguments"')) {
             try {
               const normalised = this.normaliseWindowsPaths(jsonStr);
-              const obj = this.safeParseJson(normalised, 'bare-stream');
+              const obj = this.safeParseJson(this.repairMissingValues(normalised), 'bare-stream');
               if (obj && obj.name && typeof obj.name === 'string') {
                 toolCalls.push({ id: `call_stream_${toolCalls.length}`, name: obj.name, arguments: AgentBridge.normalizeToolArguments(obj.arguments ?? obj.args ?? {}) });
                 lastEnd = k + 1;

@@ -150,4 +150,12 @@ describe('parseToolCallsFromText argument shapes', () => {
     expect(calls[0].name).toBe('smart_search');
     expect(calls[0].arguments).toEqual({ query: 'collapsed card layout' });
   });
+
+  it('AC15: a key with a missing value ("recursive":}) is repaired to null', () => {
+    const text = '{"name":"list_directory","arguments":{"path":".","recursive":}}';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('list_directory');
+    expect(calls[0].arguments).toEqual({ path: '.', recursive: null });
+  });
 });

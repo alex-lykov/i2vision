@@ -15,7 +15,7 @@
 import type { ProviderRule } from '../agent/settings/model/ProviderRule';
 import type { ProviderProfile } from './ProviderProfile';
 import { getProviderProfile } from './ProviderProfile';
-import { ProviderPromptConfigLoader, type ProviderPromptFileConfig, type GenericConstraint, GENERIC_CONSTRAINTS } from './ProviderPromptConfigLoader';
+import { ProviderPromptConfigLoader, type ProviderPromptFileConfig, type GenericConstraint, GENERIC_CONSTRAINTS, GENERIC_BASE_TEMPLATE, GENERIC_BEHAVIORAL_RULES } from './ProviderPromptConfigLoader';
 
 export interface ProviderPromptBuilderOptions {
   /** Provider ID (e.g., "ollama", "deepseek", "3dllm") */
@@ -66,8 +66,10 @@ export class ProviderPromptBuilder {
       }
     }
 
-    // Start with base template
-    let prompt = config.baseTemplate;
+    // Start with base template: use the shared VSLFC universal-rules template for
+    // providers whose file duplicates it, otherwise fall back to the file's own.
+    // (`@anchor:generic-base-template`)
+    let prompt = ProviderPromptBuilder.effectiveBaseTemplate(config);
 
     // Interpolate template variables
     for (const [key, value] of Object.entries(templateVariables)) {
@@ -85,11 +87,13 @@ export class ProviderPromptBuilder {
       prompt += '\n\n' + config.toolCallingFormat;
     }
 
-    // Append behavioral rules
-    if (config.behavioralRules.length > 0 || customRules.length > 0) {
+    // Append behavioral rules: generic baseline merged with provider entries
+    // (dedup by exact text; provider-only rules are appended).
+    const mergedBehavioralRules = ProviderPromptBuilder.mergeBehavioralRules(config.behavioralRules);
+    if (mergedBehavioralRules.length > 0 || customRules.length > 0) {
       prompt += '\n\n## BEHAVIORAL RULES\n';
       
-      for (const rule of config.behavioralRules) {
+      for (const rule of mergedBehavioralRules) {
         prompt += `- ${rule}\n`;
       }
       for (const rule of customRules) {
@@ -182,6 +186,42 @@ export class ProviderPromptBuilder {
       .replace(/^(maximum \d+ |no |the |a |an )/, '')
       .trim()
       .split(/\s+/)[0];
+  }
+
+  /**
+   * Use the shared VSLFC base template for providers whose file duplicates the
+   * universal-rules block (marker `## UNIVERSAL RULES (STRICT - NEVER IGNORE)`) or
+   * only carries the standard VSLFC preamble (no `## ` sections). Providers with a
+   * fully custom template (e.g. 3d-llm, inception) keep theirs.
+   * (`@anchor:generic-base-template`)
+   */
+  static effectiveBaseTemplate(config: ProviderPromptFileConfig): string {
+    const t = (config && typeof config.baseTemplate === 'string') ? config.baseTemplate.trim() : '';
+    if (!t) return GENERIC_BASE_TEMPLATE;
+    if (t.includes('## UNIVERSAL RULES (STRICT - NEVER IGNORE)')) return GENERIC_BASE_TEMPLATE;
+    // Only the standard VSLFC preamble (no other `## ` sections) → inject generic
+    if (!t.includes('## ')) return GENERIC_BASE_TEMPLATE;
+    return t; // custom template (3d-llm, inception, …)
+  }
+
+  /**
+   * Merge generic behavioral rules with provider entries.
+   * Dedup by exact text; provider-only rules are appended (generic first).
+   */
+  static mergeBehavioralRules(providerRules: string[]): string[] {
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const rule of GENERIC_BEHAVIORAL_RULES) {
+      merged.push(rule);
+      seen.add(rule);
+    }
+    for (const rule of Array.isArray(providerRules) ? providerRules : []) {
+      if (!seen.has(rule)) {
+        merged.push(rule);
+        seen.add(rule);
+      }
+    }
+    return merged;
   }
 
   /**

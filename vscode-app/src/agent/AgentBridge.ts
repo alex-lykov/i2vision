@@ -1120,6 +1120,9 @@ export class AgentBridge {
     s = s.replace(/<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C[^>]*>/gi, '');
     s = s.replace(/<\uFF5C\uFF5CDSML\uFF5C\uFF5C[^>]*>/gi, '');
     s = s.replace(/\uFF5C\uFF5CDSML\uFF5C\uFF5C/gi, '');
+    // Strip Claude-style <tool_call> tags so raw tag filler never reaches the
+    // webview while a text-channel tool call is being buffered. (`@anchor:tag-tool-call`)
+    s = s.replace(/<\/?\s*tool_call\s*>?/gi, '');
     // Collapse leftover whitespace-only filler.
     if (s.trim().length === 0) return '';
     return s;
@@ -2068,7 +2071,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 // card. `"arguments"` may arrive in a later chunk, so trigger on
                 // `{"name"` alone and let brace-balancing find complete objects.
                 const looksLikeToolJsonStart = /{\s*"name"\s*:/i.test(streamBuffer);
-                const hasToolJsonPatterns = looksLikeToolJsonStart || streamBuffer.includes('"arguments"');
+                // Claude-style <tool_call> wrapper (Atria-Dawn) — the JSON may be
+                // a bare name/arguments object OR a `toolname{...}` prefix form.
+                const looksLikeTaggedCall = /<\s*tool_call\b/i.test(streamBuffer);
+                const hasToolJsonPatterns = looksLikeToolJsonStart || looksLikeTaggedCall || streamBuffer.includes('"arguments"');
                 if (!skipTextFormatDetection && hasToolJsonPatterns) {
                   const bare = this.extractBareToolCallsFromStreamBuffer(streamBuffer);
                   if (bare) {
@@ -2084,6 +2090,26 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                     }
                     streamBuffer = bare.remaining;
                     textAlreadyStreamed = true;
+                  } else if (looksLikeTaggedCall && /\{[\s\S]*\}/.test(streamBuffer)) {
+                    // Tagged call whose payload is a prefix form (no "name"):
+                    // the bare extractor needs "name", so run the full text
+                    // parser (tag-strip + brace + prefix) on the buffer.
+                    const parsed = this.parseToolCallsFromText(streamBuffer, iteration);
+                    if (parsed.length > 0) {
+                      toolCallDetected = true;
+                      for (const tc of parsed) {
+                        streamingToolCalls.push(tc);
+                        startedToolCallIds.add(tc.id);
+                        yield { type: 'tool_call_started', toolName: tc.name, args: tc.arguments, timestamp: Date.now() } as AgentChunk;
+                      }
+                      streamBuffer = '';
+                      textAlreadyStreamed = true;
+                    } else if (streamBuffer.length > 500) {
+                      const clean = this._stripDsml(streamBuffer.trim());
+                      if (clean && !this._dsmlSuppress) yield { type: 'text', text: clean, timestamp: Date.now() };
+                      streamBuffer = '';
+                      textAlreadyStreamed = true;
+                    }
                   } else if (streamBuffer.length > 500) {
                     // Safety valve: tool-JSON start present but no complete
                     // object after 500 chars — likely natural language discussing
@@ -4150,6 +4176,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     out = out.replace(/<[|｜]{1,2}DSML[|｜]{1,2}[^>]*>/gi, '');
     out = out.replace(/<\/?DSML\b[^>]*>/gi, '');
     out = out.replace(/<\/?(?:invoke|parameter|calls|Tool)\b[^>]*>/gi, '');
+    // Claude-style <tool_call> tags are not DSML, but they wrap the same
+    // text-channel JSON. Strip the tags so the brace/prefix extractors see the
+    // bare payload (the tag itself carries no tool identity here). (`@anchor:tag-tool-call`)
+    out = out.replace(/<\/?\s*tool_call\s*>?/gi, '');
     return out;
   }
 
@@ -4173,6 +4203,54 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       this.log('[TOOL-CALL-REPAIR] name:brace shape normalised to name+arguments');
     }
     return repaired;
+  }
+
+  /**
+   * A6: Normalise Windows backslash paths inside JSON string values to
+   * forward slashes. Models sometimes emit paths like
+   *   {"path":"d:\\proj\\file.ts"}  or  {"path":"d:\proj\file.ts"}
+   * The latter has invalid JSON escapes (\p, \A, \i) and fails JSON.parse.
+   * This runs before the brace-balancer extracts tool-call JSON blocks.
+   */
+  private normaliseWindowsPaths(text: string): string {
+    if (!text || text.indexOf('\\') === -1) return text;
+    const BS = String.fromCharCode(92);
+    const validEscapes = '"' + BS + '/bfnrtu';
+    let out = '';
+    let inStr = false;
+    let i = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (!inStr) {
+        if (ch === '"') inStr = true;
+        out += ch;
+        i++;
+        continue;
+      }
+      // Inside a JSON string literal
+      if (ch === BS) {
+        const next = text[i + 1] || '';
+        if (validEscapes.includes(next)) {
+          out += ch + next;
+          i += 2;
+        } else {
+          // Lone backslash (e.g. \U, \p, \A) is not a valid JSON escape —
+          // double it so the string becomes parseable.
+          out += BS + BS;
+          i++;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inStr = false;
+        out += ch;
+        i++;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return out;
   }
 
   private safeParseJson(raw: string, tag: string): any {
@@ -4344,7 +4422,44 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       snapshot: 'list_snapshots',
       kill: 'kill_terminal',
     };
-    return ALIASES[name] ?? name;
+    // Recover the real tool token from a mangled name that swallowed JSON,
+    // quotes or newlines (observed: `read_file"path":"x"}`). The leading
+    // identifier is the tool; the trailing junk is the argument object, which
+    // the prefix extractor recovers. (`@anchor:tool-name-sanitize`)
+    let n = (name ?? '').trim();
+    const lead = n.match(/^[a-zA-Z_][a-zA-Z0-9_]*/);
+    if (lead && lead[0] !== n) {
+      n = lead[0];
+    }
+    return ALIASES[n] ?? n;
+  }
+
+  /**
+   * Return the balanced `{...}` substring starting at `openIdx` (which must be
+   * '{'), honouring JSON string/escape state, or undefined when unbalanced.
+   * (`@anchor:balanced-braces`)
+   */
+  private sliceBalancedBraces(text: string, openIdx: number): string | undefined {
+    if (openIdx < 0 || openIdx >= text.length || text[openIdx] !== '{') return undefined;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let k = openIdx; k < text.length; k++) {
+      const ch = text[k];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return text.slice(openIdx, k + 1);
+      }
+    }
+    return undefined;
   }
 
   private parseToolCallsFromText(responseText: string, iteration: number): LLMToolCall[] {
@@ -4360,6 +4475,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     responseText = this.stripDSMLTokens(responseText);
     // T5-repair: normalise malformed {"name":"X":{...}} shape so brace-balancer can extract it.
     responseText = this.repairNameColonBraceShape(responseText);
+    // A6: normalise Windows paths in JSON string values to forward slashes.
+    // Some models emit paths like C:\Users\... which have invalid JSON escapes
+    // (\U, \A, etc.). This normalises them so safeParseJson can succeed.
+    responseText = this.normaliseWindowsPaths(responseText);
     const toolCalls: LLMToolCall[] = [];
 
     // Strategy 1: tool_call: JSON format
@@ -4448,6 +4567,30 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
               start = -1;
             }
           }
+        }
+      }
+    }
+
+    // Strategy 2b: tool-call-prefix — `toolname{...}` with NO "name"/"arguments"
+    // wrapper. The model (Atria-Dawn) writes the tool name then the argument
+    // object directly, e.g. `read_file{"path":"src/main.ts"}`. The brace-balancer
+    // above skips these (it requires "name" and "arguments"), so recover them
+    // here. Runs only when nothing else matched, and ignores JSON that is a
+    // real name/arguments payload (handled above) to avoid double calls.
+    // (`@anchor:tool-call-prefix`)
+    if (toolCalls.length === 0) {
+      const prefixRe = /([a-zA-Z_][a-zA-Z0-9_]*)\s*(\{)/g;
+      let pm: RegExpExecArray | null;
+      while ((pm = prefixRe.exec(responseText)) !== null) {
+        const name = pm[1];
+        const braceStart = pm.index + pm[0].length - 1;
+        const jsonStr = this.sliceBalancedBraces(responseText, braceStart);
+        if (!jsonStr) continue;
+        if (jsonStr.includes('"name"') && jsonStr.includes('"arguments"')) continue;
+        const args = this.safeParseJson(jsonStr, 'Strategy2b-prefix');
+        if (args && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length > 0) {
+          toolCalls.push({ id: `call_${iteration}_${toolCalls.length}`, name, arguments: AgentBridge.normalizeToolArguments(args) });
+          this.log(`Extracted tool call via prefix: ${name}(${Object.keys(args).join(',')})`);
         }
       }
     }
@@ -4615,7 +4758,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           const jsonStr = buffer.slice(start, k + 1);
           if (jsonStr.includes('"name"') && jsonStr.includes('"arguments"')) {
             try {
-              const obj = this.safeParseJson(jsonStr, 'bare-stream');
+              const normalised = this.normaliseWindowsPaths(jsonStr);
+              const obj = this.safeParseJson(normalised, 'bare-stream');
               if (obj && obj.name && typeof obj.name === 'string') {
                 toolCalls.push({ id: `call_stream_${toolCalls.length}`, name: obj.name, arguments: AgentBridge.normalizeToolArguments(obj.arguments ?? obj.args ?? {}) });
                 lastEnd = k + 1;

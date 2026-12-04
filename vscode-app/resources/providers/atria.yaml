@@ -33,10 +33,10 @@ models:
     options:
       thinking:
         wireKey: thinking_enabled
-        default: false
+        default: true
       reasoning_effort:
         wireKey: reasoning_effort
-        default: max
+        default: medium
     capabilities:
       reasoning: true
       webSearch: false

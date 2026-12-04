@@ -112,4 +112,34 @@ describe('parseToolCallsFromText argument shapes', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].arguments).toEqual({ path: 'src/main.ts', limit: 20 });
   });
+
+  it('AC10: <tool_call> tag wrapping a name/arguments object is extracted', () => {
+    const text = '<tool_call>{"name":"read_file","arguments":{"path":"src/main.ts"}}</tool_call>';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('read_file');
+    expect(calls[0].arguments).toEqual({ path: 'src/main.ts' });
+  });
+
+  it('AC11: unclosed <tool_call> tag with a toolname{...} prefix is recovered', () => {
+    const text = '<tool_call>read_file{"path":"vscode-app/package.json"}';
+    const calls = parse(text);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('read_file');
+    expect(calls[0].arguments).toEqual({ path: 'vscode-app/package.json' });
+  });
+
+  it('AC12: bare toolname{...} prefix (no tag) is extracted', () => {
+    const calls = parse('list_directory{"path":"vscode-app","recursive":false}');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe('list_directory');
+    expect(calls[0].arguments).toEqual({ path: 'vscode-app', recursive: false });
+  });
+
+  it('AC13: a mangled name that swallowed JSON is sanitised to the tool token', () => {
+    expect(AgentBridge.normalizeToolName('read_file"path":"vscode-app/package.json"}'))
+      .toBe('read_file');
+    expect(AgentBridge.normalizeToolName('list_directory\n')).toBe('list_directory');
+    expect(AgentBridge.normalizeToolName('search_files')).toBe('search_files');
+  });
 });

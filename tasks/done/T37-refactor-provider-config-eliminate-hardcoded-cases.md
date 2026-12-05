@@ -11,7 +11,7 @@ docs:
 tags:
   - "@task:T37"
 created: 2026-12-05
-commits: []
+commits: ["e202b85"]
 ---
 
 ## Goal
@@ -62,3 +62,10 @@ See `tasks/README.md#definition-of-done`.
 - [x] moved to `tasks/done/`
 - [x] journal.md updated
 - [x] progress.md updated
+
+## Acceptance criteria
+
+- [x] No hardcoded per-provider API-key / base-URL `if (providerType === '...')` branches remain in `cliIntegration.ts` `callHTTPProvider()` / `isAvailable()` / `createProviderForProvider()`.
+- [x] API key and base URL resolve from `providers.<id>.authentication.apiKey` / `providers.<id>.url.baseUrl` in `.vscode/i2-vision-settings.json`, with env-var fallback.
+- [x] A missing API key fails fast with a clear error instead of sending `Authorization: Bearer undefined`.
+- [x] `tsc --noEmit` passes; `tasks/done/` contains the closed task file.

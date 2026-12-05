@@ -223,6 +223,8 @@ selects a wire alias from the same toggles.
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
 | `atria` (OpenAI-compatible) | `Atria-Dawn` | `https://discovery-api.intern-ai.org.cn/v1` (or settings) | `ATRIA_API_KEY` / settings |
 
+> Provider definition schema (`resources/providers/_schema.json`): `openAi: boolean` (optional, default `false`) marks a provider that shares the OpenAI wire protocol — bearer auth + `/chat/completions` transport + thinking-as-object normalization. Atria sets `openAi: true` so shared OpenAI-compatible logic is reused instead of hardcoded `providerType === 'atria'` branches.
+
 Every picker — the Settings provider list and the agent tab's Provider
 selector — is generated from one inventory (`PROVIDER_PROFILES`), so a provider
 that is configured in an agent YAML is always selectable, and agents are

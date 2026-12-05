@@ -31,6 +31,14 @@ export interface ProviderDefinition {
   sanitize: SanitizeConfig;
   quirks?: QuirksConfig;
   /**
+   * True when the provider speaks the OpenAI wire protocol (OpenAI-compatible
+   * endpoints, bearer auth, chat/completions tool-call shapes). Providers
+   * with their own transport (atria) opt in via `openAi: true` in the YAML so
+   * shared OpenAI-compatible logic (auth, thinking normalization) is reused
+   * instead of hardcoded provider-type branches.
+   */
+  openAi?: boolean;
+  /**
    * Structured UI-facing capability descriptor. Migrates
    * `provider-capabilities/<id>.yaml` into the single provider file so the
    * agent tab and settings validation read one source. (`@anchor:provider-capability-overlay`)
@@ -159,6 +167,8 @@ export interface RuntimeProviderConfig {
   tooling: ToolingConfig;
   sanitize: SanitizeConfig;
   quirks: QuirksConfig;
+  /** Mirrors `ProviderDefinition.openAi` — true for providers that share OpenAI wire protocol. */
+  openAi?: boolean;
 }
 
 /**

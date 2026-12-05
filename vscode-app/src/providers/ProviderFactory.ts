@@ -38,7 +38,7 @@ export class ProviderFactory {
   }
 
   /** Lazily resolve and initialize the ProviderRegistry using VS Code context. */
-  private getProviderRegistry(): ProviderRegistry | null {
+  getProviderRegistry(): ProviderRegistry | null {
     if (this.providerRegistry !== null) return this.providerRegistry;
     try {
       const ext = vscode.extensions.getExtension('i2vision');
@@ -287,16 +287,11 @@ export class ProviderFactory {
         return provider;
       }
 
-      case 'openai': {
-        const registry = this.getProviderRegistry();
-        const config = registry?.get('openai');
-        return this.createOpenAICompatibleProvider(model, 'openai', config);
-      }
-
+      case 'openai':
       case 'atria': {
         const registry = this.getProviderRegistry();
-        const config = registry?.get('atria');
-        return this.createOpenAICompatibleProvider(model, 'atria', config);
+        const config = registry?.get(providerId);
+        return this.createOpenAICompatibleProvider(model, providerId, config);
       }
 
       default:
@@ -324,9 +319,7 @@ export class ProviderFactory {
       this.resolveBaseUrlSetting(model, providerId) ||
       this.resolveProviderSetting<string>(model, providerId, 'url', 'baseUrl') ||
       getProviderProfile(providerId).baseUrl ||
-      (providerId === 'atria'
-        ? 'https://discovery-api.intern-ai.org.cn/v1'
-        : 'https://api.openai.com');
+      'https://api.openai.com';
 
     // Resolve apiKey: settings > env var
     const apiKey =
@@ -364,7 +357,7 @@ export class ProviderFactory {
         maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
         searchEnabled: model.options?.searchEnabled as boolean | undefined,
         reasoningEffort: model.options?.reasoningEffort as string | undefined,
-        vision: providerId === 'atria' ? false : (visionEnabled ?? providerProfile.capabilities?.vision?.supported ?? false),
+        vision: visionEnabled ?? providerProfile.capabilities?.vision?.supported ?? false,
       },
     );
     provider.validateConfiguration();

@@ -173,6 +173,7 @@ export class ProviderRegistry {
       tooling: merged.tooling,
       sanitize: merged.sanitize,
       quirks: merged.quirks || {},
+      openAi: merged.openAi,
     };
   }
 

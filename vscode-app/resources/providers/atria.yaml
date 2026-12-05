@@ -1,6 +1,7 @@
 id: atria
 label: Atria
 kind: openai-compatible
+openAi: true
 
 baseUrl: https://discovery-api.intern-ai.org.cn/v1
 

@@ -2,16 +2,16 @@
 id: T38
 title: "Decouple atria into a fully separate provider"
 type: feat
-status: pending
+status: done
 priority: P2
-progress: 0
+progress: 100
 docs:
   - README.md#tool-calling
   - changelog.md#unreleased
 tags:
   - "@task:T38"
 created: 2026-12-05
-commits: []
+commits: ["f557c55", "6cc3601"]
 ---
 
 ## Goal

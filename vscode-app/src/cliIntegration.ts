@@ -600,9 +600,17 @@ export class CLI {
     // Forward the resolved key into the shim under the provider's own config
     // field so the HTTP shim can build the auth header generically instead of
     // branching on provider type. (`@anchor:provider-api-key-resolution`)
+    // Resolve the openAi compatibility flag from the provider registry so
+    // shared OpenAI wire-protocol logic (auth, thinking normalization) is
+    // reused without hardcoded provider-type branches.
+    // (`@anchor:openai-compatibility-flag`)
     const httpConfig: any = { ...config, requestedProvider: providerType };
     const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
     if (apiKeyField) httpConfig[apiKeyField] = apiKey;
+    try {
+      const registryConfig = this.providerFactory.getProviderRegistry()?.get(providerType);
+      if (registryConfig?.openAi) httpConfig.openAi = true;
+    } catch { /* registry unavailable — openAi flag omitted */ }
     return this.createHTTPProvider(providerType, baseUrl, httpConfig, modelId);
   }
 
@@ -978,10 +986,10 @@ export class CLI {
     // *_enabled flags onto those booleans so both spellings agree.
     if (body.thinking === undefined && body.thinking_enabled !== undefined) body.thinking = body.thinking_enabled;
     if (body.search === undefined && body.search_enabled !== undefined) body.search = body.search_enabled;
-    // Atria (and DeepSeek-style gateways) expect thinking as an object { type: 'enabled'|'disabled' },
-    // not a bare boolean. Normalize so the gateway doesn't reject `thinking` without `type`.
-    // Mirrors DeepSeekProvider body.thinking = { type: selection.thinking ? 'enabled' : 'disabled' }.
-    if (providerType === 'atria' && body.thinking !== undefined && typeof body.thinking !== 'object') {
+    // Providers that share the OpenAI wire protocol (e.g. atria) expect
+    // thinking as an object { type: 'enabled'|'disabled' }, not a bare boolean.
+    // Gated on `config.openAi` so no provider-type branch is needed. (`@anchor:thinking-object-normalization`)
+    if (config.openAi && body.thinking !== undefined && typeof body.thinking !== 'object') {
       body.thinking = { type: body.thinking ? 'enabled' : 'disabled' };
     }
     if (request.user) body.user = request.user;

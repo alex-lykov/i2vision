@@ -596,55 +596,30 @@ export class CLI {
       }
 
       return {
-        ollamaUrl: vsixConfig.get<string>('ollamaUrl') || 'http://localhost:11434',
-        ollamaModel: vsixConfig.get<string>('ollamaModel') || 'llama3.2:3b',
+        ollamaUrl: providers.ollama?.url?.baseUrl || 'http://localhost:11434',
         
-        deepSeekApiKey:
-          providers.deepseek?.authentication?.apiKey ||
-          vsixConfig.get<string>('deepseek.apiKey') ||
-          process.env['DEEPSEEK_API_KEY'],
-        deepSeekUrl:
-          vsixConfig.get<string>('provider.deepseek.baseUrl') ||
-          vsixConfig.get<string>('deepseek.url') ||
-          providers.deepseek?.url?.baseUrl ||
-          'https://api.deepseek.com',
+        deepSeekApiKey: providers.deepseek?.authentication?.apiKey ?? process.env['DEEPSEEK_API_KEY'],
+        deepSeekUrl: providers.deepseek?.url?.baseUrl || 'https://api.deepseek.com',
         
-        mistralApiKey:
-          providers.mistral?.authentication?.apiKey ||
-          vsixConfig.get<string>('mistral.apiKey') ||
-          process.env['MISTRAL_API_KEY'],
-        mistralUrl: vsixConfig.get<string>('mistral.url') || providers.mistral?.url?.baseUrl || 'https://api.mistral.ai',
+        mistralApiKey: providers.mistral?.authentication?.apiKey ?? process.env['MISTRAL_API_KEY'],
+        mistralUrl: providers.mistral?.url?.baseUrl || 'https://api.mistral.ai',
         
         threeDLlmUrl: vsixConfig.get<string>('3dLlmUrl') || 'http://localhost:9655',
-        threeDLlmModel: vsixConfig.get<string>('3dLlmModel') || 'deepseek-v4-pro',
+        threeDLlmModel: providers['3dllm']?.model?.model || 'deepseek-v4-pro',
 
-        // Open providers are reached by id; the per-model profile (if any)
-        // overrides this endpoint in `createProviderFromConfig()`.
-        openAiUrl: vsixConfig.get<string>('openai.url') || providers.openai?.url?.baseUrl || 'https://api.openai.com',
-        openAiApiKey:
-          providers.openai?.authentication?.apiKey ||
-          vsixConfig.get<string>('openai.apiKey') ||
-          process.env['OPENAI_API_KEY'],
-        inceptionUrl: vsixConfig.get<string>('inception.url') || providers.inception?.url?.baseUrl || 'http://localhost:9655',
+        openAiUrl: providers.openai?.url?.baseUrl || 'https://api.openai.com',
+        openAiApiKey: providers.openai?.authentication?.apiKey ?? process.env['OPENAI_API_KEY'],
+        inceptionUrl: providers.inception?.url?.baseUrl || 'http://localhost:9655',
 
         // Atria has its own gateway endpoint and API key settings.
-        // Prefer the agent settings file (already configured by user), then VS Code settings, then env var.
-        atriaUrl:
-          providers.atria?.url?.baseUrl ||
-          vsixConfig.get<string>('atria.url') ||
-          'https://discovery-api.intern-ai.org.cn/v1',
-        atriaApiKey:
-          providers.atria?.authentication?.apiKey ??
-          vsixConfig.get<string>('atria.apiKey') ??
-          process.env['ATRIA_API_KEY'],
+        // Prefer the agent settings file (already configured by user), then env var.
+        atriaUrl: providers.atria?.url?.baseUrl || 'https://discovery-api.intern-ai.org.cn/v1',
+        atriaApiKey: providers.atria?.authentication?.apiKey ?? process.env['ATRIA_API_KEY'],
 
         // FreeDeepSeek shares the proxy endpoint but always uses the single
         // real model id; thinking/search are request options.
-        freeDeepseekUrl:
-          vsixConfig.get<string>('freeDeepseek.url') ||
-          vsixConfig.get<string>('proxy.baseUrl') ||
+        freeDeepseekUrl: providers['free-deepseek']?.url?.baseUrl ||
           vsixConfig.get<string>('3dLlmUrl') ||
-          providers['free-deepseek']?.url?.baseUrl ||
           'http://localhost:9655'
       };
     } catch (error: any) {

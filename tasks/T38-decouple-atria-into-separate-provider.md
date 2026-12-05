@@ -35,6 +35,7 @@ Refactor the `atria` provider into a fully standalone provider implementation, d
 ### [2026-12-05] — Started
 - created task file
 - planned: add `openAi` flag to provider structure, set `openAi: true` for atria, replace all hardcoded `atria` branches with `config.openAi` checks, remove legacy fallback chains
+- Discovery (2026-12-05): https://github.com/atria-asi/Atria-Dawn shows Atria Dawn is OpenAI-compatible (Kimi/Code/Codex configs set `type = "openai"`), endpoint `https://discovery-api.intern-ai.org.cn/v1`, model `Atria-Dawn`; community client configs list `capabilities = ["tool_use", "thinking"]` and note that `"thinking"` is what turns reasoning on. This confirms atria should opt into the OpenAI code path via the new `openAi` flag rather than atria-specific branches.
 
 ## Definition of Done
 

@@ -555,7 +555,15 @@ export class CLI {
     if (providerType === 'deepseek') {
       return this.createProviderFromConfig(`deepseek:${modelId}`, config);
     }
-    return this.createHTTPProvider(providerType, baseUrl, { ...config, requestedProvider: providerType }, modelId);
+    // Forward the resolved key into the shim: `apiKey` above also folds in the
+    // env-var fallback, so a key that only lives in the environment is no
+    // longer dropped on the floor. Without this the shim read an empty
+    // `config.atriaApiKey` and sent `Authorization: Bearer undefined`.
+    // (`@anchor:selected-model-routing`)
+    const httpConfig: any = { ...config, requestedProvider: providerType };
+    if (providerType === 'atria') httpConfig.atriaApiKey = apiKey;
+    if (providerType === 'mistral') httpConfig.mistralApiKey = apiKey;
+    return this.createHTTPProvider(providerType, baseUrl, httpConfig, modelId);
   }
 
   private getProviderConfig(): any {
@@ -626,8 +634,8 @@ export class CLI {
           vsixConfig.get<string>('atria.url') ||
           'https://discovery-api.intern-ai.org.cn/v1',
         atriaApiKey:
-          providers.atria?.authentication?.apiKey ||
-          vsixConfig.get<string>('atria.apiKey') ||
+          providers.atria?.authentication?.apiKey ??
+          vsixConfig.get<string>('atria.apiKey') ??
           process.env['ATRIA_API_KEY'],
 
         // FreeDeepSeek shares the proxy endpoint but always uses the single
@@ -922,9 +930,18 @@ export class CLI {
     };
     
     if (providerType === 'mistral') {
+      if (!config.mistralApiKey) {
+        throw new Error('Mistral API key is not configured (set providers.mistral.authentication.apiKey, i2vision.mistral.apiKey, or MISTRAL_API_KEY).');
+      }
       headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
     }
     if (providerType === 'atria') {
+      // Fail fast instead of sending `Authorization: Bearer undefined` — the
+      // gateway answers that with a 401 that looks like a bad key, hiding the
+      // real cause (the key was never configured).
+      if (!config.atriaApiKey) {
+        throw new Error('Atria API key is not configured (set providers.atria.authentication.apiKey, i2vision.atria.apiKey, or ATRIA_API_KEY).');
+      }
       headers['Authorization'] = `Bearer ${config.atriaApiKey}`;
     }
     

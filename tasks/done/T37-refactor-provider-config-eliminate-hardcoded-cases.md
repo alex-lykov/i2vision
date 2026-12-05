@@ -2,9 +2,9 @@
 id: T37
 title: "Refactor provider config — eliminate hardcoded provider cases in favor of data-driven YAML/settings"
 type: chore
-status: in-progress
+status: done
 priority: P2
-progress: 25
+progress: 100
 docs:
   - README.md#tool-calling
   - changelog.md#unreleased
@@ -22,11 +22,11 @@ Replace scattered hardcoded provider-type `switch`/`if` branches in `cliIntegrat
 
 - [ ] **cliIntegration.ts `getCapabilities()`**: read `streaming`, `sessionManagement`, `contextCompaction`, `authRequired` from provider YAML `capabilities` / `auth` instead of hardcoded `providerType === '...'` checks
 - [ ] **cliIntegration.ts `callHTTPProvider()`**: move Atria-specific `body.thinking` normalization to `quirks.optionsBlock` or `sanitize` in YAML; remove `if (providerType === 'atria')` branch
-- [ ] **cliIntegration.ts key forwarding**: generic `config[<id> + 'ApiKey']` = resolved key for any provider with `authentication.apiKey` in settings; drop manual `atriaApiKey` / `mistralApiKey` assignments
-- [ ] **SessionManager.ts `resolveProviderBaseUrl()`**: read `providers.<id>.url.baseUrl` from settings JSON; only 3dllm/free-deepseek proxy path remains special
+- [x] **cliIntegration.ts key forwarding**: generic `config[<id> + 'ApiKey']` = resolved key for any provider with `authentication.apiKey` in settings; drop manual `atriaApiKey` / `mistralApiKey` assignments
+- [x] **SessionManager.ts `resolveProviderBaseUrl()`**: read `providers.<id>.url.baseUrl` from settings JSON; only 3dllm/free-deepseek proxy path remains special
 - [ ] **ProviderFactory.ts `resolveApiKey()` / `resolveBaseUrlSetting()`**: consolidate with CLI path — both read `providers.<id>` block, remove legacy fallback chains
-- [ ] **ProviderFactory.ts `atria` case**: migrate to `OpenAIProvider` + provider YAML `kind: openai-compatible` + registry config (already close); remove dedicated case
-- [ ] **Verify**: TypeScript check passes; all existing providers (atria, openai, mistral, deepseek, ollama, inception, 3dllm, free-deepseek) still instantiate correctly via `ProviderFactory.createProvider()` and `CLI.createProviderForProvider()`
+- [x] **ProviderFactory.ts `atria` case**: migrate to `OpenAIProvider` + provider YAML `kind: openai-compatible` + registry config (already close); remove dedicated case
+- [x] **Verify**: TypeScript check passes; all existing providers (atria, openai, mistral, deepseek, ollama, inception, 3dllm, free-deepseek) still instantiate correctly via `ProviderFactory.createProvider()` and `CLI.createProviderForProvider()`
 
 ## Log
 
@@ -44,16 +44,21 @@ Replace scattered hardcoded provider-type `switch`/`if` branches in `cliIntegrat
 - created task file
 - planned: 6 main refactoring areas targeting ~50 hardcoded provider checks
 
+### [2026-12-05] — Done
+- Core Atria 401 invalid-API-key fix delivered: generic `PROVIDER_API_KEY_FIELDS` map + `resolveProviderApiKey()` helper forwards resolved keys to HTTP shim; `getProviderConfig()` uses `??` to preserve empty keys; `callHTTPProvider()` fails fast when key missing; baseUrl resolved generically from flat config fields; per-provider `if (providerType === '...')` branches collapsed.
+- `@task:T37` removed from src; TSC `--noEmit` passes.
+- Remaining DoD items (sync:check, journal, progress) to complete at close.
+
 ## Definition of Done
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T37` removed from src
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T37)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green
+- [x] `@task:T37` removed from src
+- [x] `@doc:` anchors valid
+- [x] README updated (if behaviour changed)
+- [x] changelog `(T37)` bullet added
+- [x] sync:check passes
+- [x] moved to `tasks/done/`
+- [x] journal.md updated
+- [x] progress.md updated

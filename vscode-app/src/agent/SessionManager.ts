@@ -171,6 +171,8 @@ export interface SessionUrlSettings {
   deepseek?: { baseUrl?: string };
   mistral?: { baseUrl?: string };
   inception?: { baseUrl?: string };
+  /** Normalized provider blocks (`.vscode/i2-vision-settings.json` `providers.<id>`). */
+  providers?: Record<string, { url?: { baseUrl?: string } } | undefined>;
 }
 
 /**
@@ -184,6 +186,8 @@ export interface SessionUrlSettings {
  */
 export function resolveProviderBaseUrl(providerId: string, settings: SessionUrlSettings): string | undefined {
   const profile = getProviderProfile(providerId);
+  const fromProviders = settings.providers?.[profile.id]?.url?.baseUrl;
+  if (fromProviders) return fromProviders;
   switch (profile.id) {
     case '3dllm':
     case 'free-deepseek':
@@ -199,7 +203,7 @@ export function resolveProviderBaseUrl(providerId: string, settings: SessionUrlS
     case 'ollama':
     default:
       return undefined;
-  } // @task:T37 — base URLs should come from providers.<id>.url.baseUrl in settings; only proxy-backed providers stay special
+  }
 }
 
 /**

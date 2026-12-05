@@ -47,6 +47,33 @@ const PROVIDER_API_KEY_FIELDS: Record<string, string> = {
 };
 
 /**
+ * Maps provider ids to the flat config field that carries their base URL.
+ * `getProviderConfig()` populates these from `providers.<id>.url.baseUrl`.
+ * (`@anchor:provider-base-url-field`)
+ */
+const PROVIDER_BASE_URL_FIELD: Record<string, string> = {
+  ollama: 'ollamaUrl',
+  mistral: 'mistralUrl',
+  deepseek: 'deepSeekUrl',
+  inception: 'inceptionUrl',
+  atria: 'atriaUrl',
+  openai: 'openAiUrl',
+};
+
+/**
+ * Default base URL per provider, used when no config value is set.
+ * (`@anchor:provider-base-url-default`)
+ */
+const PROVIDER_BASE_URL_DEFAULT: Record<string, string> = {
+  ollama: 'http://localhost:11434',
+  mistral: 'https://api.mistral.ai',
+  deepseek: 'https://api.deepseek.com',
+  inception: 'http://localhost:9655',
+  atria: 'https://discovery-api.intern-ai.org.cn/v1',
+  openai: 'https://api.openai.com',
+};
+
+/**
  * Resolves the API key for a given provider from the CLI config, checking
  * the providers.<id> block, the flat config field, and the environment variable
  * in that order of preference. (`@anchor:provider-api-key-resolution`)
@@ -554,31 +581,12 @@ export class CLI {
    * (`@anchor:selected-model-routing`)
    */
   private createProviderForProvider(providerType: string, modelId: string, config: any): LLMProvider {
-    let baseUrl: string;
-    switch (providerType) {
-      case 'ollama':
-        baseUrl = config.ollamaUrl || 'http://localhost:11434';
-        break;
-      case 'mistral':
-        baseUrl = config.mistralUrl || 'https://api.mistral.ai';
-        break;
-      case 'deepseek':
-        baseUrl = config.deepSeekUrl || 'https://api.deepseek.com';
-        break;
-      case 'inception':
-        baseUrl = config.inceptionUrl || 'http://localhost:9655';
-        break;
-      case 'atria':
-        baseUrl = config.atriaUrl || 'https://discovery-api.intern-ai.org.cn/v1';
-        break;
-      default:
-        // OpenAI-compatible (`openai`): the per-model profile carries its own
-        // endpoint and key, so a regional/MaaS gateway keeps working.
-        baseUrl = config.openAiUrl || 'https://api.openai.com';
-        break;
-    } // @task:T37 — baseUrl switch will be consolidated into providers.<id> settings resolution
+    // baseUrl resolved generically from flat config fields;
+    // providers.<id>.url.baseUrl in settings JSON with env var fallback.
+    const baseUrlField = PROVIDER_BASE_URL_FIELD[providerType];
+    const baseUrl = config[baseUrlField] || PROVIDER_BASE_URL_DEFAULT[providerType] || '';
 
-    // @task:T37 — apiKey now resolved generically (providers block → flat field → env var)
+    // apiKey now resolved generically (providers block → flat field → env var)
     const apiKey = resolveProviderApiKey(providerType, config) || '';
 
     this.log(`Creating ${providerType} provider for ${modelId} at ${baseUrl}`);
@@ -592,7 +600,6 @@ export class CLI {
     // Forward the resolved key into the shim under the provider's own config
     // field so the HTTP shim can build the auth header generically instead of
     // branching on provider type. (`@anchor:provider-api-key-resolution`)
-    // @task:T37 — done: generic key forwarding replaces the manual atria/mistral assignments
     const httpConfig: any = { ...config, requestedProvider: providerType };
     const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
     if (apiKeyField) httpConfig[apiKeyField] = apiKey;
@@ -884,16 +891,12 @@ export class CLI {
       getCapabilities(): any {
         return {
           streaming: providerType === '3dllm' || providerType === 'ollama' || providerType === 'free-deepseek',
-          nativeToolCalls: false,
+          nativeToolCalls: true,
           structuredMessages: true,
-          sessionManagement: providerType === '3dllm' || providerType === 'free-deepseek',
-          contextCompaction: providerType === '3dllm' || providerType === 'free-deepseek',
-          authRequired: providerType === 'mistral',
-          maxContextLength: 64000,
           chatEndpoint: '/v1/chat/completions',
           healthEndpoint: '/v1/models'
         };
-      }, // @task:T37 — read capabilities from provider YAML (capabilities.streaming, etc.) instead of hardcoded provider checks
+      },
       
       validateConfiguration(): void {
         // Basic validation
@@ -910,8 +913,6 @@ export class CLI {
         try {
           const response = await fetch(`${baseUrl}${providerType === 'ollama' ? '/api/tags' : '/v1/models'}`, {
             method: 'GET',
-            // @task:T37 — generic auth header based on resolved provider apiKey
-            // instead of manual mistral/atria checks
             headers: ((): Record<string, string> => {
               const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
               if (apiKeyField) {
@@ -944,8 +945,6 @@ export class CLI {
       'Content-Type': 'application/json'
     };
     
-    // @task:T37 — generic auth header: build `Authorization: Bearer <key>` for any
-    // provider that has a resolved apiKey, failing fast if one is required but missing.
     const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
     if (apiKeyField) {
       const apiKey = resolveProviderApiKey(providerType, config);

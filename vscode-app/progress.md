@@ -25,6 +25,7 @@ close (see `tasks/README.md#definition-of-done`).
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
 | T35 | Atria-Dawn: force text-JSON tool calls (prompt/nudge alignment) | 2026-12-01 | tasks/done/T35-atria-dawn-force-text-json-tool-calls-not-native-prompt-mis.md |
+| T37 | Refactor provider config — eliminate hardcoded provider cases | 2026-12-05 | tasks/done/T37-refactor-provider-config-eliminate-hardcoded-cases.md |
 | T28 | Declarative provider capabilities (reasoning, vision, custom params) | 2026-11-26 | tasks/done/T28-declarative-provider-capabilities-reasoning-vision-custom-params.md |
 | T27 | DeepSeek official API: reasoning effort, vision, auto-enable with tools | 2026-11-26 | tasks/done/T27-deepseek-official-api-reasoning-effort-vision-ui-controls.md |
 | T24 | One provider tool descriptor and one tool-request composer | 2026-11-21 | tasks/done/T24-refactor-provider-tooling-into-declarative-descriptors-with.md |
@@ -72,6 +73,8 @@ gantt
     T21 tool arg normalize :done, 2026-11-19, 1d
     T22 model picker json :done, 2026-11-21, 1d
     T24 tooling composer :done, 2026-11-21, 1d
+    T35 atria text-json tool calls :done, 2026-12-01, 1d
+    T37 provider config refactor :done, 2026-12-05, 2d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

@@ -59,7 +59,6 @@ export class ProviderFactory {
    * Resolve a provider API key from the agent settings, falling back to the
    * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
    * the base URL: nothing is hardcoded into the provider. (`@anchor:provider-config-resolution`)
-   * // @task:T37 — consolidate with CLI path; read from providers.<id> block instead of scattered sources
    */
   private resolveApiKey(providerId: string): string {
     const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
@@ -92,7 +91,6 @@ export class ProviderFactory {
     if (fromModel) return fromModel;
     // Provider sections in agent settings (written by the settings UI) are the
     // next source of truth, e.g. `deepseek.baseUrl`. (`@anchor:provider-config-resolution`)
-    // @task:T37 — consolidate with CLI path; remove legacy fallback chains
     try {
       const ext = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
@@ -290,93 +288,15 @@ export class ProviderFactory {
       }
 
       case 'openai': {
-        // The gateway the selected model profile declared is the endpoint the
-        // turn must reach; the provider-wide settings are only a fallback.
-        // (`@anchor:provider-config-resolution`)
-        const baseUrl =
-          this.resolveBaseUrlSetting(model, 'openai') ||
-          this.resolveProviderSetting<string>(model, 'openai', 'url', 'baseUrl') ||
-          'https://api.openai.com';
-        const apiKey =
-          this.resolveProviderSetting<string>(model, 'openai', 'authentication', 'apiKey') ||
-          this.resolveApiKey('openai');
-        const defaultModel =
-          this.resolveProviderSetting<string>(model, 'openai', 'model', 'model') ||
-          (model.options?.defaultModel as string) ||
-          model.id ||
-          getProviderProfile('openai').defaultModel;
-        const provider = new OpenAIProvider(
-          baseUrl,
-          apiKey,
-          defaultModel,
-          this.errorHandler,
-          this.outputChannel,
-          // Request shape pinned by the selected model profile (or the
-          // provider-wide switches) — see `CLI.createProviderFromConfig`.
-          //
-          {
-            stream: (model as any).stream ?? model.options?.stream as boolean | undefined,
-            thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
-            maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
-            searchEnabled: model.options?.searchEnabled as boolean | undefined,
-            reasoningEffort: model.options?.reasoningEffort as string | undefined,
-            vision: model.options?.vision as boolean | undefined,
-          },
-        );
-        provider.validateConfiguration();
-        return provider;
+        const registry = this.getProviderRegistry();
+        const config = registry?.get('openai');
+        return this.createOpenAICompatibleProvider(model, 'openai', config);
       }
 
       case 'atria': {
         const registry = this.getProviderRegistry();
         const config = registry?.get('atria');
-        // @task:T37 — atria is `kind: openai-compatible`; this dedicated case should collapse into the openai path driven by registry config
-
-        // Resolve base URL: registry config > settings > profile > default
-        const baseUrl =
-          config?.baseUrl ||
-          this.resolveBaseUrlSetting(model, 'atria') ||
-          this.resolveProviderSetting<string>(model, 'atria', 'url', 'baseUrl') ||
-          getProviderProfile('atria').baseUrl ||
-          'https://discovery-api.intern-ai.org.cn/v1';
-
-        // Resolve apiKey: registry config auth (currently not carried over; falls back to settings)
-        const apiKey =
-          this.resolveProviderSetting<string>(model, 'atria', 'authentication', 'apiKey') ||
-          this.resolveApiKey('atria');
-
-        // Resolve default model: registry config > settings > profile > defaults
-        const defaultModel =
-          config?.defaultModel ||
-          this.resolveProviderSetting<string>(model, 'atria', 'model', 'model') ||
-          (model.options?.defaultModel as string) ||
-          model.id ||
-          getProviderProfile('atria').defaultModel;
-
-        // Resolve retry: registry config attempts > default 3
-        const maxAttempts = config?.retry?.attempts !== undefined
-          ? config.retry.attempts + 1
-          : 3;
-
-        const fdErrorHandler = new ErrorHandler({ maxAttempts });
-
-        const provider = new OpenAIProvider(
-          baseUrl,
-          apiKey,
-          defaultModel,
-          fdErrorHandler,
-          this.outputChannel,
-          {
-            stream: (model as any).stream ?? model.options?.stream as boolean | undefined,
-            thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
-            maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
-            searchEnabled: model.options?.searchEnabled as boolean | undefined,
-            reasoningEffort: model.options?.reasoningEffort as string | undefined,
-            vision: false,
-          },
-        );
-        provider.validateConfiguration();
-        return provider;
+        return this.createOpenAICompatibleProvider(model, 'atria', config);
       }
 
       default:
@@ -385,6 +305,70 @@ export class ProviderFactory {
           `Expected one of: ${Object.keys(PROVIDER_PROFILES).join(', ')}.`
         );
     }
+  }
+
+  /**
+   * Create an OpenAI-compatible provider (openai, atria, etc.) using registry
+   * config + settings + profile defaults. The registry is loaded from
+   * `resources/providers/<id>.yaml` (`kind: openai-compatible`).
+   * (`@anchor:provider-config-resolution`)
+   */
+  private createOpenAICompatibleProvider(
+    model: ModelConfig,
+    providerId: string,
+    registryConfig: any
+  ): LLMProvider {
+    // Resolve base URL: registry > settings > profile > default
+    const baseUrl =
+      registryConfig?.baseUrl ||
+      this.resolveBaseUrlSetting(model, providerId) ||
+      this.resolveProviderSetting<string>(model, providerId, 'url', 'baseUrl') ||
+      getProviderProfile(providerId).baseUrl ||
+      (providerId === 'atria'
+        ? 'https://discovery-api.intern-ai.org.cn/v1'
+        : 'https://api.openai.com');
+
+    // Resolve apiKey: settings > env var
+    const apiKey =
+      this.resolveProviderSetting<string>(model, providerId, 'authentication', 'apiKey') ||
+      this.resolveApiKey(providerId);
+
+    // Resolve default model: registry > settings > profile > model id > profile default
+    const defaultModel =
+      registryConfig?.defaultModel ||
+      this.resolveProviderSetting<string>(model, providerId, 'model', 'model') ||
+      (model.options?.defaultModel as string) ||
+      model.id ||
+      getProviderProfile(providerId).defaultModel;
+
+    // Resolve retry: registry config attempts > default 3
+    const maxAttempts = registryConfig?.retry?.attempts !== undefined
+      ? registryConfig.retry.attempts + 1
+      : 3;
+
+    const errorHandler = new ErrorHandler({ maxAttempts });
+
+    // Per-provider capability overrides from model options
+    const visionEnabled = model.options?.vision as boolean | undefined;
+    const providerProfile = getProviderProfile(providerId);
+
+    const provider = new OpenAIProvider(
+      baseUrl,
+      apiKey,
+      defaultModel,
+      errorHandler,
+      this.outputChannel,
+      {
+        stream: (model as any).stream ?? model.options?.stream as boolean | undefined,
+        thinkingEnabled: model.options?.thinkingEnabled as boolean | undefined,
+        maxOutputTokens: model.options?.maxOutputTokens as number | undefined,
+        searchEnabled: model.options?.searchEnabled as boolean | undefined,
+        reasoningEffort: model.options?.reasoningEffort as string | undefined,
+        vision: providerId === 'atria' ? false : (visionEnabled ?? providerProfile.capabilities?.vision?.supported ?? false),
+      },
+    );
+    provider.validateConfiguration();
+    return provider;
   }
 
   /**

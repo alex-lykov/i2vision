@@ -11,7 +11,7 @@ docs:
 tags:
   - "@task:T38"
 created: 2026-12-05
-commits: ["f557c55", "6cc3601"]
+commits: ["9ca1576"]
 ---
 
 ## Goal
@@ -41,12 +41,21 @@ Refactor the `atria` provider into a fully standalone provider implementation, d
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T38` removed from src
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T38)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green
+- [x] `@task:T38` removed from src
+- [x] `@doc:` anchors valid
+- [x] README updated (if behaviour changed)
+- [x] changelog `(T38)` bullet added
+- [x] sync:check passes
+- [x] moved to `tasks/done/`
+- [x] journal.md updated
+- [x] progress.md updated
+
+## Acceptance criteria
+
+- [x] No hardcoded `providerType === 'atria'` / `providerId === 'atria'` branches remain in `src`; verified by grep (no matches).
+- [x] `openAi?: boolean` field added to `ProviderDefinition`/`RuntimeProviderConfig`/`_schema.json` and set `true` in `resources/providers/atria.yaml`.
+- [x] `ProviderFactory.createOpenAICompatibleProvider` keys atria behavior on `registryConfig?.openAi`, not `providerId === 'atria'`.
+- [x] `cliIntegration.ts` resolves `config.openAi` from the registry and gates thinking-object normalization on it.
+- [x] `ProviderFactory.getProviderRegistry()` made public for cross-module access.
+- [x] `tsc --noEmit` passes; `sync:check` passes.

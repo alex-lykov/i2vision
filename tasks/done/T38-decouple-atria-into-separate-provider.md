@@ -37,6 +37,13 @@ Refactor the `atria` provider into a fully standalone provider implementation, d
 - planned: add `openAi` flag to provider structure, set `openAi: true` for atria, replace all hardcoded `atria` branches with `config.openAi` checks, remove legacy fallback chains
 - Discovery (2026-12-05): https://github.com/atria-asi/Atria-Dawn shows Atria Dawn is OpenAI-compatible (Kimi/Code/Codex configs set `type = "openai"`), endpoint `https://discovery-api.intern-ai.org.cn/v1`, model `Atria-Dawn`; community client configs list `capabilities = ["tool_use", "thinking"]` and note that `"thinking"` is what turns reasoning on. This confirms atria should opt into the OpenAI code path via the new `openAi` flag rather than atria-specific branches.
 
+### [2026-12-05] — Done
+- `openAi?: boolean` field added to `ProviderDefinition`/`RuntimeProviderConfig`/`_schema.json` and set `true` in `resources/providers/atria.yaml`.
+- `ProviderFactory.createOpenAICompatibleProvider` keys atria behavior on `registryConfig?.openAi`; merged `case 'atria'` into `case 'openai'`; removed `providerId === 'atria'` baseUrl default and vision default.
+- `cliIntegration.ts` resolves `config.openAi` from the registry in `createProviderForProvider()` and gates thinking-object normalization on it instead of `providerType === 'atria'`.
+- `ProviderFactory.getProviderRegistry()` made public for cross-module access.
+- Verified: no `=== 'atria'` / `providerId === 'atria'` / `providerType === 'atria'` branches remain in `src`; `tsc --noEmit` passes; `sync:check` passes.
+
 ## Definition of Done
 
 See `tasks/README.md#definition-of-done`.

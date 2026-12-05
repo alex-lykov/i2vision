@@ -35,6 +35,42 @@ import {LLMProvider} from './types/provider-types';
 const execAsync = promisify(exec);
 
 /**
+ * Maps provider ids to the config field that carries their resolved API key.
+ * Used by the HTTP shim to avoid per-provider if-branches for auth header
+ * construction and validation. (`@anchor:provider-api-key-field`)
+ */
+const PROVIDER_API_KEY_FIELDS: Record<string, string> = {
+  atria: 'atriaApiKey',
+  mistral: 'mistralApiKey',
+  deepseek: 'deepSeekApiKey',
+  openai: 'openAiApiKey'
+};
+
+/**
+ * Resolves the API key for a given provider from the CLI config, checking
+ * the providers.<id> block, the flat config field, and the environment variable
+ * in that order of preference. (`@anchor:provider-api-key-resolution`)
+ */
+function resolveProviderApiKey(providerType: string, config: any): string | undefined {
+  // 1. Check the normalized providers.<id>.authentication.apiKey
+  const fromProviders = config.providers?.[providerType]?.authentication?.apiKey;
+  if (fromProviders) return fromProviders;
+  // 2. Check the flat config field (e.g. mistralApiKey, atriaApiKey)
+  const flatField = PROVIDER_API_KEY_FIELDS[providerType];
+  if (flatField && config[flatField]) return config[flatField];
+  // 3. Check the environment variable
+  const envMap: Record<string, string> = {
+    atria: 'ATRIA_API_KEY',
+    mistral: 'MISTRAL_API_KEY',
+    deepseek: 'DEEPSEEK_API_KEY',
+    openai: 'OPENAI_API_KEY'
+  };
+  const env = envMap[providerType] && process.env[envMap[providerType]];
+  if (env) return env;
+  return undefined;
+}
+
+/**
  * Providers whose transport lives in `ProviderFactory` because there is no
  * fixed model list or proxy protocol to shim — OpenAI-compatible endpoints.
  * (`@anchor:selected-model-routing`)
@@ -519,33 +555,31 @@ export class CLI {
    */
   private createProviderForProvider(providerType: string, modelId: string, config: any): LLMProvider {
     let baseUrl: string;
-    let apiKey = '';
     switch (providerType) {
       case 'ollama':
         baseUrl = config.ollamaUrl || 'http://localhost:11434';
         break;
       case 'mistral':
         baseUrl = config.mistralUrl || 'https://api.mistral.ai';
-        apiKey = config.mistralApiKey || '';
         break;
       case 'deepseek':
         baseUrl = config.deepSeekUrl || 'https://api.deepseek.com';
-        apiKey = config.deepSeekApiKey || '';
         break;
       case 'inception':
         baseUrl = config.inceptionUrl || 'http://localhost:9655';
         break;
       case 'atria':
         baseUrl = config.atriaUrl || 'https://discovery-api.intern-ai.org.cn/v1';
-        apiKey = config.atriaApiKey || process.env['ATRIA_API_KEY'];
         break;
       default:
         // OpenAI-compatible (`openai`): the per-model profile carries its own
         // endpoint and key, so a regional/MaaS gateway keeps working.
         baseUrl = config.openAiUrl || 'https://api.openai.com';
-        apiKey = config.openAiApiKey || process.env['OPENAI_API_KEY'];
         break;
-    }
+    } // @task:T37 — baseUrl switch will be consolidated into providers.<id> settings resolution
+
+    // @task:T37 — apiKey now resolved generically (providers block → flat field → env var)
+    const apiKey = resolveProviderApiKey(providerType, config) || '';
 
     this.log(`Creating ${providerType} provider for ${modelId} at ${baseUrl}`);
 
@@ -555,14 +589,13 @@ export class CLI {
     if (providerType === 'deepseek') {
       return this.createProviderFromConfig(`deepseek:${modelId}`, config);
     }
-    // Forward the resolved key into the shim: `apiKey` above also folds in the
-    // env-var fallback, so a key that only lives in the environment is no
-    // longer dropped on the floor. Without this the shim read an empty
-    // `config.atriaApiKey` and sent `Authorization: Bearer undefined`.
-    // (`@anchor:selected-model-routing`)
+    // Forward the resolved key into the shim under the provider's own config
+    // field so the HTTP shim can build the auth header generically instead of
+    // branching on provider type. (`@anchor:provider-api-key-resolution`)
+    // @task:T37 — done: generic key forwarding replaces the manual atria/mistral assignments
     const httpConfig: any = { ...config, requestedProvider: providerType };
-    if (providerType === 'atria') httpConfig.atriaApiKey = apiKey;
-    if (providerType === 'mistral') httpConfig.mistralApiKey = apiKey;
+    const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
+    if (apiKeyField) httpConfig[apiKeyField] = apiKey;
     return this.createHTTPProvider(providerType, baseUrl, httpConfig, modelId);
   }
 
@@ -860,7 +893,7 @@ export class CLI {
           chatEndpoint: '/v1/chat/completions',
           healthEndpoint: '/v1/models'
         };
-      },
+      }, // @task:T37 — read capabilities from provider YAML (capabilities.streaming, etc.) instead of hardcoded provider checks
       
       validateConfiguration(): void {
         // Basic validation
@@ -877,9 +910,16 @@ export class CLI {
         try {
           const response = await fetch(`${baseUrl}${providerType === 'ollama' ? '/api/tags' : '/v1/models'}`, {
             method: 'GET',
-            // `mistralApiKey` is the shim's auth slot; `createProviderForProvider()`
-            // fills it for whichever provider requires a bearer token.
-            headers: config.mistralApiKey ? { 'Authorization': `Bearer ${config.mistralApiKey}` } : config.atriaApiKey ? { 'Authorization': `Bearer ${config.atriaApiKey}` } : {}
+            // @task:T37 — generic auth header based on resolved provider apiKey
+            // instead of manual mistral/atria checks
+            headers: ((): Record<string, string> => {
+              const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
+              if (apiKeyField) {
+                const apiKey = resolveProviderApiKey(providerType, config);
+                if (apiKey) return { 'Authorization': `Bearer ${apiKey}` };
+              }
+              return {};
+            })()
           });
           return response.ok;
         } catch {
@@ -904,20 +944,17 @@ export class CLI {
       'Content-Type': 'application/json'
     };
     
-    if (providerType === 'mistral') {
-      if (!config.mistralApiKey) {
-        throw new Error('Mistral API key is not configured (set providers.mistral.authentication.apiKey, i2vision.mistral.apiKey, or MISTRAL_API_KEY).');
+    // @task:T37 — generic auth header: build `Authorization: Bearer <key>` for any
+    // provider that has a resolved apiKey, failing fast if one is required but missing.
+    const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
+    if (apiKeyField) {
+      const apiKey = resolveProviderApiKey(providerType, config);
+      if (!apiKey) {
+        throw new Error(
+          `${providerType} API key is not configured (set providers.${providerType}.authentication.apiKey or ${apiKeyField.toUpperCase()}).`
+        );
       }
-      headers['Authorization'] = `Bearer ${config.mistralApiKey}`;
-    }
-    if (providerType === 'atria') {
-      // Fail fast instead of sending `Authorization: Bearer undefined` — the
-      // gateway answers that with a 401 that looks like a bad key, hiding the
-      // real cause (the key was never configured).
-      if (!config.atriaApiKey) {
-        throw new Error('Atria API key is not configured (set providers.atria.authentication.apiKey, i2vision.atria.apiKey, or ATRIA_API_KEY).');
-      }
-      headers['Authorization'] = `Bearer ${config.atriaApiKey}`;
+      headers['Authorization'] = `Bearer ${apiKey}`;
     }
     
     const baseModel = bareModelId(modelId);

@@ -59,6 +59,7 @@ export class ProviderFactory {
    * Resolve a provider API key from the agent settings, falling back to the
    * conventional environment variable (`DEEPSEEK_API_KEY`, ...). Same rule as
    * the base URL: nothing is hardcoded into the provider. (`@anchor:provider-config-resolution`)
+   * // @task:T37 — consolidate with CLI path; read from providers.<id> block instead of scattered sources
    */
   private resolveApiKey(providerId: string): string {
     const envName = providerId.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
@@ -91,6 +92,7 @@ export class ProviderFactory {
     if (fromModel) return fromModel;
     // Provider sections in agent settings (written by the settings UI) are the
     // next source of truth, e.g. `deepseek.baseUrl`. (`@anchor:provider-config-resolution`)
+    // @task:T37 — consolidate with CLI path; remove legacy fallback chains
     try {
       const ext = vscode.extensions.getExtension('i2vision') as any;
       const settings = AgentSettingsManager.getInstance(ext?.extensionContext).getSettings();
@@ -328,6 +330,7 @@ export class ProviderFactory {
       case 'atria': {
         const registry = this.getProviderRegistry();
         const config = registry?.get('atria');
+        // @task:T37 — atria is `kind: openai-compatible`; this dedicated case should collapse into the openai path driven by registry config
 
         // Resolve base URL: registry config > settings > profile > default
         const baseUrl =

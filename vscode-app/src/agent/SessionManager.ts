@@ -199,7 +199,7 @@ export function resolveProviderBaseUrl(providerId: string, settings: SessionUrlS
     case 'ollama':
     default:
       return undefined;
-  }
+  } // @task:T37 — base URLs should come from providers.<id>.url.baseUrl in settings; only proxy-backed providers stay special
 }
 
 /**

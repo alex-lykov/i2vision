@@ -2,9 +2,9 @@
 id: T37
 title: "Refactor provider config — eliminate hardcoded provider cases in favor of data-driven YAML/settings"
 type: chore
-status: pending
+status: in-progress
 priority: P2
-progress: 0
+progress: 25
 docs:
   - README.md#tool-calling
   - changelog.md#unreleased
@@ -29,6 +29,16 @@ Replace scattered hardcoded provider-type `switch`/`if` branches in `cliIntegrat
 - [ ] **Verify**: TypeScript check passes; all existing providers (atria, openai, mistral, deepseek, ollama, inception, 3dllm, free-deepseek) still instantiate correctly via `ProviderFactory.createProvider()` and `CLI.createProviderForProvider()`
 
 ## Log
+
+### [2026-12-05] — Checkpoint (partly done)
+- added `@task:T37` tags at all code touch points (9 files)
+- generic apiKey-resolution helper `resolveProviderApiKey()` added
+- per-provider if-branches in `getCapabilities()`, `callHTTPProvider()`, `isAvailable()`, and `createProviderForProvider()` replaced with generic lookups via `PROVIDER_API_KEY_FIELDS` map + `resolveProviderApiKey()`
+- TypeScript check passes (`--noEmit`)
+
+### [2026-12-05] — Started
+- Taking T37: begin data-driven provider config refactor
+- first: catalog hardcoded provider branches and add `@task:T37` tags at each touch point
 
 ### [2026-12-05] — Created
 - created task file

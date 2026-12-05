@@ -4783,6 +4783,37 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       }
     }
 
+    // Strategy 6: XML-style <tool_name>param="value"</tool_name> format
+    // Model-preferred format: tool name as tag, params as key="value" lines
+    if (toolCalls.length === 0) {
+      const xmlPattern = /<([a-zA-Z_][a-zA-Z0-9_]*)>([\s\S]*?)<\/\1>/g;
+      let xmlMatch: RegExpExecArray | null;
+      while ((xmlMatch = xmlPattern.exec(responseText)) !== null) {
+        try {
+          const toolName = xmlMatch[1];
+          const paramBlock = xmlMatch[2];
+          const args: Record<string, any> = {};
+          const paramPattern = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"/g;
+          let pMatch: RegExpExecArray | null;
+          while ((pMatch = paramPattern.exec(paramBlock)) !== null) {
+            const key = pMatch[1];
+            const value = pMatch[2];
+            args[key] = value;
+          }
+          if (Object.keys(args).length > 0 || ['list_directory', 'git_status', 'git_diff'].includes(toolName)) {
+            toolCalls.push({
+              id: `call_${iteration}_${toolCalls.length}`,
+              name: toolName,
+              arguments: AgentBridge.normalizeToolArguments(args)
+            });
+            this.log(`Extracted tool call via XML format: ${toolName}(${JSON.stringify(args)})`);
+          }
+        } catch (e: any) {
+          this.log(`Strategy6 XML parse failed: ${e?.message ?? e}`);
+        }
+      }
+    }
+
     // ---- Post-processing: dedupe + argument size guard ----
     // (a) Dedupe by name + serialized arguments. The strategies overlap (flat
     //     regex and brace-balancing can both capture the same call), and the

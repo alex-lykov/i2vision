@@ -328,32 +328,52 @@ generation, settings validation, and provider request building.
 #### YAML-managed capability overlays
 
 Capabilities can be managed in YAML instead of TypeScript, **in parallel** with
-the built-in `PROVIDER_PROFILES`. A file
-`resources/provider-capabilities/<providerId>.yaml` is loaded at activation and
-merged onto the built-in profile field-by-field; a field the file omits keeps
-its TypeScript default, so elements migrate one at a time and deleting a field
-restores the built-in value. A missing or malformed file is non-fatal (the
-built-in profile stays in charge).
+the built-in `PROVIDER_PROFILES`. A provider definition
+`resources/providers/<providerId>.yaml` declares its capabilities in its
+`providerCapabilities` field; that field is registered as an overlay at
+activation by `ProviderCapabilitiesConfigLoader` and merged onto the built-in
+profile field-by-field via `applyProviderOverlay()` — a field the file omits
+keeps its TypeScript default, so elements migrate one at a time and deleting a
+field restores the built-in value. A missing or malformed file is non-fatal
+(the built-in profile stays in charge). (`@anchor:provider-capability-overlay`)
 
 ```yaml
-# resources/provider-capabilities/openai.yaml
-providerId: openai
-capabilities:
-  experimentalSupportedTools:
-    Atria-Dawn:
-      mode: allowlist
-      tools: [read_file, write_file, apply_edits, run_terminal, run_build]
-      ui: { reflected: true }
+# resources/providers/atria.yaml
+providerCapabilities:
+  search:
+    executor: proxy        # `capabilities.webSearch: true` + executor: proxy
+  custom:
+    ui:
+      reflected: false
+    tools:
+      Atria-Dawn:
+        mode: allowlist
+        tools: [read_file, write_file, apply_edits, run_terminal, run_build]
 ```
+
+**Single source of truth.** `buildToggleSupport()`, `getSearchExecutor()`, and
+`getSearchBackend()` read the merged view, so the UI search toggle follows
+`providerCapabilities.search.executor`. A provider declares search in two
+places: `capabilities.webSearch: true` (legacy declaration, carried on the
+transport descriptor) and `providerCapabilities.search.executor` (the value
+`buildToggleSupport` actually reads). Keep them aligned — `webSearch: true` must
+pair with a non-`none` executor (`proxy`/`server`/`client`). If they diverge,
+the executor wins in the UI and the toggle silently shows disabled.
+
+Settings saved in `Providers → <provider>` are written to
+`.vscode/i2-vision-settings.json` as `providers.<id>.model.*` keys and win over
+the YAML overlay at request build time; the YAML overlay remains the
+provider-level capability declaration.
+
+**`openAi: true`** in the YAML (`capabilities.openAi` / top-level `openAi`)
+makes the provider share the OpenAI wire path: bearer auth,
+`/chat/completions`, and thinking sent as an object
+`{ type: 'enabled'|'disabled' }` (Atria). The thinking object always carries a
+`type` field so a gateway that requires it never answers 400.
 
 `getProviderProfile()` returns the merged view, so every consumer
 (`buildToggleSupport`, `reconcileProviderSettings`, the agent-tab UI) sees the
-overlay without branching on a provider name. (`@anchor:provider-capability-overlay`)
-
-The overlay may also carry `toolingOverrides` (per-model function-channel
-pins): `openai.yaml` holds the `Atria-Dawn` prompt-channel override that used to
-live in `ProviderProfile.ts`. The dedicated `atria` provider ships its built-in
-tool allow-list in `resources/provider-capabilities/atria.yaml`.
+overlay without branching on a provider name.
 
 The agent tab's Model dropdown reads these capabilities at runtime: when the
 provider changes, a `provider_changed` message carries the full capability

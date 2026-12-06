@@ -22,7 +22,7 @@ capabilities:
   sessionManagement: false
   contextCompaction: false
   reasoning: true
-  webSearch: false
+  webSearch: true
   vision: false
   maxContextLength: 512000
 
@@ -78,7 +78,7 @@ quirks:
 
 providerCapabilities:
   search:
-    executor: none
+    executor: proxy
   custom:
     ui:
       reflected: false

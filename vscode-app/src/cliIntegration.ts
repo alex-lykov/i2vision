@@ -1019,9 +1019,16 @@ export class CLI {
     if (body.search === undefined && body.search_enabled !== undefined) body.search = body.search_enabled;
     // Providers that share the OpenAI wire protocol (e.g. atria) expect
     // thinking as an object { type: 'enabled'|'disabled' }, not a bare boolean.
-    // Gated on `config.openAi` so no provider-type branch is needed. (`@anchor:thinking-object-normalization`)
-    if (config.openAi && body.thinking !== undefined && typeof body.thinking !== 'object') {
-      body.thinking = { type: body.thinking ? 'enabled' : 'disabled' };
+    // Gated on `config.openAi` so no provider-type branch is needed. A bare
+    // boolean is wrapped; a pre-existing object without `type` (e.g. an
+    // effort hint) gets `type: 'enabled'` added so the upstream API never
+    // rejects the request with "thinking.type is required". (`@anchor:thinking-object-normalization` @task:T39)
+    if (config.openAi && body.thinking !== undefined) {
+      if (typeof body.thinking !== 'object' || body.thinking === null) {
+        body.thinking = { type: body.thinking ? 'enabled' : 'disabled' };
+      } else if ((body.thinking as Record<string, unknown>).type === undefined) {
+        body.thinking = { ...(body.thinking as Record<string, unknown>), type: 'enabled' };
+      }
     }
     if (request.user) body.user = request.user;
     if (request.tools && request.tools.length > 0) {

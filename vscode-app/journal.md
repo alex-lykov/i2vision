@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-06 — T39: Align provider config syncing mechanism
+- Outcome: atria now syncs config across YAML definitions, Settings UI and agent-tab footer — `capabilities.webSearch: true` is paired with `providerCapabilities.search.executor: proxy`, the openAi thinking payload is normalized to always carry a `type` field (fixing the atria `400 thinking.type is required` error), and the YAML overlay merge runs on every `getProviderProfile()` read.
+- Key decision: the overlay merge (via `applyProviderOverlay()` / `ProviderCapabilitiesConfigLoader`) is the source the UI reads; the Settings UI keeps writing `providers.<id>.model.*` runtime switches, and the YAML `capabilities.webSearch` declaration is documented as needing to stay aligned with `providerCapabilities.search.executor`.
+- Commit: ddb8258, 30731a9, b5d11d2
+- Task: tasks/done/T39-align-provider-config-syncing-mechanism.md
+
 ## 2026-12-05 — T38: Decouple atria into a separate provider
 - Outcome: Atria-Dawn is now a fully standalone provider driven by a data-driven `openAi` flag instead of hardcoded `providerType === 'atria'` / `providerId === 'atria'` branches. An `openAi?: boolean` field was added to `ProviderDefinition`/`RuntimeProviderConfig`/`_schema.json` and set `true` in `resources/providers/atria.yaml`. `ProviderFactory.createOpenAICompatibleProvider` now merges `case 'atria'` into `case 'openai'` and keys all atria-specific behavior (base URL default, vision default) on `registryConfig?.openAi` instead of `providerId === 'atria'`. `cliIntegration.ts` resolves `config.openAi` from the registry and gates the thinking-object normalization on it instead of `providerType === 'atria'`. Verified: no `=== 'atria'` / `providerId === 'atria'` branches remain in `src`; `tsc --noEmit` passes.
 - Key decision: Keep atria on its existing generic HTTP-shim transport (non-streaming, text-JSON tool channel) rather than migrating it to OpenAIProvider — the `openAi` flag only reuses OpenAI wire-protocol *logic* (auth header, `/chat/completions` transport shape, thinking-object normalization), not the full OpenAIProvider transport, so atria's contract is unchanged.

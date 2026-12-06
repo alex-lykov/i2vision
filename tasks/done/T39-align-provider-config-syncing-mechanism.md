@@ -46,15 +46,15 @@ Fix the configuration syncing mechanism between three layers: YAML provider defi
 
 See `tasks/README.md#definition-of-done`.
 
-- [ ] build green
-- [ ] `@task:T39` removed from src
-- [ ] `@doc:` anchors valid
-- [ ] README updated (if behaviour changed)
-- [ ] changelog `(T39)` bullet added
-- [ ] sync:check passes
-- [ ] moved to `tasks/done/`
-- [ ] journal.md updated
-- [ ] progress.md updated
+- [x] build green
+- [x] `@task:T39` removed from src
+- [x] `@doc:` anchors valid
+- [x] README updated (if behaviour changed)
+- [x] changelog `(T39)` bullet added
+- [x] sync:check passes
+- [x] moved to `tasks/done/`
+- [x] journal.md updated
+- [x] progress.md updated
 
 ## Acceptance criteria
 

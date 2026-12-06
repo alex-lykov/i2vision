@@ -1022,7 +1022,7 @@ export class CLI {
     // Gated on `config.openAi` so no provider-type branch is needed. A bare
     // boolean is wrapped; a pre-existing object without `type` (e.g. an
     // effort hint) gets `type: 'enabled'` added so the upstream API never
-    // rejects the request with "thinking.type is required". (`@anchor:thinking-object-normalization` @task:T39)
+    // rejects the request with "thinking.type is required". (`@anchor:thinking-object-normalization`)
     if (config.openAi && body.thinking !== undefined) {
       if (typeof body.thinking !== 'object' || body.thinking === null) {
         body.thinking = { type: body.thinking ? 'enabled' : 'disabled' };

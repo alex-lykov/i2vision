@@ -22,7 +22,7 @@ capabilities:
   sessionManagement: false
   contextCompaction: false
   reasoning: true
-  webSearch: true
+  webSearch: false
   vision: false
   maxContextLength: 512000
 
@@ -38,6 +38,8 @@ models:
       reasoning_effort:
         wireKey: reasoning_effort
         default: low
+      maxOutputTokens:
+        default: 65536
     capabilities:
       reasoning: true
       webSearch: false
@@ -78,7 +80,7 @@ quirks:
 
 providerCapabilities:
   search:
-    executor: proxy
+    executor: none
   custom:
     ui:
       reflected: false

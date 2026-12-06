@@ -620,6 +620,12 @@ export class CLI {
       }
     } catch { /* registry unavailable — openAi flag omitted */ }
 
+    // All providers reaching this path (atria and any custom open‑compatible
+    // provider) share the OpenAI wire protocol — bearer auth,
+    // `/chat/completions`, thinking as `{ type: 'enabled'|'disabled' }`.
+    // Ensure the flag is set even when the registry lookup fails. (`@anchor:openai-compatibility-flag`)
+    if (httpConfig.openAi !== true) httpConfig.openAi = true;
+
     // Apply provider-wide model request switches (stream, thinking, search,
     // etc.) from settings so they reach the HTTP shim for providers routed
     // through this path (atria, etc.) just like they do via

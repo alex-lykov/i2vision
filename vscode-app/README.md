@@ -341,7 +341,7 @@ field restores the built-in value. A missing or malformed file is non-fatal
 # resources/providers/atria.yaml
 providerCapabilities:
   search:
-    executor: proxy        # `capabilities.webSearch: true` + executor: proxy
+    executor: none         # atria has no web search; webSearch: false
   custom:
     ui:
       reflected: false

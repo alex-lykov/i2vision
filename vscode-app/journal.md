@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-06 — T39c: Correct atria search (none) + fix openAi flag fallback
+- Outcome: runtime testing proved atria's API ignores `search_enabled` — the earlier `executor: proxy` "fix" made the UI offer a search toggle the backend cannot honour, so the model was told "WEB SEARCH IS ON" but got no results and hallucinated. Reverted `atria.yaml` to a self-consistent state: `capabilities.webSearch: false`, model-level `webSearch: false`, `providerCapabilities.search.executor: none`. Also fixed the recurring `400 thinking.type is required`: `createProviderForProvider()` now sets `httpConfig.openAi = true` unconditionally for every provider reaching that path (atria + custom open-compatible), so the thinking-object normalization runs even when the registry lookup returns null. Added `maxOutputTokens: 65536` to the Atria-Dawn model options per the Oct-2026 release spec.
+- Key decision: atria has no web search (text-only model); the search toggle stays disabled. `nativeToolCalls` stays `false` / `tooling.mode: prompt` because the gateway returns tool calls as text-JSON in the reply, not native `tool_calls`.
+- Commit: (pending)
+- Task: tasks/done/T39-align-provider-config-syncing-mechanism.md
+
 ## 2026-12-06 — T39b: YAML→Settings default sync + footer search toggle
 - Outcome: two remaining sync gaps closed. (1) `reconcileProviderSettings()` now defaults `searchEnabled`/`thinkingEnabled` from the merged YAML capabilities (`search.executor` and `reasoning.supported`) instead of hardcoding `false`, so the Settings UI reflects provider intent on first run and after clearing a block. (2) `resources/agent-tab.html` `populateModelDropdown()` no longer hardcodes the search toggle to `false`; it derives `searchSupported` from `capabilities.search.executor` (falling back to the static `TOGGLE_SUPPORT` snapshot), so the agent-tab footer search toggle finally honours the YAML overlay for atria (`proxy`) and free-deepseek.
 - Key decision: the YAML providerCapabilities overlay is now the single source for BOTH the Settings default (via reconcile) and the footer toggle (via the `provider_changed` capabilities message); the settings file only stores the user's runtime overrides, never a provider's capability declaration.

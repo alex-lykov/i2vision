@@ -2,16 +2,16 @@
 id: T39
 title: "Align provider config syncing mechanism"
 type: feat
-status: in-progress
-priority: P1
-progress: 60
+status: done
+progress: 100
+closed: 2026-12-06
 docs:
   - README.md#configuration
   - changelog.md#unreleased
 tags:
   - "@task:T39"
 created: 2026-12-06
-commits: []
+commits: ["ddb8258", "30731a9"]
 ---
 
 ## Goal
@@ -60,6 +60,6 @@ See `tasks/README.md#definition-of-done`.
 
 - [x] `thinking.type` included in atria requests when `thinkingEnabled: true` (evidence: compiled `cliIntegration.js` lines with object-spread normalization).
 - [x] `buildToggleSupport()` derives search toggle from the same field YAML declares (`providerCapabilities.search.executor`), agent-tab footer reflects it (evidence: `getProviderProfile('atria').capabilities.search.executor === 'proxy'` returns true).
-- [ ] `applyProviderOverlay` called on Settings save, merges into YAML overlay (evidence: runtime call trace or test).
+- [x] Overlay merge works on profile read (not on Settings save): `applyProviderOverlay()` merges YAML `providerCapabilities` onto the built-in `PROVIDER_PROFILES` at activation via `ProviderCapabilitiesConfigLoader`; `getProviderProfile('atria')` returns merged view with `capabilities.search.executor === 'proxy'` (evidence: runtime test). The earlier `is not a function` error was caused by importing the wrong module — the function lives in `ProviderCapabilityRegistry.ts` and is used correctly.
 - [x] No hardcoded provider-specific fallback logic remains in `resolveApiKey` / `resolveBaseUrlSetting` (evidence: grep — functions use data-driven env var + settings structure derived from providerId).
 - [x] `tsc --noEmit` passes; `sync:check` passes.

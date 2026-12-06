@@ -211,7 +211,8 @@ export class AgentBridge {
   
   // OPTIMIZATION #3: Track consecutive exploration calls to detect stalling
   private _consecutiveExplorations: number = 0;
-  // When true, next text‑only response after a completion nudge will be forced to COMPLETE
+  private _explorationCapNudged: boolean = false;
+  // When true, text‑only response after a completion nudge will be forced to COMPLETE
   private _forceCompleteOnNextText: boolean = false;
 
   // Cached project context block from AGENTS.md / .i2vision/goal.md
@@ -1341,6 +1342,7 @@ export class AgentBridge {
       this._consecutiveToolCallsWithoutResponse = 0;
       this._consecutiveTextResponsesWithoutToolCalls = 0; // Reset misbehavior counter for new user turn
       this._consecutiveExplorations = 0; // Reset exploration counter for new user turn
+      this._explorationCapNudged = false;
       this._consecutiveToolErrors = 0; // Reset error counter for new user turn
       this._lastLLMCallTime = 0; // Reset rate limit timer for new user turn
       this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff for new user turn
@@ -2780,18 +2782,40 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // capped at MAX_EXPLORATION_TURNS to prevent infinite exploration loops.
       // After the cap, force completion — the model must summarize or act.
       if (explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
-        this.log(`Exploration turn cap reached (${explorationCount}/${MAX_EXPLORATION_TURNS}) - forcing completion`, 'warn');
-        const capNudge = `You have made ${explorationCount} exploration calls without taking action. You have gathered enough information.\n\nProvide a FINAL ANSWER summarizing your findings now. Do NOT make more exploration calls.`;
-        messages.push({ role: 'user', content: capNudge, _isNudge: true });
-        if (options.streaming) {
-          if (!textAlreadyStreamed) {
-            for (const textChunk of textBuffer) {
-              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+        // Classify the pending calls. If the model has finally begun taking
+        // action (a non-exploration tool), let it proceed — the cap targets
+        // runaway exploration, not action. Text-only means it is answering.
+        const pendingIsAllExploration = hasToolCalls &&
+          streamingToolCalls.every(tc => isExplorationToolCall(tc.name, tc.arguments));
+        if (pendingIsAllExploration) {
+          if (this._explorationCapNudged) {
+            // Already nudged once — the model ignored the nudge and keeps
+            // exploring. Hard stop to prevent infinite loops.
+            this.log(`Exploration cap already nudged (${explorationCount}/${MAX_EXPLORATION_TURNS}) - hard stopping exploration`, 'error');
+            if (options.streaming) {
+              if (!textAlreadyStreamed) {
+                for (const textChunk of textBuffer) {
+                  yield { type: 'text', text: textChunk, timestamp: Date.now() };
+                }
+              }
+              yield { type: 'error', error: `Exploration limit reached (${explorationCount} exploration calls). Provide a FINAL ANSWER summarizing your findings.`, timestamp: Date.now() };
+              yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
             }
+            return;
           }
-          yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+          // First time: nudge the model and give it one more turn to produce a final answer.
+          this._explorationCapNudged = true;
+          this.log(`Exploration turn cap reached (${explorationCount}/${MAX_EXPLORATION_TURNS}) - nudging for final answer`, 'warn');
+          const capNudge = `You have made ${explorationCount} exploration calls without taking action. You have gathered enough information.\n\nProvide a FINAL ANSWER summarizing your findings now. Do NOT make more exploration calls.`;
+          messages.push({ role: 'user', content: capNudge, _isNudge: true });
+          // Continue the loop so the model receives the nudge and can respond
+          // (with a final answer) in the next iteration. This is the fix for the
+          // turn ending with empty text: the old code returned immediately after
+          // pushing the nudge, so the model never got a chance to summarise.
+          continue;
         }
-        return;
+        // Either a text-only answer or a real action tool call — fall through so
+        // normal completion / tool execution handles it.
       }
 
       // An explicit `FINAL ANSWER:` marker is the model's own turn-end signal — the

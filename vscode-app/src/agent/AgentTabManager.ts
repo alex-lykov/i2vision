@@ -764,7 +764,14 @@ export class AgentTabManager {
       }
       if (!this.cancelTokenSource?.token.isCancellationRequested && !hasAgentError) {
         const cleanedResponse = this.cleanResponseText(responseText);
-        const assistantMessage: ChatMessage = { role: 'assistant', content: cleanedResponse, reasoning: accumulatedReasoning.trim() || undefined, toolCalls: tabState.accumulatedToolCalls.map(tc => ({ toolName: tc.toolName, args: tc.args, result: tc.result })), timestamp: Date.now() };
+        // Fallback: if model produced no text but did work (reasoning/tool calls),
+        // synthesize a minimal summary so the turn is visible on resume.
+        let assistantContent = cleanedResponse;
+        if (!assistantContent && (accumulatedReasoning.trim() || tabState.accumulatedToolCalls.length > 0)) {
+          const toolNames = tabState.accumulatedToolCalls.map(tc => tc.toolName).join(', ');
+          assistantContent = `Completed ${tabState.accumulatedToolCalls.length} tool call(s)${toolNames ? `: ${toolNames}` : ''}.`;
+        }
+        const assistantMessage: ChatMessage = { role: 'assistant', content: assistantContent, reasoning: accumulatedReasoning.trim() || undefined, toolCalls: tabState.accumulatedToolCalls.map(tc => ({ toolName: tc.toolName, args: tc.args, result: tc.result })), timestamp: Date.now() };
         tabState.history.push(assistantMessage);
       this.saveActiveTab(); // Persist immediately after each assistant response
         

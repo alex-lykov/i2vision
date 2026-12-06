@@ -1973,12 +1973,20 @@ function toggleHistorySidebar() {
       // Use capabilities from provider profile for dynamic UI generation
       const reasoningSupported = capabilities?.reasoning?.supported === true;
       const visionSupported = capabilities?.vision?.supported === true;
+      // Search support derives from the merged `capabilities.search.executor`
+      // (set by the YAML overlay, e.g. atria `providerCapabilities.search.executor:
+      // proxy`). Falls back to the static TOGGLE_SUPPORT snapshot when the message
+      // carries no capabilities. (`@anchor:provider-list`)
+      const searchExecutor = capabilities?.search?.executor;
+      const searchSupported = searchExecutor !== undefined && searchExecutor !== 'none'
+        ? true
+        : (TOGGLE_SUPPORT[currentProviderId]?.search ?? false);
       const allowedEfforts = capabilities?.reasoning?.allowedEfforts || [];
       const visionModelOverrides = capabilities?.vision?.modelOverrides || {};
       
       applyToggleSupport('reasoningToggleGroup', reasoningToggle, reasoningSupported,
         'Extended reasoning for this provider');
-      applyToggleSupport('searchToggleGroup', searchToggle, false,
+      applyToggleSupport('searchToggleGroup', searchToggle, searchSupported,
         'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
       
         // Reasoning effort dropdown - only show when reasoning is enabled and

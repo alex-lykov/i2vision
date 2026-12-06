@@ -18,7 +18,7 @@ endpoints:
 capabilities:
   streaming: true
   structuredMessages: true
-  nativeToolCalls: false
+  nativeToolCalls: true
   sessionManagement: false
   contextCompaction: false
   reasoning: true
@@ -54,8 +54,9 @@ retry:
     max: 10000
 
 # Streaming enabled: SSE frames carry reasoning in `reasoning_content` channel
-# (already parsed by cliIntegration.ts). Toggle `providers.atria.model.stream`
-# in Settings → Providers to disable SSE. (`@anchor:atria-non-stream-default`)
+# (already parsed by cliIntegration.ts) and tool calls in `tool_calls` (native
+# OpenAI-functions shape). Toggle `providers.atria.model.stream` in Settings →
+# Providers to disable SSE. (`@anchor:atria-non-stream-default`)
 
 stream:
   reader: sse-keepalive
@@ -64,7 +65,7 @@ stream:
   maxDurationMs: 600000
 
 tooling:
-  mode: prompt
+  mode: native
   extractors:
     - tag-tool-call
     - dsml

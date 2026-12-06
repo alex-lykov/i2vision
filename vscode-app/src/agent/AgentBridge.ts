@@ -1887,8 +1887,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // detection (bare JSON, YAML call_list, tool_call:) is unnecessary and
       // causes duplicate `tool_call_started` cards (one from text detection,
       // one from native call execution). Skip it.
-      // Per-model capability: prompt-channel models (Atria-Dawn) always need
-      // text-format detection even when the provider transport reports native calls.
+      // Per-model capability: prompt-channel models always need text-format
+      // detection even when the provider transport reports native calls.
       let skipTextFormatDetection = Boolean(getToolingChannel(getProviderProfile(this.config.model.provider), this.config.model.id) === 'native');
       let streamBuffer = '';
       // Reasoning produced by THIS iteration, kept so it can be attached to the
@@ -5020,9 +5020,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * Uses rateLimit.delayMs from settings multiplied by a backoff multiplier.
    * Also inserts a longer pause after rateLimit.maxCallsBeforePause consecutive calls.
    * The delay is applied only to models that use the prompt tool channel
-   * (functionChannel === 'prompt'), since those models (free-deepseek, Atria-Dawn,
-   * 3dllm, inception) emit tool calls as text-JSON and share the proxy-based
-   * rate-limit architecture. Native tool-call models (OpenAI, DeepSeek) are excluded.
+   * (functionChannel === 'prompt'), since those models (free-deepseek, 3dllm,
+   * inception) emit tool calls as text-JSON and share the proxy-based
+   * rate-limit architecture. Native tool-call models (OpenAI, DeepSeek, Atria)
+   * are excluded.
    */
   private async enforceLLMCallInterval(): Promise<void> {
     const profile = getProviderProfile(this.config.model.provider);
@@ -5053,7 +5054,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   /**
    * Called when an LLM call fails with a rate-limit or server error (502/503/429).
    * Increases the backoff multiplier to slow down subsequent calls.
-   * Applies only to prompt-channel models (free-deepseek, Atria-Dawn, 3dllm,
+   * Applies only to prompt-channel models (free-deepseek, 3dllm,
    * inception) that share the proxy rate-limit architecture.
    */
   private increaseRateLimitBackoff(): void {
@@ -5069,7 +5070,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   }
 
   /**
-   * Decay back‑off only for prompt-channel models (free-deepseek, Atria-Dawn, 3dllm,
+   * Decay back‑off only for prompt-channel models (free-deepseek, 3dllm,
    * inception) that share the proxy rate-limit architecture.
    */
   private decayRateLimitBackoff(): void {

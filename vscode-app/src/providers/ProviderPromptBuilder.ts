@@ -78,9 +78,11 @@ export class ProviderPromptBuilder {
 
     // Append tool calling format
     if (hasNativeTools) {
-      // For providers with REAL native tool_calls (OpenAI/GPT-4):
-      // Instruct to use the tool_calls field, not message text
-      prompt += '\n\n## TOOL CALLING FORMAT (NATIVE TOOLS)\n\nUse the `tool_calls` field in your response.\nDo NOT output tool calls in your message text.';
+      // For providers with REAL native tool_calls (OpenAI/GPT-4/Atria):
+      // Instruct to use the tool_calls field, not message text.
+      // Replicate the prompt-channel discipline: when a tool is needed,
+      // emit ONLY the tool call — no prose, no "Let me..." text.
+      prompt += '\n\n## TOOL CALLING FORMAT (NATIVE TOOLS)\n\nUse the `tool_calls` field in your response.\nDo NOT output tool calls in your message text.\n\nBEHAVIORAL RULE: When a tool call is needed, emit ONLY the tool call via the `tool_calls` field — no prose, no explanation, no "Let me..." text. Text output alongside tool calls is treated as an empty answer.';
     } else {
       // For text-based tool calling (DeepSeek XML, Ollama JSON):
       // Use provider-specific format from YAML

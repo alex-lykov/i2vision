@@ -231,8 +231,8 @@ export const NATIVE_TOOL_CHANNEL_RULE =
  */
 export function getTooling(profile: ProviderProfile, modelId?: string): ProviderTooling {
   // Per-model override takes precedence over profile-level tooling.
-  // Used for reasoning models (e.g. Atria-Dawn) that don't emit native tool
-  // calls on OpenAI-compatible gateways. (`@anchor:model-tooling`)
+  // Used for reasoning models on OpenAI-compatible gateways that may not
+  // emit native tool calls (e.g. Atria-Dawn on openai provider). (`@anchor:model-tooling`)
   if (modelId && profile.toolingOverrides) {
     const exact = profile.toolingOverrides[modelId];
     if (exact) return exact;
@@ -702,10 +702,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     },
   },
   // Atria — the Atria-Dawn agentic model (Shanghai AI Lab) behind an
-  // OpenAI-compatible gateway. Text-only reasoning model: no native tool calls
-  // (prompt channel), no search backend, no vision. The built-in tool allow-list
-  // (`experimental_supported_tools`) is managed in YAML:
-  // resources/providers/atria.yaml (providerCapabilities). (`@anchor:provider-capability-overlay`)
+  // OpenAI-compatible gateway. Native tool calling via function channel,
+  // reasoning in `reasoning_content`, no search backend, no vision. The
+  // built-in tool allow-list (`experimental_supported_tools`) is managed in
+  // YAML: resources/providers/atria.yaml (providerCapabilities).
+  // (`@anchor:provider-capability-overlay`)
   atria: {
     id: 'atria',
     defaultModel: 'Atria-Dawn',
@@ -715,7 +716,8 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     baseUrl: 'https://discovery-api.intern-ai.org.cn/v1',
     transport: {
       // Streaming enabled: SSE frames carry reasoning in `reasoning_content`
-      // channel (already parsed by cliIntegration.ts). Toggle
+      // channel (already parsed by cliIntegration.ts) and tool calls in
+      // `tool_calls` (native OpenAI-functions shape). Toggle
       // `providers.atria.model.stream` in Settings → Providers to disable SSE.
       // (@anchor:atria-stream-default)
       streaming: true,
@@ -729,9 +731,10 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     pricing: null,
     modelDefaults: { temperature: 0.2, maxTokens: 65536, topP: 0.95 },
     supportsThinking: true,
-    // Text-only reasoning model: the prompt channel teaches the text-JSON catalog
-    // because the gateway does not emit native `tool_calls`. (`@anchor:tooling-descriptor`)
-    tooling: { functionChannel: 'prompt', wireToolShape: 'none' },
+    // Native function channel: `choice.message.tool_calls` (Atria-Dawn gateway
+    // emits native `tool_calls`; no prompt-channel text-JSON parsing needed).
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
     capabilities: {

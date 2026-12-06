@@ -877,8 +877,14 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
     model.model = reconcileModelId(profile, model.model);
     if (model.temperature === undefined) model.temperature = profile.modelDefaults.temperature;
     if (model.contextLength === undefined) model.contextLength = profile.maxContextLength;
-    if (model.thinkingEnabled === undefined) model.thinkingEnabled = false;
-    if (model.searchEnabled === undefined) model.searchEnabled = false;
+    // Default search/thinking from YAML capabilities so Settings UI reflects provider intent
+    if (model.searchEnabled === undefined) {
+      const searchExec = profile.capabilities?.search?.executor;
+      model.searchEnabled = searchExec !== undefined && searchExec !== 'none';
+    }
+    if (model.thinkingEnabled === undefined) {
+      model.thinkingEnabled = profile.capabilities?.reasoning?.supported === true;
+    }
     if (model.stream === undefined) model.stream = profile.transport.streaming;
     
     // Validate reasoningEffort against capabilities

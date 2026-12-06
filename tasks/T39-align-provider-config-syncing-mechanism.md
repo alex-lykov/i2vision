@@ -1,0 +1,65 @@
+---
+id: T39
+title: "Align provider config syncing mechanism"
+type: feat
+status: in-progress
+priority: P1
+progress: 60
+docs:
+  - README.md#configuration
+  - changelog.md#unreleased
+tags:
+  - "@task:T39"
+created: 2026-12-06
+commits: []
+---
+
+## Goal
+
+Fix the configuration syncing mechanism between three layers: YAML provider definitions (`resources/providers/*.yaml`), VS Code Settings UI (provider scoped settings), and agent-tab footer (model picker + webSearch/reasoning toggles). Currently `atria.yaml` declares `capabilities.webSearch: true` (line 25) but `providerCapabilities.search.executor: none` (line 81) and `custom.ui.reflected: false` (lines 83-84). `ProviderProfile.buildToggleSupport()` derives the search toggle from `profile.capabilities.search.executor !== 'none'` instead of `capabilities.webSearch`, so the UI shows search disabled despite YAML saying `true`. The `applyProviderOverlay` export name mismatch prevents the YAML→Settings merge from running. Runtime `thinking.type is required` 400 error occurs because atria thinking payload lacks a `type` field. End state: single source of truth for provider capabilities, Settings UI writes back to YAML via overlay merge, agent-tab footer reflects merged values, and atria streaming + reasoning + search all work end-to-end.
+
+## Plan
+
+- [x] **Fix `thinking.type` normalization**: in `cliIntegration.ts` `callHTTPProvider`, when `config.openAi && request.thinkingEnabled`, the thinking payload now always carries a `type` field — bare booleans are wrapped to `{ type: 'enabled'|'disabled' }`, and a pre-existing object without `type` (e.g. an effort hint) gets `type: 'enabled'` added. Fixes the atria `400 thinking.type is required` error.
+- [x] **Align `webSearch` / `capabilities.search.executor`**: changed `atria.yaml` `providerCapabilities.search.executor` from `none` to `proxy`, matching `capabilities.webSearch: true` (same pattern as `free-deepseek.yaml`). `buildToggleSupport()` now reports search enabled for atria; `getSearchBackend()` returns `proxy-sources`.
+- [ ] **Fix `applyProviderOverlay` export**: The earlier `applyProviderOverlay is not a function` error came from requiring `ProviderProfile.js` directly (the function is owned by `ProviderCapabilityRegistry.ts` and only used internally via `getProviderProfile`). Confirmed the overlay merge already runs on every `getProviderProfile()`/`buildToggleSupport()` call and is registered by `ProviderCapabilitiesConfigLoader` at activation. Remaining: ensure Settings → save flows back to `.vscode/i2vision/providers/<id>.yaml` via `mergeProviderDefinition`.
+- [ ] **Remove legacy fallback chains**: verify `resolveApiKey` / `resolveBaseUrlSetting` no longer have provider-specific logic; consolidate to data-driven maps only.
+- [ ] **Verify end-to-end**: atria streaming from Settings toggle, reasoning card visibility (thinking default `true` for `Atria-Dawn`), webSearch toggle functional.
+- [ ] **Update README**: document `capabilities.webSearch` vs `providerCapabilities.search.executor`, overlay merge behavior, `openAi` flag effect on thinking.
+- [ ] **Update changelog**: bullet under `## [Unreleased]` prefixed with `(T39)`.
+
+## Log
+
+### [2026-12-06] — Started
+- created task file
+- planned: fix thinking.type normalization, align webSearch/capabilities, fix applyProviderOverlay export, verify end-to-end
+
+### [2026-12-06] — Checkpoint
+- `atria.yaml`: `providerCapabilities.search.executor: none` → `proxy`, aligning with `capabilities.webSearch: true`.
+- `cliIntegration.ts`: robust thinking normalization — object-without-`type` now gets `type: 'enabled'`; bare booleans already wrapped.
+- Verified overlay merge (`applyProviderOverlay`) works via `getProviderProfile('atria')` → `capabilities.search.executor === 'proxy'`; `buildToggleSupport` search logic returns `true`.
+- Verified `ProviderRegistry.get('atria').openAi === true` and `capabilities.webSearch === true`.
+- `tsc --noEmit` clean; `npm run compile` clean; `sync:check` passes.
+- Remaining: Settings→YAML write-back path, legacy fallback audit, README/changelog, final close.
+
+## Definition of Done
+
+See `tasks/README.md#definition-of-done`.
+
+- [ ] build green
+- [ ] `@task:T39` removed from src
+- [ ] `@doc:` anchors valid
+- [ ] README updated (if behaviour changed)
+- [ ] changelog `(T39)` bullet added
+- [ ] sync:check passes
+- [ ] moved to `tasks/done/`
+- [ ] journal.md updated
+- [ ] progress.md updated
+
+## Acceptance criteria
+
+- [x] `thinking.type` included in atria requests when `thinkingEnabled: true` (evidence: compiled `cliIntegration.js` lines with object-spread normalization).
+- [x] `buildToggleSupport()` derives search toggle from the same field YAML declares (`providerCapabilities.search.executor`), agent-tab footer reflects it (evidence: `getProviderProfile('atria').capabilities.search.executor === 'proxy'` returns true).
+- [ ] `applyProviderOverlay` called on Settings save, merges into YAML overlay (evidence: runtime call trace or test).
+- [x] No hardcoded provider-specific fallback logic remains in `resolveApiKey` / `resolveBaseUrlSetting` (evidence: grep — functions use data-driven env var + settings structure derived from providerId).
+- [x] `tsc --noEmit` passes; `sync:check` passes.

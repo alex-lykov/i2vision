@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-06 — T39b: YAML→Settings default sync + footer search toggle
+- Outcome: two remaining sync gaps closed. (1) `reconcileProviderSettings()` now defaults `searchEnabled`/`thinkingEnabled` from the merged YAML capabilities (`search.executor` and `reasoning.supported`) instead of hardcoding `false`, so the Settings UI reflects provider intent on first run and after clearing a block. (2) `resources/agent-tab.html` `populateModelDropdown()` no longer hardcodes the search toggle to `false`; it derives `searchSupported` from `capabilities.search.executor` (falling back to the static `TOGGLE_SUPPORT` snapshot), so the agent-tab footer search toggle finally honours the YAML overlay for atria (`proxy`) and free-deepseek.
+- Key decision: the YAML providerCapabilities overlay is now the single source for BOTH the Settings default (via reconcile) and the footer toggle (via the `provider_changed` capabilities message); the settings file only stores the user's runtime overrides, never a provider's capability declaration.
+- Commit: 735c414, 1ad09c9
+- Task: tasks/done/T39-align-provider-config-syncing-mechanism.md
+
 ## 2026-12-06 — T39: Align provider config syncing mechanism
 - Outcome: atria now syncs config across YAML definitions, Settings UI and agent-tab footer — `capabilities.webSearch: true` is paired with `providerCapabilities.search.executor: proxy`, the openAi thinking payload is normalized to always carry a `type` field (fixing the atria `400 thinking.type is required` error), and the YAML overlay merge runs on every `getProviderProfile()` read.
 - Key decision: the overlay merge (via `applyProviderOverlay()` / `ProviderCapabilitiesConfigLoader`) is the source the UI reads; the Settings UI keeps writing `providers.<id>.model.*` runtime switches, and the YAML `capabilities.webSearch` declaration is documented as needing to stay aligned with `providerCapabilities.search.executor`.

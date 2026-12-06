@@ -610,7 +610,35 @@ export class CLI {
     try {
       const registryConfig = this.providerFactory.getProviderRegistry()?.get(providerType);
       if (registryConfig?.openAi) httpConfig.openAi = true;
+      // Fallback: if registry lookup failed or openAi not in registry,
+      // check the provider's YAML kind (openai-compatible = should normalize thinking).
+      // This ensures atria always gets thinking normalization even if registry
+      // is unavailable (e.g. extension not fully initialised).
+      if (httpConfig.openAi !== true) {
+        const kind = registryConfig?.kind ?? config?.kind;
+        if (kind === 'openai-compatible') httpConfig.openAi = true;
+      }
     } catch { /* registry unavailable — openAi flag omitted */ }
+
+    // Apply provider-wide model request switches (stream, thinking, search,
+    // etc.) from settings so they reach the HTTP shim for providers routed
+    // through this path (atria, etc.) just like they do via
+    // createProviderFromConfig. (`@anchor:provider-model-switches`)
+    const providerModelSettings = config?.providers?.[providerType]?.model ?? {};
+    const requestSwitches = {
+      stream: providerModelSettings.stream,
+      searchEnabled: providerModelSettings.searchEnabled,
+      thinkingEnabled: providerModelSettings.thinkingEnabled,
+      maxOutputTokens: providerModelSettings.maxTokens,
+      reasoningEffort: providerModelSettings.reasoningEffort,
+      vision: providerModelSettings.visionEnabled,
+    };
+    for (const [key, value] of Object.entries(requestSwitches)) {
+      if (httpConfig[key] === undefined && value !== undefined) {
+        httpConfig[key] = value;
+      }
+    }
+
     return this.createHTTPProvider(providerType, baseUrl, httpConfig, modelId);
   }
 
@@ -973,7 +1001,10 @@ export class CLI {
     const body: any = {
       model: wireModel,
       messages: request.messages || [{ role: 'user', content: request.prompt }],
-      stream: request.stream || false
+      // Provider-wide model settings (`providers.<id>.model.stream`) outrank the
+      // per-request toggle, so the settings UI toggle is authoritative.
+      // Falls back to the request toggle, then false. (`@anchor:stream-toggle`)
+      stream: config?.stream ?? request.stream ?? false
     };
     
     if (request.temperature) body.temperature = request.temperature;

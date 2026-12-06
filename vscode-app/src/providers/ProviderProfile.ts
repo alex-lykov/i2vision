@@ -714,12 +714,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     maxContextLength: 512000,
     baseUrl: 'https://discovery-api.intern-ai.org.cn/v1',
     transport: {
-      // Non-streaming by default: Atria-Dawn (GLM-5.2) puts follow-up turns in
-      // the private reasoning_content channel and leaves content empty, so
-      // SSE streaming yields narration-only turns. The non-streaming path
-      // returns the full message in one shot.
-      // (@anchor:atria-non-stream-default)
-      streaming: false,
+      // Streaming enabled: SSE frames carry reasoning in `reasoning_content`
+      // channel (already parsed by cliIntegration.ts). Toggle
+      // `providers.atria.model.stream` in Settings → Providers to disable SSE.
+      // (@anchor:atria-stream-default)
+      streaming: true,
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
@@ -881,13 +880,6 @@ export function reconcileProviderSettings(settings: Record<string, unknown>): Pr
     if (model.thinkingEnabled === undefined) model.thinkingEnabled = false;
     if (model.searchEnabled === undefined) model.searchEnabled = false;
     if (model.stream === undefined) model.stream = profile.transport.streaming;
-    // Force OFF streaming when the profile declares it unsupported (e.g.
-    // Atria-Dawn puts reasoning in a private channel and leaves content empty,
-    // so SSE yields narration-only turns). A user-set ON is overridden here
-    // because streaming fundamentally does not work for this model.
-    if (profile.transport.streaming === false) {
-      model.stream = false;
-    }
     
     // Validate reasoningEffort against capabilities
     const caps = profile.capabilities;

@@ -41,7 +41,7 @@ export class ProviderFactory {
   getProviderRegistry(): ProviderRegistry | null {
     if (this.providerRegistry !== null) return this.providerRegistry;
     try {
-      const ext = vscode.extensions.getExtension('i2vision');
+      const ext = vscode.extensions.getExtension('i2vision.i2-vision-vscode');
       const extensionPath = ext?.extensionPath;
       const projectRoot =
         vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath || process.cwd();

@@ -60,13 +60,12 @@ export class ProviderRegistry {
     return path.join(this.projectRoot, '.vscode', 'i2vision', 'providers');
   }
 
-  /**
-   * Load all built-in provider definitions from `resources/providers/*.yaml`.
-   * Returns the ids that were loaded.
+  /** 
+   * Load user override definitions and return ids. Builtins are loaded 
+   * lazily on first `get()` call so the registry is always ready.
    */
   async initialize(): Promise<string[]> {
     const loaded: string[] = [];
-    this.loadBuiltinDir(loaded);
     this.loadOverrideDir(loaded);
     return loaded;
   }
@@ -151,6 +150,10 @@ export class ProviderRegistry {
 
   /** The resolved definition for a provider id, merging base + override. */
   get(id: string): RuntimeProviderConfig | undefined {
+    // Builtins are loaded synchronously on first access so a lookup issued
+    // immediately after construction (before `initialize()` resolves) still
+    // finds the definition — otherwise `openAi`/capabilities silently vanish.
+    if (this.builtins.size === 0) this.loadBuiltinDir([]);
     const base = this.builtins.get(id);
     if (!base) return undefined;
     const override = this.overrides.get(id);

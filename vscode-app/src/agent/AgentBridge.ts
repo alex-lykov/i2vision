@@ -241,12 +241,6 @@ export class AgentBridge {
 
   // Session state - persists across agent recreation
   private _sessionState?: AgentSessionState;
-  /**
-   * True once this conversation's provider session was created with the
-   * compacted prompt. Later turns then send only the new input instead of
-   * replaying the whole chat history, and the session keeps the earlier turns.
-   */
-  private _promptCompacted = false;
   private _searchCache: Map<string, { results: any[], timestamp: number }> = new Map();
   private static readonly SEARCH_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -862,11 +856,6 @@ export class AgentBridge {
     }
     
     this._sessionState = sessionState;
-    // `undefined` (older saved conversation) means unknown, not false: history
-    // stays injected so no earlier answer is lost.
-    if (sessionState.promptCompacted !== undefined) {
-      this._promptCompacted = sessionState.promptCompacted;
-    }
     this.log('Restoring session state...');
     
     // Restore visited paths
@@ -954,7 +943,6 @@ export class AgentBridge {
       lastTokenUsage: this._lastTokenUsage,
       proxySession: this.sessionManager?.getSessionState() ?? undefined,
       sessionManagerState: this.sessionManager?.serialize() ?? undefined,
-      promptCompacted: this._promptCompacted,
     };
   }
 
@@ -1315,7 +1303,6 @@ export class AgentBridge {
       this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff
       this._rateLimitRetries = 0; // Reset rate limit retry counter
       this._llmCallCount = 0; // Reset LLM call counter
-      this._promptCompacted = false; // Fresh session holds no earlier turns
       this.llmAdapter.lastKnownPromptTokens = 0; // Reset on fresh conversation
       this.llmAdapter.lastKnownMessageCount = 0;
       this.llmAdapter.lastKnownMessageChars = 0;
@@ -1380,14 +1367,12 @@ export class AgentBridge {
     // ("go on") was answered as if the earlier request had never been replied
     // to. Tool-call rounds are kept as one compact assistant turn so the model
     // still sees what it did without replaying the whole tool transcript.
-    // Skipped once the provider session already holds these turns: replaying
-    // them would pair the same earlier answer with a second copy of it.
-    //
-    const skipHistory = this._promptCompacted;
-    if (skipHistory && history && history.length > 0) {
-      this.log(`History not injected: provider session already holds ${history.length} earlier turn(s)`);
-    }
-    if (!skipHistory && history && history.length > 0) {
+    // Every LLM call is stateless — the provider receives only the messages
+    // we send, so conversation history must be injected on every turn.
+    // (The old skipHistory logic assumed a provider-side session retained
+    // earlier turns; that is not true for any wired provider, and dropping
+    // history here made continuation turns ("go on") lose all context.)
+    if (history && history.length > 0) {
       this.log(`Injecting ${history.length} historical messages into LLM context`);
       const assembled = AgentBridge.assembleHistory(history);
       messages.push(...assembled.messages);
@@ -1404,8 +1389,6 @@ export class AgentBridge {
       this.log('System prompt absent from continuation - resetting injection cache');
       this.llmAdapter.resetPromptInjectionFlags();
     }
-    // The provider session now holds every earlier turn of this conversation.
-    this._promptCompacted = true;
 
     // Store original user input for potential misbehavior rebuild.
     // `_sessionTask` keeps the first substantive instruction of the turn: a

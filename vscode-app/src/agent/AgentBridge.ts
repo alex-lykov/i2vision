@@ -2409,14 +2409,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           }
 
           // If the LLM provider did not include usage data (e.g. 3D LLM proxy SSE stream),
-          // estimate token usage so the context meter can still update.
-          if (!this._lastTokenUsage) {
-            const promptTokens = this.estimateTokens(messages);
-            const completionTokens = Math.ceil(responseText.length / 4);
-            this._lastTokenUsage = { prompt: promptTokens, completion: completionTokens, total: promptTokens + completionTokens };
-            this.llmAdapter.lastKnownPromptTokens = promptTokens;
-            this.log(`Estimated token usage (provider omitted usage): prompt=${promptTokens}, completion=${completionTokens}`);
-          }
+          // estimate token usage on EVERY iteration so the context meter updates
+          // as conversation grows. Do NOT gate on !this._lastTokenUsage — that would
+          // freeze the meter at the first iteration's value.
+          const promptTokens = this.estimateTokens(messages);
+          const completionTokens = Math.ceil(responseText.length / 4);
+          this._lastTokenUsage = { prompt: promptTokens, completion: completionTokens, total: promptTokens + completionTokens };
+          this.llmAdapter.lastKnownPromptTokens = promptTokens;
+          this.log(`Estimated token usage (provider omitted usage): prompt=${promptTokens}, completion=${completionTokens}`);
           
           // Persist metrics after streaming response completes for delta estimation
           this.llmAdapter.lastKnownMessageCount = messages.length;

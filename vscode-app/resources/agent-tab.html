@@ -119,7 +119,7 @@
     .btn-icon svg.agent-icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
     .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
-    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
+    .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;position:relative;}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
     /* ===== TOOL CARDS (refined) =====
        Layout contract (collapsed == expanded header, one row):
@@ -350,7 +350,7 @@
     .proxy-metric-fill.crit{background:#f85149}
     .proxy-close-btn{position:absolute;top:8px;right:8px;background:transparent;border:none;color:var(--vscode-foreground);cursor:pointer;font-size:1.1em}
     .proxy-close-btn:hover{color:var(--vscode-errorForeground)}
-    .auto-scroll-btn{position:sticky;bottom:12px;float:right;margin-right:8px;width:36px;height:36px;border-radius:50%;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1}
+    .auto-scroll-btn{position:sticky;bottom:8px;right:8px;width:36px;height:36px;border-radius:50%;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1}
     .auto-scroll-btn.visible{display:inline-flex}
     .auto-scroll-btn:hover{transform:scale(1.1)}
     .diff-view{font-family:var(--vscode-editor-font-family);font-size:0.82em;border:1px solid var(--vscode-panel-border);border-radius:4px;overflow:hidden;margin-top:6px}
@@ -2915,5 +2915,5 @@ function toggleHistorySidebar() {
       return category ? categoryIcons[category] : undefined;
     }
   </script>
-<script>(function(){var p=document.querySelector('.center-panel');if(!p)return;var b=document.createElement('button');b.className='auto-scroll-btn';b.innerHTML='\u2193';b.title='Scroll to bottom';p.appendChild(b);var n=true;var t=50;function c(){var h=p.scrollHeight-p.scrollTop-p.clientHeight;n=h<t;b.classList.toggle('visible',!n)}p.addEventListener('scroll',c,{passive:true});window.addEventListener('resize',c);window.autoScrollOnContentAdded=function(){if(n){p.scrollTop=p.scrollHeight;n=true;b.classList.remove('visible')}};window.autoScrollToBottom=function(){p.scrollTop=p.scrollHeight;n=true;b.classList.remove('visible')};b.addEventListener('click',function(){window.autoScrollToBottom()});c()})();</script></body>
+<script>(function(){var p=document.querySelector('.discussion');if(!p)return;var b=document.createElement('button');b.className='auto-scroll-btn';b.innerHTML='\u2193';b.title='Scroll to bottom';p.appendChild(b);var n=true;var t=50;function c(){var h=p.scrollHeight-p.scrollTop-p.clientHeight;n=h<t;b.classList.toggle('visible',!n)}p.addEventListener('scroll',c,{passive:true});window.addEventListener('resize',c);window.autoScrollOnContentAdded=function(){if(n){p.scrollTop=p.scrollHeight;n=true;b.classList.remove('visible')}};window.autoScrollToBottom=function(){p.scrollTop=p.scrollHeight;n=true;b.classList.remove('visible')};b.addEventListener('click',function(){window.autoScrollToBottom()});c()})();</script></body>
 </html>

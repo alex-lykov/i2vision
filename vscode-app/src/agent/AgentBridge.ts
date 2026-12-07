@@ -997,10 +997,11 @@ export class AgentBridge {
     }
 
     if (toolFilter === 'action_only') {
-      // ACTION-ONLY: only write/edit/execute tools. No read/explore tools.
-      // The model has enough information — it must take action now.
-      const actionTools = pick(['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit', 'get_file_context']);
-      this.log(`Tool filter: action_only (${actionTools.length}/${allTools.length} tools) - forcing action mode (write/edit/execute only, NO reads)`);
+      // ACTION-ONLY: write/edit/execute tools, but keep read tools available so
+      // the model can still inspect files it needs to edit (action_only no longer
+      // strips reads; it only forces a bias toward taking action).
+      const actionTools = pick(['apply_edits', 'write_file', 'run_terminal', 'run_build', 'git_commit', 'read_file', 'get_file_context', 'smart_search']);
+      this.log(`Tool filter: action_only (${actionTools.length}/${allTools.length} tools) - forcing action mode (write/edit/execute + reads)`);
       return actionTools;
     }
 
@@ -2770,7 +2771,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // EXPLORATION TURN CAP: Total exploration tool calls across the session
       // capped at MAX_EXPLORATION_TURNS to prevent infinite exploration loops.
       // After the cap, force completion — the model must summarize or act.
-      if (explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
+      if (this.stateMachine.context.intentType === 'exploration' && explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
         // Classify the pending calls. If the model has finally begun taking
         // action (a non-exploration tool), let it proceed — the cap targets
         // runaway exploration, not action. Text-only means it is answering.
@@ -4465,7 +4466,6 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
       contents: 'content',
       text: 'content',
       cmd: 'command',
-      command: 'cmd',
     };
     const normalized: Record<string, any> = {};
     for (const [key, value] of Object.entries(args)) {

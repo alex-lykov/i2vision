@@ -125,7 +125,7 @@ describe('getTools applies isToolUsable + the layer filter on every branch', () 
   it('AC7: action_only narrows the filtered set too', () => {
     const self = fakeThis();
     const result = getTools(self, 'action_only');
-    expect(names(result)).toEqual(['apply_edits']);
+    expect(names(result)).toEqual(['apply_edits', 'read_file', 'smart_search']);
     expect(self.toolRegistry.getLLMToolsByName).not.toHaveBeenCalled();
   });
 

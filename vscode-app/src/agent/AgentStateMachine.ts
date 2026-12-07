@@ -172,7 +172,7 @@ export enum AgentEvent {
 export const ACTION_TOOLS = ['apply_edits', 'write_file', 'git_commit', 'run_build'];
 
 /** Exploration/reading tools — these do NOT reset violation counters */
-export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file', 'get_file_context'];
+export const EXPLORATION_TOOLS = ['list_directory', 'search_files', 'read_file', 'get_file_context', 'smart_search'];
 
 /** Terminal tools — run_terminal counts as exploration (it's in
  * NUDGE_EXPLORATION_TOOLS because the model uses it for echo/dir/cat),

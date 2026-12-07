@@ -1640,6 +1640,7 @@ export class CLI {
     const results: SearchResult[] = [];
     const resultsMap = new Map<string, SearchResult>();
     const regex = new RegExp(pattern, 'i');
+    let resultsCapped = false;
 
     const textExtensions = this.fileExtensions.length > 0
       ? this.fileExtensions
@@ -1655,10 +1656,20 @@ export class CLI {
       }).join('\n');
     };
 
+    const checkCap = (): boolean => {
+      if (results.length >= 50) {
+        resultsCapped = true;
+        return true;
+      }
+      return false;
+    };
+
     const searchInDir = async (dir: string): Promise<void> => {
       try {
+        if (resultsCapped) return;
         const entries = await fs.promises.readdir(dir, {withFileTypes: true});
         for (const entry of entries) {
+          if (resultsCapped) return;
           if (entry.isDirectory() && ['build', '.gradle', '.idea', 'node_modules', '.git', 'out', 'bin', 'target', 'dist'].includes(entry.name)) {
             continue;
           }
@@ -1666,6 +1677,7 @@ export class CLI {
           if (entry.isDirectory() && !entry.name.startsWith('.')) {
             await searchInDir(fullPath);
           } else if (entry.isFile()) {
+            if (resultsCapped) return;
             if (regex.test(entry.name)) {
               if (!resultsMap.has(fullPath)) {
                 const result: SearchResult = {
@@ -1676,7 +1688,7 @@ export class CLI {
                 };
                 resultsMap.set(fullPath, result);
                 results.push(result);
-                if (results.length >= 50) return;
+                checkCap();
               }
             } else {
               const ext = path.extname(entry.name).toLowerCase();
@@ -1701,11 +1713,11 @@ export class CLI {
                       results.push({
                         path: fullPath,
                         matchCount: matches.length,
-                        matches: matches.slice(0, 5),
+                        matches,
                         matchedByName: false
                       });
                       resultsMap.set(fullPath, results[results.length - 1]);
-                      if (results.length >= 50) return;
+                      checkCap();
                     }
                   }
                 } catch {

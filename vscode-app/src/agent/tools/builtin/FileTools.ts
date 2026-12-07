@@ -250,9 +250,20 @@ export const fileTools: ToolDefinition[] = [
       }
       
       // TOKEN-EFFICIENT: Limit results to prevent context overflow
-      const MAX_RESULTS = 8; // Reduced from 10 to save tokens
-      const MAX_SNIPPETS_PER_FILE = 2; // Reduced from 3 to save tokens
-      const MAX_SNIPPET_LENGTH = 80; // Truncate long snippets
+      const MAX_RESULTS = 50; // Show up to 50 files; agent can trade tokens for line numbers
+      const MAX_SNIPPETS_PER_FILE = 8; // Show all match line numbers per file
+      const MAX_SNIPPET_LENGTH = 140; // Truncate at word boundary, stays visible longer
+
+      // Truncate text at a word boundary within maxLen chars
+      const truncateAtWordBoundary = (text: string, maxLen: number): string => {
+        if (text.length <= maxLen) return text;
+        const cut = text.substring(0, maxLen);
+        const lastSpace = cut.lastIndexOf(' ');
+        if (lastSpace > 0) {
+          return cut.substring(0, lastSpace).replace(/\s+$/, '') + '...';
+        }
+        return text.substring(0, maxLen - 1) + '...';
+      };
 
       // Format detailed results with line numbers and snippets
       const formatResult = (result: any): string => {
@@ -272,13 +283,12 @@ export const fileTools: ToolDefinition[] = [
             // `text` is not guaranteed (name-only or column-only matches);
             // guard so the formatter never throws on undefined.
             const text = typeof match?.text === 'string' ? match.text : '';
-            const truncatedText = text.length > MAX_SNIPPET_LENGTH
-              ? text.substring(0, MAX_SNIPPET_LENGTH) + '...'
-              : text;
+            const truncatedText = truncateAtWordBoundary(text, MAX_SNIPPET_LENGTH);
             output += `\n  L${match?.line ?? '?'}: ${truncatedText}`;
           }
           if (result.matches.length > MAX_SNIPPETS_PER_FILE) {
-            output += `\n  +${result.matches.length - MAX_SNIPPETS_PER_FILE} more`;
+            const remaining = result.matches.slice(MAX_SNIPPETS_PER_FILE).map((m: any) => `L${m?.line ?? '?'}`).join(', ');
+            output += `\n  more lines: ${remaining}`;
           }
         }
         return output;
@@ -287,15 +297,8 @@ export const fileTools: ToolDefinition[] = [
       const displayedCount = Math.min(results.length, MAX_RESULTS);
       const formatted = results.slice(0, MAX_RESULTS).map(formatResult);
 
-      if (results.length > MAX_RESULTS) {
-        return {
-          result: `Found ${results.length} files matching "${pattern}". Top ${displayedCount}:\n${formatted.join('\\n\\n')}\n\n💡 TIP: ${results.length - MAX_RESULTS} more files not shown. Read specific files with read_file, or refine your search pattern to be more specific.`,
-          error: 'MANY_RESULTS'
-        };
-      }
-
       return {
-        result: `Found ${results.length} file(s):\n\n${formatted.join('\\n\\n')}\n\n💡 TIP: Use apply_edits on the line numbers shown, or read_file with offset for more context.`
+        result: `Found ${results.length} file(s):\n\n${formatted.join('\n\n')}\n\n💡 TIP: Use apply_edits on the line numbers shown, or read_file with offset for more context.`
       };
     }
   },

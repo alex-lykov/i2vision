@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`search_files` tool now returns all match line numbers per file.** Previously `MAX_SNIPPETS_PER_FILE=2` hid most matches, forcing a full `read_file` just to get line numbers for `apply_edits`. Now shows up to 8 snippets per file with actual line numbers (`more lines: L743, L756, …`) instead of a blind `+N more` count. Truncation raised 80→140 chars with word-boundary cutting so matches stay visible. `FileTools.ts` lines 252–266, 280–292.
+
+### Changed
+- **`search_files` raises file limit 8→50 and removes `MANY_RESULTS` error.** Top-N results are a success, not an error; the error code triggered pointless agent retries. `FileTools.ts` lines 253, 297–302.
+- **`search_files` fixes double-escape bug (`\\n\\n` → `\n\n`).** Formatter now emits real newlines between file entries. `FileTools.ts` line 301.
+- **Collector (`CLIIntegration.searchFiles`) now returns all matches per file.** Removed `matches.slice(0, 5)` so `matchCount` and visible matches agree. `cliIntegration.ts` line 1716.
+- **Collector enforces 50-file cap globally.** The early `return` inside the recursive loop only bailed out of one directory; now a shared `resultsCapped` flag stops the entire walk. `cliIntegration.ts` lines 1643, 1659–1665, 1669, 1672, 1680, 1691, 1720.
+
 ### Changed
 - **Atria provider now uses native OpenAI-functions tool calling channel.** The `atria` profile's `tooling` descriptor changed from `functionChannel: 'prompt'` (text-JSON parsing via `AgentBridge.parseToolCallsFromText`) to `functionChannel: 'native'` / `wireToolShape: 'openai-functions'`. The gateway emits `tool_calls` in `choice.message.tool_calls` (OpenAI shape), and `resources/providers/atria.yaml` now declares `capabilities.nativeToolCalls: true` / `tooling.mode: native`. The atria prompt (`resources/provider-prompts/atria.yaml`) was updated to remove the text-JSON contract; the minimal base template now merges `GENERIC_BASE_TEMPLATE` for universal rules. The openai provider's per-model override for Atria-Dawn (prompt channel) remains for its own routing path. Implementation: `resources/providers/atria.yaml`, `src/providers/ProviderProfile.ts`, `src/agent/AgentBridge.ts`, `resources/provider-prompts/atria.yaml`.
 - **Native tool-calling prompt now forbids prose alongside tool calls.** With native tool calls the model emitted a free-form sentence ("I'll analyze…") *plus* the `tool_calls`, so the text streamed into its own card before the tool/process cards — the process card was no longer the last card and streaming looked broken. `ProviderPromptBuilder`'s native-tools section now states that when a tool call is needed the model must emit ONLY the tool call via `tool_calls` (no prose/explanation), matching the old prompt-channel "NOTHING ELSE" discipline. Implementation: `src/providers/ProviderPromptBuilder.ts`.

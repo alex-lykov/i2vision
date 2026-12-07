@@ -209,7 +209,7 @@ export const MAX_ACTION_VIOLATIONS = 2;
 export const MAX_ACTION_TEXT_ONLY = 3;
 
 /** Max total exploration tool calls before forcing completion (prevents infinite exploration loops) */
-export const MAX_EXPLORATION_TURNS = 12;
+export const MAX_EXPLORATION_TURNS = 8;
 
 /** Max total consecutive text-only responses before global hard stop */
 export const MAX_CONSECUTIVE_TEXT_ONLY = 4;
@@ -300,6 +300,9 @@ export interface StateContext {
   
   /** Current task description */
   taskDescription: string;
+
+  /** Force action mode — when true, COMPLETE is not terminal and transitions back to ACTION */
+  forceActionMode: boolean;
   
   /** Validated tool calls ready for execution */
   validatedToolCalls: Array<{ toolName: string; args: Record<string, any>; toolCallId: string }>;
@@ -368,6 +371,7 @@ export function createInitialContext(): StateContext {
     pendingPlanUpdates: [],
     intentType: 'default',
     taskDescription: '',
+    forceActionMode: false,
     validatedToolCalls: [],
     executionSequence: [],
     toolCallHistory: [],
@@ -727,7 +731,58 @@ export const TRANSITIONS: StateTransition[] = [
     description: 'Final answer provided after action violations exhausted',
     guard: (ctx) => ctx.consecutiveActionViolations >= MAX_ACTION_VIOLATIONS,
   },
-  
+
+  // COMPLETE → ACTION (force action mode: exploration cap reached or explicit force)
+  // When forceActionMode is true, COMPLETE is not terminal and we transition back to ACTION
+  {
+    from: AgentState.COMPLETE,
+    to: AgentState.ACTION,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    guard: (ctx) => ctx.forceActionMode,
+    description: 'Force action mode: tool calls received while in COMPLETE',
+    action: (ctx) => ({
+      consecutiveActionViolations: 0,
+      consecutiveTextOnly: 0,
+      forceActionMode: false,
+    }),
+  },
+  {
+    from: AgentState.COMPLETE,
+    to: AgentState.ACTION,
+    event: AgentEvent.TEXT_ONLY,
+    guard: (ctx) => ctx.forceActionMode,
+    description: 'Force action mode: text-only (final answer nudge) while in COMPLETE',
+    action: (ctx) => ({
+      consecutiveActionViolations: 0,
+      consecutiveTextOnly: 0,
+      forceActionMode: false,
+    }),
+  },
+  {
+    from: AgentState.COMPLETE,
+    to: AgentState.ACTION,
+    event: AgentEvent.REASONING,
+    guard: (ctx) => ctx.forceActionMode,
+    description: 'Force action mode: reasoning while in COMPLETE',
+    action: (ctx) => ({
+      consecutiveActionViolations: 0,
+      consecutiveTextOnly: 0,
+      forceActionMode: false,
+    }),
+  },
+  {
+    from: AgentState.COMPLETE,
+    to: AgentState.ACTION,
+    event: AgentEvent.PLAN_ONLY,
+    guard: (ctx) => ctx.forceActionMode,
+    description: 'Force action mode: plan-only while in COMPLETE',
+    action: (ctx) => ({
+      consecutiveActionViolations: 0,
+      consecutiveTextOnly: 0,
+      forceActionMode: false,
+    }),
+  },
+
 
   
   
@@ -1629,6 +1684,10 @@ export class AgentStateMachine {
   /** Get the tool filter mode based on state */
   getToolFilter(): 'all' | 'fix_only' | 'read_only' | 'action_only' {
     if (this._state === AgentState.COMPLETE || this._state === AgentState.FAILED) {
+      // When force action mode is active, COMPLETE is not terminal: offer action tools
+      if (this._context.forceActionMode) {
+        return 'action_only';
+      }
       return 'read_only';
     }
     if (this._context.inPlanLoop && this._context.consecutivePlans >= 2) {

@@ -25,6 +25,7 @@ close (see `tasks/README.md#definition-of-done`).
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
 | T39 | Align provider config syncing mechanism | 2026-12-06 | tasks/done/T39-align-provider-config-syncing-mechanism.md |
+| T40 | State machine COMPLETE dead-end fix (force action mode) | 2026-12-07 | tasks/done/T40-state-machine-deep-revision-exploration-action-pipeline-comp.md |
 | T35 | Atria-Dawn: force text-JSON tool calls (prompt/nudge alignment) | 2026-12-01 | tasks/done/T35-atria-dawn-force-text-json-tool-calls-not-native-prompt-mis.md |
 | T37 | Refactor provider config — eliminate hardcoded provider cases | 2026-12-05 | tasks/done/T37-refactor-provider-config-eliminate-hardcoded-cases.md |
 | T38 | Decouple atria into a fully separate provider | 2026-12-05 | tasks/done/T38-decouple-atria-into-separate-provider.md |
@@ -77,6 +78,7 @@ gantt
     T24 tooling composer :done, 2026-11-21, 1d
     T35 atria text-json tool calls :done, 2026-12-01, 1d
     T37 provider config refactor :done, 2026-12-05, 2d
+    T40 state machine force action :done, 2026-12-07, 0d
     section Now
     T4 context reload  :crit, 2026-10-29, 1d
 ```

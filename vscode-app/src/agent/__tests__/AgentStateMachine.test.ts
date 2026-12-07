@@ -19,6 +19,7 @@ import {
   AgentEvent,
   StateContext,
   createInitialContext,
+  MAX_EXPLORATION_TURNS,
 } from '../AgentStateMachine';
 
 suite('AgentStateMachine', () => {
@@ -615,6 +616,69 @@ suite('AgentStateMachine', () => {
       assert.strictEqual(stateMachine.context.iteration, 1); // Preserved
       assert.strictEqual(stateMachine.context.intentType, 'debug'); // Updated
     });
+  });
+});
+
+suite('T40: Force Action Mode', () => {
+  test('COMPLETE is terminal when forceActionMode is false', () => {
+    const sm = new AgentStateMachine();
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(sm.state, AgentState.COMPLETE);
+    assert.strictEqual(sm.getToolFilter(), 'read_only');
+  });
+
+  test('COMPLETE → ACTION transition when forceActionMode=true (TOOL_CALLS_RECEIVED)', () => {
+    const sm = new AgentStateMachine();
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(sm.state, AgentState.COMPLETE);
+
+    // Enable force action mode
+    sm.updateContext({ forceActionMode: true });
+
+    // Model responds with tool calls while in COMPLETE state
+    sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+    assert.strictEqual(sm.state, AgentState.ACTION);
+  });
+
+  test('COMPLETE → ACTION transition when forceActionMode=true (TEXT_ONLY)', () => {
+    const sm = new AgentStateMachine();
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(sm.state, AgentState.COMPLETE);
+
+    sm.updateContext({ forceActionMode: true });
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(sm.state, AgentState.ACTION);
+  });
+
+  test('getToolFilter returns action_only when COMPLETE + forceActionMode', () => {
+    const sm = new AgentStateMachine();
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(sm.getToolFilter(), 'read_only');
+    sm.updateContext({ forceActionMode: true });
+    assert.strictEqual(sm.getToolFilter(), 'action_only');
+  });
+
+  test('COMPLETE remains COMPLETE without forceActionMode', () => {
+    const sm = new AgentStateMachine();
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+    sm.dispatch(AgentEvent.TEXT_ONLY);
+    const result = sm.dispatch(AgentEvent.TEXT_ONLY);
+    assert.strictEqual(result.state, AgentState.COMPLETE);
+  });
+});
+
+suite('T40: Exploration cap', () => {
+  test('MAX_EXPLORATION_TURNS is 8', () => {
+    assert.strictEqual(MAX_EXPLORATION_TURNS, 8);
   });
 });
 

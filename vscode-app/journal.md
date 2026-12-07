@@ -17,6 +17,19 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-07 — T40: State machine COMPLETE dead-end fix (force action mode)
+- Outcome: state machine reached COMPLETE after read-only exploration (11+ iterations) and never transitioned back to ACTION, leaving the model with only read tools and no way to apply edits. Changes:
+  - Added `forceActionMode` flag to `StateContext`; `getToolFilter()` returns `action_only` when COMPLETE+forceActionMode instead of `read_only`.
+  - Added four `COMPLETE → ACTION` transitions (guarded by `forceActionMode`) for events: `TOOL_CALLS_RECEIVED`, `TEXT_ONLY`, `REASONING`, `PLAN_ONLY`.
+  - Lowered `MAX_EXPLORATION_TURNS` from 12 → 8.
+  - `AgentBridge` enables force action mode at exploration threshold (4 for action tasks, 15 for explore tasks) via `_setForceActionMode()` helper syncing bridge + state machine.
+  - Search dedup already present via `SearchCache.findSimilarSearch()`.
+  - Unit tests cover COMPLETE→ACTION transitions, tool filter, exploration cap constant.
+  - Implementation: `src/agent/AgentStateMachine.ts`, `src/agent/AgentBridge.ts`, `src/agent/__tests__/AgentStateMachine.test.ts`.
+- Key decision: force action mode is triggered by exploration cap threshold, not by the state machine itself; this keeps the FSM decoupled from policy while the bridge encodes the "enough exploration" heuristic.
+- Commit: <sha>
+- Task: tasks/done/T40-state-machine-deep-revision-exploration-action-pipeline-comp.md
+
 ## 2026-12-06 — T39c: Correct atria search (none) + fix openAi flag fallback
 - Outcome: runtime testing proved atria's API ignores `search_enabled` — the earlier `executor: proxy` "fix" made the UI offer a search toggle the backend cannot honour, so the model was told "WEB SEARCH IS ON" but got no results and hallucinated. Reverted `atria.yaml` to a self-consistent state: `capabilities.webSearch: false`, model-level `webSearch: false`, `providerCapabilities.search.executor: none`. Also fixed the recurring `400 thinking.type is required`: `createProviderForProvider()` now sets `httpConfig.openAi = true` unconditionally for every provider reaching that path (atria + custom open-compatible), so the thinking-object normalization runs even when the registry lookup returns null. Added `maxOutputTokens: 65536` to the Atria-Dawn model options per the Oct-2026 release spec.
 - Key decision: atria has no web search (text-only model); the search toggle stays disabled. `nativeToolCalls` stays `false` / `tooling.mode: prompt` because the gateway returns tool calls as text-JSON in the reply, not native `tool_calls`.

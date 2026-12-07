@@ -276,6 +276,12 @@ export class AgentBridge {
   private _lastSearchFiles: string[] = [];
   private _lastSearchIteration: number = 0;
   
+  /** Set force action mode — updates both bridge flag and state machine context */
+  private _setForceActionMode(v: boolean): void {
+    this._forceActionMode = v;
+    this.stateMachine.updateContext({ forceActionMode: v });
+  }
+  
   // Strategy rotation for repeated failures
   private _triedStrategies: Set<string> = new Set();
   private _strategyRotationCount: number = 0;
@@ -1299,7 +1305,7 @@ export class AgentBridge {
       this._consecutiveToolCallsWithoutResponse = 0;
       this._consecutiveTextResponsesWithoutToolCalls = 0;
       this._toolCallHistory = [];
-      this._forceActionMode = false;
+      this._setForceActionMode(false);
       this._rateLimitBackoffMultiplier = 1; // Reset rate limit backoff
       this._rateLimitRetries = 0; // Reset rate limit retry counter
       this._llmCallCount = 0; // Reset LLM call counter
@@ -1336,7 +1342,7 @@ export class AgentBridge {
       this._rateLimitRetries = 0; // Reset rate limit retry counter for new user turn
       this._llmCallCount = 0; // Reset LLM call counter for new user turn
       this._toolCallHistory = [];
-      this._forceActionMode = false; // Fresh start for new message — don't carry over mode
+      this._setForceActionMode(false); // Fresh start for new message — don't carry over mode
       this._consecutiveEmptyResponses = 0; // Reset empty-response counter for new user turn
     }
 
@@ -2969,7 +2975,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             if (this.llmAdapter) this.llmAdapter.resetPromptInjectionFlags();
             
             // Reset forceActionMode after context rebuild — the model starts fresh
-            this._forceActionMode = false;
+            this._setForceActionMode(false);
 
             // T10 FIX: reset the consecutive-text counter after a successful
             // rebuild. Otherwise the very next text turn escalates to 2/3 and
@@ -3719,7 +3725,7 @@ Reset your approach completely. If unsure, ask for clarification.`;
             // Must actually END the turn. Previously this only reset counters and
             // pushed a nudge, so the loop kept running for 30+ more iterations after
             // the "HARD STOP: 5 consecutive errors" line (11:15:15 → 11:19:13 runaway).
-            this._forceActionMode = false;
+            this._setForceActionMode(false);
             this._consecutiveToolErrors = 0;
             this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
             if (options.streaming) {
@@ -3916,11 +3922,11 @@ Example:
             this.log(`LOOP ESCALATION: ${loopTool} repeated after nudge (count=${(this as any)._loopDetectCount}). Dispatching LOOP_DETECTED.`, 'error');
             this.stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
             messages.push({ role: 'user', content: `❌ STOPPED: repeated tool call pattern (${loopTool}) persisted after a warning. Terminating to avoid an infinite loop.`, _isNudge: true });
-            this._forceActionMode = false; //true;
+            this._setForceActionMode(false);
           } else {
             const loopMsg = `❌ CRITICAL: Detected repeated tool call pattern (${loopTool}). STOP exploring and provide a final answer.`;
             messages.push({ role: 'user', content: loopMsg, _isNudge: true });
-            this._forceActionMode = false; //true;
+            this._setForceActionMode(false);
           }
         } else {
           // Not a loop -> reset the escalation counter.
@@ -3958,7 +3964,14 @@ Example:
 
 Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._consecutiveToolCallsWithoutResponse = 0;
-          //this._forceActionMode = true; // WORKAROUND: do not latch action-only
+          // Latch action-only mode for action tasks so the next
+          // getTools() call offers write/execute tools instead of read tools.
+          // This is what actually unblocks the COMPLETE dead-end: the model is
+          // told to act AND handed the tools to act with. Exploration tasks
+          // (pure read/analysis requests) are exempt — they should summarize.
+          if (!isExplorationTask) {
+            this._setForceActionMode(true);
+          }
         } else if (isExplorationTask && explorationCount >= 10 && totalActionCount === 0) {
           // Warn exploration tasks at 10+ calls
           this.log(`Exploration task (${taskType}) - ${explorationCount} exploration calls, nudging toward completion`);
@@ -3971,7 +3984,7 @@ Do NOT search, list, or read any more files. RESPOND NOW.`;
           }
         } else if (realActionCount > 0 && this._forceActionMode) {
           this.log(`Force action mode: REAL action tool detected (${realActionTools.join('/')}) - resetting`);
-          this._forceActionMode = false;
+          this._setForceActionMode(false);
         } else if (terminalActionCount > 0 && this._forceActionMode && explorationCount > 4) {
           this.log(`Terminal action detected but exploration continues (${explorationCount} explorations) - keeping force action mode`);
           this._autoNudge = `⚠️ You are using run_terminal to READ files instead of taking ACTION. This is still exploration.
@@ -4010,7 +4023,7 @@ Reading files via terminal (run_terminal) does NOT count as action.`;
         // Real progress: clear the counter AND release the action-only latch.
         this._consecutiveExplorations = 0;
         if (this._forceActionMode) {
-          this._forceActionMode = false;
+          this._setForceActionMode(false);
           this.log('Mutation detected - clearing action-only mode latch');
         }
       } else if (currentCallIsAllExploration) {
@@ -4045,7 +4058,7 @@ IMMEDIATELY use one of these:
 Do NOT continue exploring. ACTION REQUIRED NOW.`;
         
           messages.push({ role: 'user', content: hardStopMessage, _isNudge: true });
-          //this._forceActionMode = true;
+          this._setForceActionMode(true);
           this.log(`HARD STOP: ${this._consecutiveExplorations} consecutive explorations - forcing action mode`, 'error');
         }
       }

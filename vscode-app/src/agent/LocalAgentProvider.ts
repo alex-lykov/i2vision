@@ -242,7 +242,32 @@ export class LocalAgentProvider {
     const finalConfig = layerConfig 
       ? this.mergeConfigs(this.defaultConfig || this.createDefaultConfig(layer), layerConfig)
       : (this.defaultConfig || this.createDefaultConfig(layer));
-
+    
+    // === NEW: Merge JSON provider settings as overrides on top of YAML ===
+    // JSON settings from the Settings panel (`.vscode/i2-vision-settings.json`)
+    // take precedence over YAML defaults so user-configured values persist
+    // across agent restarts. (`@anchor:json-overrides-yaml-config`)
+    // Track which fields came from JSON so profile defaults don't clobber them.
+    const jsonOverrides = new Set<string>();
+    try {
+      const jsonSettings = this.agentSettings.getSettings() as any;
+      const providerJson = jsonSettings?.providers?.[finalConfig.model.provider];
+      if (providerJson && providerJson.model) {
+        const { model } = providerJson;
+        if (model.thinkingEnabled !== undefined) { finalConfig.model.thinkingEnabled = model.thinkingEnabled; jsonOverrides.add('thinkingEnabled'); }
+        if (model.searchEnabled !== undefined) { finalConfig.model.searchEnabled = model.searchEnabled; jsonOverrides.add('searchEnabled'); }
+        if (model.temperature !== undefined) { finalConfig.model.temperature = model.temperature; jsonOverrides.add('temperature'); }
+        if (model.contextLength !== undefined) { finalConfig.model.contextLength = model.contextLength; jsonOverrides.add('contextLength'); }
+        if (model.maxOutputTokens !== undefined) { finalConfig.model.maxOutputTokens = model.maxOutputTokens; jsonOverrides.add('maxOutputTokens'); }
+        if (model.topP !== undefined) { finalConfig.model.topP = model.topP; jsonOverrides.add('topP'); }
+        if (model.reasoningEffort !== undefined) { finalConfig.model.reasoningEffort = model.reasoningEffort; jsonOverrides.add('reasoningEffort'); }
+        if (model.visionEnabled !== undefined) { finalConfig.model.vision = model.visionEnabled; jsonOverrides.add('vision'); }
+        this.log(`JSON overrides applied for provider "${finalConfig.model.provider}": ${[...jsonOverrides].join(', ')}`);
+      }
+    } catch {
+      // Settings unavailable — continue without overrides
+    }
+    
     // Layer-B data driven: resolve stale model ids and the context window from
     // the provider profile — no provider-name branching.
     const profile = getProviderProfile(finalConfig.model.provider);
@@ -296,15 +321,16 @@ export class LocalAgentProvider {
       await this.saveConfig(layerName, finalConfig);
     }
 
-    if (activeProfile.maxContextLength && activeProfile.maxContextLength !== finalConfig.model.contextLength) {
+    // Profile defaults only apply when the user has NOT explicitly set the value via JSON.
+    if (activeProfile.maxContextLength && activeProfile.maxContextLength !== finalConfig.model.contextLength && !jsonOverrides.has('contextLength')) {
       const oldCtx = finalConfig.model.contextLength;
       finalConfig.model.contextLength = activeProfile.maxContextLength;
-      this.log(`contextLength from provider profile: ${oldCtx} -> ${activeProfile.maxContextLength}`);
+      this.log(`contextLength from provider profile (default): ${oldCtx} -> ${activeProfile.maxContextLength}`);
     }
-    if (activeProfile.modelDefaults?.maxTokens && finalConfig.model.maxOutputTokens !== activeProfile.modelDefaults.maxTokens) {
+    if (activeProfile.modelDefaults?.maxTokens && activeProfile.modelDefaults.maxTokens !== finalConfig.model.maxOutputTokens && !jsonOverrides.has('maxOutputTokens')) {
       const oldMax = finalConfig.model.maxOutputTokens;
       finalConfig.model.maxOutputTokens = activeProfile.modelDefaults.maxTokens;
-      this.log(`maxOutputTokens from provider profile: ${oldMax} -> ${activeProfile.modelDefaults.maxTokens}`);
+      this.log(`maxOutputTokens from provider profile (default): ${oldMax} -> ${activeProfile.modelDefaults.maxTokens}`);
     }
     
     this.configCache.set(cacheKey, finalConfig);

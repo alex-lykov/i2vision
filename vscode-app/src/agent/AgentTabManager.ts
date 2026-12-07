@@ -595,12 +595,14 @@ export class AgentTabManager {
     // continuation / new / trivial are determined by the configured policy; see
     // TaskTracker.readContinuationPolicy(). Explicit @task:TNNN anchors always win.
     const taskId = await this.bindTaskForTurn(userInput, currentFile);
+    // Declared outside the try so the catch block can preserve any partially
+    // streamed answer when persisting turn state after an unhandled exception.
+    let responseText = '';
     try {
       tabState.accumulatedToolCalls = [];
       this._syntheticSearchCardSent = false;
       this.cancelTokenSource = new vscode.CancellationTokenSource();
       this.currentAgentBridge.setCancellationTokenSource(this.cancelTokenSource);
-      let responseText = '';
       // @task:T23 — characters already forwarded to the webview as
       // `streaming_text`. When every character was streamed, `assistant_response`
       // must not carry `content` again: the card already exists and a second
@@ -803,10 +805,19 @@ export class AgentTabManager {
         this.updateTask(taskId, { status: 'completed', detail: `Completed with ${tabState.accumulatedToolCalls.length} tool call(s)`, progress: 100 });
       } else if (hasAgentError && !this.cancelTokenSource?.token.isCancellationRequested) {
         // Add the error as an assistant message to history so the user sees it on resume.
-        // The text-only message will be filtered out when injecting into LLM context
-        // (no toolCalls), so it won't confuse the model.
+        // Preserve accumulated reasoning and tool calls so a resumed session
+        // ("continue") sees what was already explored and does not restart
+        // project exploration from scratch. (Previously this path dropped both,
+        // so a hard-stopped turn — e.g. the exploration-cap error — left the
+        // model with no tool-call record on resume.)
         const errorContent = responseText || 'Agent encountered an error.';
-        const assistantMessage: ChatMessage = { role: 'assistant', content: `⚠️ ${errorContent}`, timestamp: Date.now() };
+        const assistantMessage: ChatMessage = {
+          role: 'assistant',
+          content: `⚠️ ${errorContent}`,
+          reasoning: accumulatedReasoning.trim() || undefined,
+          toolCalls: tabState.accumulatedToolCalls.map(tc => ({ toolName: tc.toolName, args: tc.args, result: tc.result })),
+          timestamp: Date.now(),
+        };
         tabState.history.push(assistantMessage);
         // @anchor:agent-tasks-registry — mark the execution task as failed.
         this.updateTask(taskId, { status: 'failed', detail: 'Agent encountered an error', progress: 100 });
@@ -849,6 +860,28 @@ export class AgentTabManager {
         this.sendToWebview({ command: 'error', error: error.message, timestamp: Date.now() });
         // @anchor:agent-tasks-registry — record the failure in the task registry.
         this.updateTask(taskId, { status: 'failed', detail: error.message, progress: 100 });
+        // Preserve accumulated reasoning and tool calls so a resumed session
+        // ("continue") sees what was already explored and does not restart
+        // project exploration from scratch. (Previously an unhandled exception
+        // left only the user message in history with no record of tool calls or
+        // reasoning.)
+        const assistantMessage: ChatMessage = {
+          role: 'assistant',
+          content: `⚠️ ${error.message || 'An unexpected error occurred.'}`,
+          reasoning: accumulatedReasoning.trim() || undefined,
+          toolCalls: tabState.accumulatedToolCalls.map(tc => ({ toolName: tc.toolName, args: tc.args, result: tc.result })),
+          timestamp: Date.now(),
+        };
+        tabState.history.push(assistantMessage);
+        try {
+          tabState.sessionState = this.currentAgentBridge.getSessionState();
+          this.saveActiveTab();
+          if (settings.agent.autoSaveConversation && this.historyManager) {
+            await this.historyManager.save(this.activeTabId!, tabState.history, tabState.layer, tabState.sessionState);
+          }
+        } catch (saveErr) {
+          this.log('Failed to save history after exception: ' + (saveErr as Error).message);
+        }
       } else {
         // @anchor:agent-tasks-registry — record cancellation.
         this.updateTask(taskId, { status: 'cancelled', detail: 'Cancelled by user', progress: 100 });

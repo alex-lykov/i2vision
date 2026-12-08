@@ -3,7 +3,13 @@
 ## [Unreleased]
 
 ### Fixed
-- **`search_files` tool now returns all match line numbers per file.** Previously `MAX_SNIPPETS_PER_FILE=2` hid most matches, forcing a full `read_file` just to get line numbers for `apply_edits`. Now shows up to 8 snippets per file with actual line numbers (`more lines: L743, L756, …`) instead of a blind `+N more` count. Truncation raised 80→140 chars with word-boundary cutting so matches stay visible. `FileTools.ts` lines 252–266, 280–292.
+- **(T41) `list_directory` flat mode now shows directories with trailing `/`.** Previously directories were only included when `recursive=true`, hiding them from the model in flat mode. Now directories appear with a trailing slash (e.g., `src/`) so the model can distinguish them from files and navigate into them. `cliIntegration.ts` lines 1606–1614.
+- **(T41) Latency warning no longer climbs monotonically.** The agent tab was recording cumulative elapsed time (`Date.now() - agentRunStart`) as per-request latency, causing the running average to grow without bound. Removed the erroneous `recordLatency` calls; actual per-request latency tracking can be added later if needed. `AgentTabManager.ts` lines 682, 723.
+- **(T41) Reasoning token streaming batched to ~100ms.** Both FreeDeepSeek and 3D LLM providers now accumulate reasoning deltas and flush at most every 100ms instead of yielding per-token, reducing log volume and webview churn. `FreeDeepSeekProvider.ts` lines 405–507, `ThreeDLlmProvider.ts` lines 305–397.
+
+### Added
+- **(T41) EXPLORING state in agent state machine with policy-based read-only tool allowlist.** On `explore`/`analyze`/`default` intent, the machine enters `EXPLORING`; read-only tool calls keep it there; any mutating call transitions to `REASONING`; `TEXT_ONLY` ends exploration cleanly. The tool array stays constant; the policy is enforced at dispatch via `getToolFilter()` returning `'read_only'` in EXPLORING. `AgentStateMachine.ts` lines 38, 565–691, 1759–1765; `AgentBridge.ts` lines 955–1009.
+
 
 ### Changed
 - **`search_files` raises file limit 8→50 and removes `MANY_RESULTS` error.** Top-N results are a success, not an error; the error code triggered pointless agent retries. `FileTools.ts` lines 253, 297–302.

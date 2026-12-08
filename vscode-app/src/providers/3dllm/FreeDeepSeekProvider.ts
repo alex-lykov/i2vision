@@ -405,6 +405,8 @@ export class FreeDeepSeekProvider implements LLMProvider {
     const toolCallAcc = new Map<number, { id: string; name: string; arguments: string }>();
     let streamedText = false;
     let streamedReasoning = false;
+    let reasoningBuffer = '';
+    let lastReasoningYield = Date.now();
 
     while (true) {
       const { done, value } = await reader.read();
@@ -432,7 +434,13 @@ export class FreeDeepSeekProvider implements LLMProvider {
           if (reasoning) {
             fullReasoning += reasoning;
             streamedReasoning = true;
-            yield { reasoning, done: false };
+            reasoningBuffer += reasoning;
+            const now = Date.now();
+            if (now - lastReasoningYield >= 100) {
+              yield { reasoning: reasoningBuffer, done: false };
+              reasoningBuffer = '';
+              lastReasoningYield = now;
+            }
           }
           const tcDeltas = delta?.tool_calls;
           if (Array.isArray(tcDeltas)) {
@@ -484,12 +492,19 @@ export class FreeDeepSeekProvider implements LLMProvider {
           }
           if (delta?.reasoning_content) {
             fullReasoning += delta.reasoning_content;
-            yield { reasoning: delta.reasoning_content, done: false };
+            streamedReasoning = true;
+            reasoningBuffer += delta.reasoning_content;
           }
         } catch (e) {
           // ignore
         }
       }
+    }
+
+    // Flush any batched reasoning not yet yielded at end of stream.
+    if (reasoningBuffer.length > 0) {
+      yield { reasoning: reasoningBuffer, done: false };
+      reasoningBuffer = '';
     }
 
     // The proxy may buffer the entire body, in which case nothing was yielded

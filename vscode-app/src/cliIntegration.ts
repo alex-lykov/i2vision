@@ -1606,9 +1606,13 @@ export class CLI {
         const relativePath = path.relative(this.workspaceRoot, fullPath);
         if (entry.isFile()) {
           results.push(relativePath);
-        } else if (entry.isDirectory() && recursive) {
-          const subResults = await this.listFiles(fullPath, recursive);
-          results.push(...subResults);
+        } else if (entry.isDirectory()) {
+          // Always show directories with trailing / so model can distinguish
+          results.push(relativePath + '/');
+          if (recursive) {
+            const subResults = await this.listFiles(fullPath, recursive);
+            results.push(...subResults);
+          }
         }
       }
     } catch {

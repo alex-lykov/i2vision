@@ -34,6 +34,9 @@ export enum AgentState {
   /** Understanding user intent, classifying task type, gathering initial context */
   INTENT = 'INTENT',
   
+  /** EXPLORING: Read-only exploration phase (search, read, list) — no mutating tools allowed */
+  EXPLORING = 'EXPLORING',
+
   /** REASONING: Analyzing problem, gathering context (text analysis allowed, max 2 turns) */
   REASONING = 'REASONING',
 
@@ -559,12 +562,26 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
+    // INTENT → EXPLORING (explore/analyze/default tasks)
+  {
+    from: AgentState.INTENT,
+    to: AgentState.EXPLORING,
+    event: AgentEvent.INTENT_CLASSIFIED,
+    guard: (ctx) => ctx.intentType === 'explore' || ctx.intentType === 'analyze' || ctx.intentType === 'default',
+    description: 'Exploration/analysis intent classified, entering exploring phase',
+    action: (ctx) => ({
+      consecutiveReasoning: 0,
+      consecutiveTextOnly: 0,
+    }),
+  },
+
   // INTENT → REASONING (start with analysis phase)
   { 
     from: AgentState.INTENT, 
     to: AgentState.REASONING, 
     event: AgentEvent.INTENT_CLASSIFIED,
-    description: 'Intent classified, entering reasoning phase',
+    guard: (ctx) => !(ctx.intentType === 'explore' || ctx.intentType === 'analyze' || ctx.intentType === 'default'),
+    description: 'Intent classified (non-exploration), entering reasoning phase',
   },
   
   // REASONING → REASONING (LLM analyzing, text-only allowed, max 2 turns)
@@ -616,7 +633,63 @@ export const TRANSITIONS: StateTransition[] = [
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
-  
+
+  // EXPLORING → REASONING (mutating tool calls transition to reasoning)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.REASONING,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    guard: (ctx) => ctx.validatedToolCalls?.some(tc => 
+      ['apply_edits', 'write_file', 'git_commit', 'run_build', 'run_terminal'].includes(tc.toolName)
+    ) ?? false,
+    description: 'Mutating tool calls received, transitioning to reasoning phase',
+    action: (ctx) => ({
+      consecutiveReasoning: 0,
+      consecutiveTextOnly: 0,
+    }),
+  },
+
+  // EXPLORING → EXPLORING (read-only tool calls continue exploration)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.EXPLORING,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Read-only tool calls received, continuing exploration',
+    action: (ctx) => ({
+      consecutiveTextOnly: 0,
+    }),
+  },
+
+  // EXPLORING → COMPLETE (text-only = final answer, exploration complete)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.TEXT_ONLY,
+    description: 'Final answer provided, exploration complete',
+  },
+
+  // EXPLORING → COMPLETE (budget exhausted / loop guard forces summarize turn)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.MAX_ITERATIONS,
+    description: 'Max iterations reached, forcing exploration summary',
+  },
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.LOOP_DETECTED,
+    description: 'Loop detected, forcing exploration summary',
+  },
+
+  // EXPLORING → FAILED (cancelled)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.FAILED,
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during exploration',
+  },
+
   // PLANNING → ACTION (LLM returned tools)
   { 
     from: AgentState.PLANNING, 
@@ -1388,11 +1461,17 @@ export class AgentStateMachine {
   /** Accumulated USD spend for this machine's lifetime. */
   get spentUsd(): number { return this._spentUsd; }
   
-  /** Send an event to the state machine */
+/** Send an event to the state machine */
   dispatch(
     event: AgentEvent, 
     contextUpdates?: Partial<StateContext>
   ): { state: AgentState; context: StateContext; transition?: StateTransition } {
+    // Apply context updates before guard evaluation so guards can see
+    // the intentType and other context fields being set.
+    if (contextUpdates) {
+      this._context = { ...this._context, ...contextUpdates };
+    }
+    
     // Find matching transitions
     const transitions = TRANSITIONS.filter(t => t.from === this._state && t.event === event);
     
@@ -1413,11 +1492,6 @@ export class AgentStateMachine {
       if (transition.action) {
         const updates = transition.action(this._context);
         this._context = { ...this._context, ...updates };
-      }
-      
-      // Apply context updates from caller
-      if (contextUpdates) {
-        this._context = { ...this._context, ...contextUpdates };
       }
       
       // Record transition
@@ -1683,6 +1757,12 @@ export class AgentStateMachine {
   
   /** Get the tool filter mode based on state */
   getToolFilter(): 'all' | 'fix_only' | 'read_only' | 'action_only' {
+    // EXPLORING: policy-based read-only allowlist — tools array stays constant,
+    // enforcement happens at dispatch via the allowlist. Only exploration tools
+    // (list_directory, search_files, read_file, get_file_context) are usable.
+    if (this._state === AgentState.EXPLORING) {
+      return 'read_only';
+    }
     if (this._state === AgentState.COMPLETE || this._state === AgentState.FAILED) {
       // When force action mode is active, COMPLETE is not terminal: offer action tools
       if (this._context.forceActionMode) {

@@ -305,6 +305,9 @@ export class ThreeDLlmProvider implements LLMProvider {
     let usage: any = undefined;
     let done = false;
 
+    let reasoningBuffer = '';
+    let lastReasoningYield = Date.now();
+
     try {
       // Fix A: race reader.read() against an idle timeout. The initial-fetch
       // AbortController (timeoutHandle) only guards the handshake — once headers
@@ -343,7 +346,13 @@ export class ThreeDLlmProvider implements LLMProvider {
             }
             if (reasoning) {
               fullReasoning += reasoning;
-              yield { reasoning, done: false };
+              reasoningBuffer += reasoning;
+              const now = Date.now();
+              if (now - lastReasoningYield >= 100) {
+                yield { reasoning: reasoningBuffer, done: false };
+                reasoningBuffer = '';
+                lastReasoningYield = now;
+              }
             }
             if (chunk.usage) {
               usage = {
@@ -372,7 +381,7 @@ export class ThreeDLlmProvider implements LLMProvider {
             }
             if (delta?.reasoning_content) {
               fullReasoning += delta.reasoning_content;
-              yield { reasoning: delta.reasoning_content, done: false };
+              reasoningBuffer += delta.reasoning_content;
             }
             if (chunk.usage) {
               usage = {
@@ -384,6 +393,13 @@ export class ThreeDLlmProvider implements LLMProvider {
           } catch (e) {}
         }
       }
+
+    // Flush any batched reasoning not yet yielded at end of stream.
+    if (reasoningBuffer.length > 0) {
+      yield { reasoning: reasoningBuffer, done: false };
+      reasoningBuffer = '';
+    }
+
 
       // Extract tool calls from the accumulated content
       const sharedExtracted = extractToolCallFromText(fullContent);

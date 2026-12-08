@@ -679,7 +679,6 @@ export class AgentTabManager {
               // Update context meter after each LLM response (not just at end)
               const tu = chunk.tokenUsage;
               tabState.contextMeter.recordTokenUsage({ prompt: tu.prompt, completion: tu.completion, total: tu.total });
-              tabState.contextMeter.recordLatency(Date.now() - startTime);
 
               const summary = tabState.contextMeter.getUsageSummary();
               const totalTokens = tu.prompt + tu.completion;
@@ -720,7 +719,6 @@ export class AgentTabManager {
                 completion: chunk.tokenUsage.completion,
                 total: chunk.tokenUsage.total,
               });
-              tabState.contextMeter.recordLatency(Date.now() - startTime);
 
               const summary = tabState.contextMeter.getUsageSummary();
               const totalTokens = chunk.tokenUsage.prompt + chunk.tokenUsage.completion;

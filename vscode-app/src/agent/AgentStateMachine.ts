@@ -1688,6 +1688,14 @@ export class AgentStateMachine {
       if (this._context.forceActionMode) {
         return 'action_only';
       }
+      // For exploration/analysis tasks, keep all tools available - don't
+      // restrict to read_only just because we've completed exploration.
+      // The model should be able to summarize findings or take action.
+      const taskType = this._context.intentType;
+      const isExplorationTask = taskType === 'explore' || taskType === 'default';
+      if (isExplorationTask) {
+        return 'all';
+      }
       return 'read_only';
     }
     if (this._context.inPlanLoop && this._context.consecutivePlans >= 2) {
@@ -1747,40 +1755,60 @@ export class AgentStateMachine {
       'git_log',
       'git_branch',
     ];
-    
+
     const normalizedToolName = toolName.toLowerCase().replace(/[_-]/g, '');
     if (pollingTools.some(t => t.toLowerCase().replace(/[_-]/g, '') === normalizedToolName)) {
       return false; // Don't flag polling as loops
     }
-    
+
     const argsSignature = JSON.stringify(args);
-    
+
     // For tools with no args (empty object), don't count as a loop until
     // the 5th repetition. Empty args means the tool has no configurable
     // parameters — calling it multiple times is often legitimate.
     const isEmptyArgs = argsSignature === '{}';
-    const loopThreshold = isEmptyArgs ? 5 : 2;
-    const loopWindow = iteration - 3; // recent-window bound (never unbounded)
-    
-    // Count CONSECUTIVE identical calls ending at the most recent history entry.
-    // Walk history backwards; stop at the first non-matching call. Stricter and
-    // more accurate than the old "any match within N iterations" logic:
-    //   read A -> read B -> read A  => NOT a loop (A not consecutive)
-    //   read A -> read A -> read A  => loop
-    let consecutive = 0;
+    const loopThreshold = isEmptyArgs ? 5 : 3; // 3 failures of same (tool, args) pattern
+    const loopWindow = iteration - 8; // sliding window over last 8 iterations
+
+    // Count ALL occurrences of this (tool, args) pattern within the sliding window,
+    // not just consecutive ones. The model alternates between list_directory,
+    // list_directory(recursive), get_file_context, and read_file — so consecutive
+    // identical calls never triggers, but repeated (tool, args) pairs do.
+    let count = 0;
     for (let i = this._context.toolCallHistory.length - 1; i >= 0; i--) {
       const h = this._context.toolCallHistory[i];
       if (typeof h.iteration === 'number' && h.iteration < loopWindow) break;
       const toolNameMatch = h.toolName.toLowerCase().replace(/[_-]/g, '') === normalizedToolName;
       const argsMatch = JSON.stringify(h.args) === argsSignature;
-      if (toolNameMatch && argsMatch) { consecutive++; } else { break; }
+      if (toolNameMatch && argsMatch) { count++; }
     }
-    
-    // Loop when N+ identical calls appear consecutively (see walk above).
-    // The current call isn't in history yet, so consecutive counts prior repeats.
-    return consecutive >= loopThreshold;
+
+    // Loop when threshold+ matching calls appear within the window
+    return count >= loopThreshold;
   }
   
+  /** Check for repeated error classes that indicate a stuck loop */
+  detectRepeatedErrorClass(iteration: number): boolean {
+    const loopWindow = iteration - 8; // last 8 iterations
+    // Group tool call history entries with errors by error class (first part of error message)
+    const errorClassCounts = new Map<string, number>();
+    for (let i = this._context.toolCallHistory.length - 1; i >= 0; i--) {
+      const h = this._context.toolCallHistory[i];
+      if (typeof h.iteration === 'number' && h.iteration < loopWindow) break;
+      if (!h.error) continue;
+      // Extract error class from error message (e.g., "READ LIMIT: ...", "Empty result from tool ...")
+      const errorClass = h.error.split(':')[0].trim();
+      errorClassCounts.set(errorClass, (errorClassCounts.get(errorClass) || 0) + 1);
+    }
+    // If any error class has 3+ occurrences in the window, we're stuck
+    for (const [className, count] of errorClassCounts) {
+      if (count >= 3) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Get state diagram as text */
   getStateDiagram(): string {
     return `

@@ -113,7 +113,7 @@ export class ToolPipeline {
         }
       }
 
-      if (toolCall.name === 'read_file' || toolCall.name === 'get_file_context') {
+      if (toolCall.name === 'read_file') {
         const filePath = this.host.resolvePath(toolCall.arguments.path);
         const mtimes = (ToolPipeline as any)._readMtimes || ((ToolPipeline as any)._readMtimes = new Map());
         let currentMtime = 0;
@@ -208,7 +208,7 @@ export class ToolPipeline {
       const rawResult = await this.host.toolRegistry.execute(toolCall.name, toolCall.arguments, context);
       this.log(`TOOL EXEC DONE: ${toolCall.name} result=${(rawResult.result || '').substring(0, 30)} error=${rawResult.error ?? 'none'}`, 'info');
 
-      if ((toolCall.name === 'read_file' || toolCall.name === 'get_file_context') && !rawResult.error) {
+      if (toolCall.name === 'read_file' && !rawResult.error) {
         const filePath = this.host.resolvePath(toolCall.arguments.path);
         const currentCount = this.host._readFileCount.get(filePath) || 0;
         const rKey = filePath + ':' + (toolCall.arguments.offset || 0) + ':' + (toolCall.arguments.limit || -1);

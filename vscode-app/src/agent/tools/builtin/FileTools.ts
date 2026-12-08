@@ -8,7 +8,8 @@ import { smartSearch, formatSmartSearchResults, type SmartSearchOptions } from '
  */
 const READ_FILE_DEFAULT_LINES = 200;
 const READ_FILE_MAX_LINES = 2000;
-const READ_FILE_MAX_CHARS = 16000;
+/** Max chars per read_file result - sized to fit within tool result cap */
+const READ_FILE_RESULT_CHARS = 8000;
 
 export const fileTools: ToolDefinition[] = [
   {
@@ -59,7 +60,7 @@ export const fileTools: ToolDefinition[] = [
   
   {
     name: 'read_file',
-    description: 'Read contents of a file. Output includes line numbers (1-based) for precise targeting with apply_edits. Supports optional offset (1-based line number) and limit (max lines) for reading partial content. IMPORTANT: File content is cached during a session - if you read a file and the content is unchanged, you will get the same numbered output without a disk re-read.',
+    description: 'Read contents of a file. Output includes line numbers (1-based) for precise targeting with apply_edits. Supports optional offset (1-based line number) and limit (max lines) for reading partial content. IMPORTANT: File content is cached during a session - if you read a file and the content is unchanged, you will get the same numbered output without a disk re-read. To read the rest of a large file, call with offset=<last shown line + 1> (the result tells you the next offset to use).',
     category: 'file',
     isReadOnly: true,
     parameters: {
@@ -130,11 +131,12 @@ export const fileTools: ToolDefinition[] = [
         let emittedLines = sliced.length;
 
         // Character-level cap: cut at the last newline within budget so a
-        // line is never split from its number.
+        // line is never split from its number. Result is exactly READ_FILE_RESULT_CHARS
+        // with a continuation hint, so the model can request the next region precisely.
         let charTruncated = false;
-        if (body.length > READ_FILE_MAX_CHARS) {
-          const cut = body.lastIndexOf('\n', READ_FILE_MAX_CHARS);
-          body = body.slice(0, cut === -1 ? READ_FILE_MAX_CHARS : cut);
+        if (body.length > READ_FILE_RESULT_CHARS) {
+          const cut = body.lastIndexOf('\n', READ_FILE_RESULT_CHARS);
+          body = body.slice(0, cut === -1 ? READ_FILE_RESULT_CHARS : cut);
           charTruncated = true;
           // Number of complete numbered lines kept == count of '\n' + 1.
           emittedLines = body.split('\n').length;

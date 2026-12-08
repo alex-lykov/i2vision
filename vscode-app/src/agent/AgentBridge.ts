@@ -1445,6 +1445,12 @@ export class AgentBridge {
     let searchCardsEmitted = false;
 
     let iteration = 0;
+    // Reset per-user-turn read cap so the 20-read lifetime limit doesn't
+    // accumulate across "go on" continuations (which call executeAgentLoop again).
+    this._readFileCount.clear();
+    (ToolPipeline as any)._readMtimes?.clear();
+    (ToolPipeline as any)._lastReadKey = null;
+    (ToolPipeline as any)._sameReadCount = 0;
     
     // Initialize token usage tracking
     // For resumed conversations, try to restore from session state
@@ -1571,10 +1577,10 @@ export class AgentBridge {
           };
           yield { 
             type: 'text',
-            text: `✅ Task completed within iteration limit. All requested changes have been applied.`,
+            text: `⚠️ Task hit iteration limit (${maxIterations}) - not all changes may have been applied. Use "continue" to resume.`,
             timestamp: Date.now() 
           };
-          yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: maxIterations };
+          yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: maxIterations };
         }
         return;
       }
@@ -3929,6 +3935,12 @@ Example:
             messages.push({ role: 'user', content: loopMsg, _isNudge: true });
             this._setForceActionMode(false);
           }
+        } else if (this.stateMachine.detectRepeatedErrorClass(this.currentIteration)) {
+          // Repeated error class detected - stop the turn and report to user
+          this.log(`REPEATED ERROR CLASS: Same error pattern persisted 3+ times - forcing action stop.`, 'warn');
+          const errorMsg = `❌ STOPPED: The same tool error has persisted across multiple attempts. STOP exploring and provide a final answer or take direct action.`;
+          messages.push({ role: 'user', content: errorMsg, _isNudge: true });
+          this._setForceActionMode(false);
         } else {
           // Not a loop -> reset the escalation counter.
           (this as any)._loopDetectCount = 0;
@@ -4830,6 +4842,46 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
           }
         } catch (e: any) {
           this.log(`Strategy6 XML parse failed: ${e?.message ?? e}`);
+        }
+      }
+    }
+
+    // Strategy 7: GLM-style XML format - `<tool_name><arg_key>KEY</arg_key><arg_value>VALUE</arg_value></tool_name>`
+    // The model emits plain-text XML tool calls with arg_key/arg_value pairs instead of JSON.
+    if (toolCalls.length === 0) {
+      const glmPattern = /<([a-zA-Z_][a-zA-Z0-9_]*)>([\s\S]*?)<\/\1>/g;
+      let glmMatch: RegExpExecArray | null;
+      while ((glmMatch = glmPattern.exec(responseText)) !== null) {
+        try {
+          const toolName = glmMatch[1];
+          const inner = glmMatch[2];
+          // Parse <arg_key>KEY</arg_key><arg_value>VALUE</arg_value> pairs
+          const argPattern = /<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/g;
+          const args: Record<string, any> = {};
+          let argMatch: RegExpExecArray | null;
+          while ((argMatch = argPattern.exec(inner)) !== null) {
+            const key = argMatch[1].trim();
+            const value = argMatch[2].trim();
+            if (key) args[key] = value;
+          }
+          // Also support <arg key="KEY" value="VALUE" /> self-closing
+          if (Object.keys(args).length === 0) {
+            const attrPattern = /<arg\s+key\s*=\s*"([^"]*)"\s+value\s*=\s*"([^"]*)"\s*\/?>/g;
+            let attrMatch: RegExpExecArray | null;
+            while ((attrMatch = attrPattern.exec(inner)) !== null) {
+              args[attrMatch[1]] = attrMatch[2];
+            }
+          }
+          if (Object.keys(args).length > 0 || ['list_directory', 'git_status', 'git_diff'].includes(toolName)) {
+            toolCalls.push({
+              id: `call_glm_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+              name: toolName,
+              arguments: AgentBridge.normalizeToolArguments(args),
+            });
+            this.log(`Extracted tool call via GLM XML format: ${toolName}(${JSON.stringify(args)})`);
+          }
+        } catch (e: any) {
+          this.log(`Strategy7 GLM XML parse failed: ${e?.message ?? e}`);
         }
       }
     }

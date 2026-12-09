@@ -3039,8 +3039,21 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // DISPATCH FIRST: Let the state machine process the event and update context counters.
       // The state machine is the sole decision-maker for intention switching.
       // All counter tracking (consecutiveTextOnly, consecutiveActionViolations) happens in transitions.
+      // Pass raw tool calls as pendingToolCalls so guards can evaluate them before validation.
+      // Pass response text as lastResponseText for completion checks (e.g., EXPLORING final answer).
+      const contextUpdates: Partial<StateContext> = {};
+      if (responseEvent === AgentEvent.TOOL_CALLS_RECEIVED && hasToolCalls) {
+        contextUpdates.pendingToolCalls = streamingToolCalls.map(tc => ({
+          toolName: tc.name,
+          args: tc.arguments,
+          toolCallId: tc.id,
+        }));
+      }
+      if (responseEvent === AgentEvent.TEXT_ONLY) {
+        contextUpdates.lastResponseText = responseText;
+      }
       const preDispatchState = this.stateMachine.state;
-      const dispatchResult = this.stateMachine.dispatch(responseEvent);
+      const dispatchResult = this.stateMachine.dispatch(responseEvent, contextUpdates);
       const currentState = dispatchResult.state;
       const ctx = dispatchResult.context;
       if (currentState !== preDispatchState) {

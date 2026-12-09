@@ -57,6 +57,7 @@ export type ErrorCallback = (
 export class StateMachineObserver {
   private stateMachine: AgentStateMachine;
   private snapshots: StateSnapshot[] = [];
+  private readonly MAX_SNAPSHOTS = 200;
   private transitionLogs: StateTransitionLog[] = [];
   private stateChangeCallbacks: StateChangeCallback[] = [];
   private errorCallbacks: ErrorCallback[] = [];
@@ -104,6 +105,10 @@ export class StateMachineObserver {
     };
 
     this.snapshots.push(snapshot);
+    // Bound snapshots array to prevent unbounded growth
+    if (this.snapshots.length > this.MAX_SNAPSHOTS) {
+      this.snapshots = this.snapshots.slice(-this.MAX_SNAPSHOTS);
+    }
     return snapshot;
   }
 
@@ -182,7 +187,10 @@ export class StateMachineObserver {
     const eventCounts = new Map<AgentEvent, number>();
 
     this.transitionLogs.forEach(log => {
-      stateDistribution[log.to] = (stateDistribution[log.to] || 0) + 1;
+      // Exclude self-transitions (e.g., COMPLETE → COMPLETE) from state distribution
+      if (log.from !== log.to) {
+        stateDistribution[log.to] = (stateDistribution[log.to] || 0) + 1;
+      }
       eventCounts.set(log.event, (eventCounts.get(log.event) || 0) + 1);
     });
 
@@ -199,8 +207,9 @@ export class StateMachineObserver {
     const totalTransitions = this.transitionLogs.length;
     const successfulCompletions = stateDistribution[AgentState.COMPLETE];
     const failures = stateDistribution[AgentState.FAILED];
-    const successRate = totalTransitions > 0 
-      ? (successfulCompletions / (successfulCompletions + failures)) * 100 
+    const terminalTransitions = successfulCompletions + failures;
+    const successRate = terminalTransitions > 0 
+      ? (successfulCompletions / terminalTransitions) * 100 
       : 0;
 
     return {

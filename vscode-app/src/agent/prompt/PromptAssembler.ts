@@ -33,9 +33,9 @@ export const projectContextPart: PromptPart = {
   cache: 'stable',
   include(ctx: PromptContext): boolean {
     // Include project context during exploration phases and on first message
-    const explorationStates = ['INTENT', 'REASONING', 'PLANNING', 'PLAN', 'IDLE'];
+    const explorationStates = ['INTENT', 'REASONING', 'PLANNING', 'PLAN', 'IDLE', 'EXPLORING'];
     const isExplorationPhase = ctx.state ? explorationStates.includes(ctx.state) : true;
-    return !!ctx.projectContext;
+    return !!ctx.projectContext && isExplorationPhase;
   },
   render(ctx: PromptContext): string {
     return ctx.projectContext!;
@@ -127,7 +127,7 @@ export const stateGuidancePart: PromptPart = {
     const state = ctx.state!;
     const guidance: Record<string, string> = {
       [AgentState.INTENT]: '## CURRENT PHASE: INTENT\nAnalyze the user\'s request and determine the task type. Respond concisely.',
-      [AgentState.EXPLORING]: '## CURRENT PHASE: EXPLORING\nYou are exploring the codebase. Use ONLY read-only tools (list_directory, search_files, read_file, get_file_context) to gather information. Do NOT attempt to edit or write files. Provide a summary with "FINAL ANSWER:" when you have enough context.',
+      [AgentState.EXPLORING]: '## CURRENT PHASE: EXPLORING\nYou are exploring the codebase. Use ONLY read-only tools (list_directory, search_files, smart_search, read_file, get_file_context) to gather information. Do NOT attempt to edit or write files. Provide a summary with "FINAL ANSWER:" when you have enough context.',
       [AgentState.REASONING]: '## CURRENT PHASE: REASONING\nYou are analyzing the problem. Use read-only tools to explore the codebase. Prefer calling tools over narrating intent. If the user asked only for analysis, review or explanation (no edits), you may end the turn with a final report — start it with "FINAL ANSWER:" and do not call tools afterwards. Otherwise, after at most 2 turns, call tools or describe your plan.',
       [AgentState.PLANNING]: '## CURRENT PHASE: PLANNING\nFormulate a concrete action plan. Call tools to execute it. Do NOT produce more than 1 turn of planning text.',
       [AgentState.ACTION]: '## CURRENT PHASE: ACTION\nExecute the planned actions by calling tools. Do NOT respond with text only — you must call at least one tool.',

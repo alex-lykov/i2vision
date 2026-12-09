@@ -301,6 +301,15 @@ export interface StateContext {
   /** Detected intent type (explore/create/debug/refactor/test/run) */
   intentType: string;
   
+  /** Number of exploration tool calls in current session (for budget enforcement) */
+  explorationTurns: number;
+  
+  /** Iteration of the last successful mutation (for loop detection) */
+  lastSuccessfulMutationIteration: number;
+  
+  /** Last response text (for completion checks) */
+  lastResponseText: string;
+  
   /** Current task description */
   taskDescription: string;
 
@@ -309,6 +318,9 @@ export interface StateContext {
   
   /** Validated tool calls ready for execution */
   validatedToolCalls: Array<{ toolName: string; args: Record<string, any>; toolCallId: string }>;
+  
+  /** Pending tool calls from current LLM response (for guard evaluation before validation) */
+  pendingToolCalls: Array<{ toolName: string; args: Record<string, any>; toolCallId: string }>;
   
   /** Execution sequence (ordered tool calls) */
   executionSequence: Array<{ toolName: string; args: Record<string, any>; toolCallId: string; dependencies?: string[] }>;
@@ -347,7 +359,7 @@ export interface StateContext {
   };
 }
 
-export function createInitialContext(): StateContext {
+export function   createInitialContext(): StateContext {
   return {
     iteration: 0,
     consecutiveEdits: 0,
@@ -373,9 +385,13 @@ export function createInitialContext(): StateContext {
     contradictionsDetected: 0,
     pendingPlanUpdates: [],
     intentType: 'default',
+    explorationTurns: 0,
+    lastSuccessfulMutationIteration: 0,
+    lastResponseText: '',
     taskDescription: '',
     forceActionMode: false,
     validatedToolCalls: [],
+    pendingToolCalls: [],
     executionSequence: [],
     toolCallHistory: [],
     constraintsValidation: {
@@ -562,12 +578,12 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-    // INTENT → EXPLORING (explore/analyze/default tasks)
+  // INTENT → EXPLORING (explore/analyze tasks)
   {
     from: AgentState.INTENT,
     to: AgentState.EXPLORING,
     event: AgentEvent.INTENT_CLASSIFIED,
-    guard: (ctx) => ctx.intentType === 'explore' || ctx.intentType === 'analyze' || ctx.intentType === 'default',
+    guard: (ctx) => ctx.intentType === 'explore' || ctx.intentType === 'analyze',
     description: 'Exploration/analysis intent classified, entering exploring phase',
     action: (ctx) => ({
       consecutiveReasoning: 0,
@@ -575,12 +591,12 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
 
-  // INTENT → REASONING (start with analysis phase)
-  { 
-    from: AgentState.INTENT, 
-    to: AgentState.REASONING, 
+  // INTENT → REASONING (create/debug/refactor/test/run/default tasks start with analysis phase)
+  {
+    from: AgentState.INTENT,
+    to: AgentState.REASONING,
     event: AgentEvent.INTENT_CLASSIFIED,
-    guard: (ctx) => !(ctx.intentType === 'explore' || ctx.intentType === 'analyze' || ctx.intentType === 'default'),
+    guard: (ctx) => !(ctx.intentType === 'explore' || ctx.intentType === 'analyze'),
     description: 'Intent classified (non-exploration), entering reasoning phase',
   },
   
@@ -639,9 +655,10 @@ export const TRANSITIONS: StateTransition[] = [
     from: AgentState.EXPLORING,
     to: AgentState.REASONING,
     event: AgentEvent.TOOL_CALLS_RECEIVED,
-    guard: (ctx) => ctx.validatedToolCalls?.some(tc => 
-      ['apply_edits', 'write_file', 'git_commit', 'run_build', 'run_terminal'].includes(tc.toolName)
-    ) ?? false,
+    guard: (ctx) => {
+      const calls = ctx.validatedToolCalls ?? ctx.pendingToolCalls ?? [];
+      return calls.some(tc => !isExplorationToolCall(tc.toolName, tc.args));
+    },
     description: 'Mutating tool calls received, transitioning to reasoning phase',
     action: (ctx) => ({
       consecutiveReasoning: 0,
@@ -654,18 +671,65 @@ export const TRANSITIONS: StateTransition[] = [
     from: AgentState.EXPLORING,
     to: AgentState.EXPLORING,
     event: AgentEvent.TOOL_CALLS_RECEIVED,
+    guard: (ctx) => {
+      const calls = ctx.validatedToolCalls ?? ctx.pendingToolCalls ?? [];
+      return calls.length > 0 && calls.every(tc => isExplorationToolCall(tc.toolName, tc.args));
+    },
     description: 'Read-only tool calls received, continuing exploration',
-    action: (ctx) => ({
-      consecutiveTextOnly: 0,
-    }),
+    action: (ctx) => {
+      const newExplorationTurns = (ctx.explorationTurns || 0) + 1;
+      const updates: Partial<StateContext> = {
+        consecutiveTextOnly: 0,
+        explorationTurns: newExplorationTurns,
+      };
+      // If budget exhausted, signal max iterations to force completion
+      if (newExplorationTurns >= MAX_EXPLORATION_TURNS) {
+        updates.explorationTurns = MAX_EXPLORATION_TURNS; // cap
+      }
+      return updates;
+    },
+  },
+
+  // EXPLORING → COMPLETE (exploration budget exhausted)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.COMPLETE,
+    event: AgentEvent.MAX_ITERATIONS,
+    guard: (ctx) => (ctx.explorationTurns || 0) >= MAX_EXPLORATION_TURNS,
+    description: 'Exploration budget exhausted, forcing summary',
   },
 
   // EXPLORING → COMPLETE (text-only = final answer, exploration complete)
+  // Only complete if the response contains FINAL ANSWER marker or has substantial content (>200 chars).
+  // Otherwise nudge once to encourage a proper summary.
   {
     from: AgentState.EXPLORING,
     to: AgentState.COMPLETE,
     event: AgentEvent.TEXT_ONLY,
+    guard: (ctx) => {
+      const text = ctx.lastResponseText || '';
+      const hasFinalMarker = /\bFINAL\s+ANSWER\b/i.test(text);
+      const hasSubstantialContent = text.trim().length >= 200;
+      return hasFinalMarker || hasSubstantialContent;
+    },
     description: 'Final answer provided, exploration complete',
+  },
+
+  // EXPLORING → EXPLORING (text-only without final answer, nudge once)
+  {
+    from: AgentState.EXPLORING,
+    to: AgentState.EXPLORING,
+    event: AgentEvent.TEXT_ONLY,
+    guard: (ctx) => {
+      const text = ctx.lastResponseText || '';
+      const hasFinalMarker = /\bFINAL\s+ANSWER\b/i.test(text);
+      const hasSubstantialContent = text.trim().length >= 200;
+      return !(hasFinalMarker || hasSubstantialContent);
+    },
+    description: 'Narration without final answer, nudging for summary',
+    action: (ctx) => ({
+      consecutiveTextOnly: 0,
+    }),
   },
 
   // EXPLORING → COMPLETE (budget exhausted / loop guard forces summarize turn)
@@ -1313,7 +1377,65 @@ export const TRANSITIONS: StateTransition[] = [
     event: AgentEvent.CANCELLED,
     description: 'User cancelled during verification',
   },
-  
+
+  // CANCELLED transitions for remaining non-terminal states
+  { 
+    from: AgentState.INTENT, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during intent classification',
+  },
+  { 
+    from: AgentState.REASONING, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during reasoning',
+  },
+  { 
+    from: AgentState.PLANNING, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during planning',
+  },
+  { 
+    from: AgentState.ACTION, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during action',
+  },
+  { 
+    from: AgentState.CONSTRAINTS, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during constraints validation',
+  },
+  { 
+    from: AgentState.SEQUENCE, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during sequence optimization',
+  },
+  { 
+    from: AgentState.BELIEF_REVISION, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled during belief revision',
+  },
+  { 
+    from: AgentState.PAUSED, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.CANCELLED,
+    description: 'User cancelled while paused',
+  },
+
+  // EXPLORING → FAILED (timeout)
+  { 
+    from: AgentState.EXPLORING, 
+    to: AgentState.FAILED, 
+    event: AgentEvent.TIMEOUT,
+    description: 'Exploration timeout',
+  },
+
   // Any → FAILED (timeout)
   { 
     from: AgentState.EXECUTE, 
@@ -1399,6 +1521,40 @@ export class AgentStateMachine {
       const has = TRANSITIONS.some(tr => tr.from === s);
       if (!has) {
         console.warn(`[StateMachine] Warning: state ${s} has no outgoing transitions`);
+      }
+    }
+
+    // Shadow check: detect guarded transitions that can never fire because
+    // an unguarded transition for the same (from, event) appears earlier.
+    for (const t of TRANSITIONS) {
+      if (!t.guard) continue;
+      const earlierUnguarded = TRANSITIONS.find(
+        tr => tr.from === t.from && tr.event === t.event && !tr.guard
+      );
+      if (earlierUnguarded) {
+        console.warn(
+          `[StateMachine] Shadowed transition: ${t.from} ──${t.event}──→ ${t.to} ` +
+          `(guarded, but unguarded ${t.from} ──${t.event}──→ ${earlierUnguarded.to} appears first)`
+        );
+      }
+    }
+
+    // Global-event coverage check: ensure every non-terminal state handles CANCELLED.
+    // TIMEOUT is required for long-running states (EXPLORING, EXECUTE).
+    const globalEvents = [AgentEvent.CANCELLED];
+    const timeoutRequiredStates = [AgentState.EXPLORING, AgentState.EXECUTE];
+    for (const s of nonTerminal) {
+      for (const e of globalEvents) {
+        const has = TRANSITIONS.some(tr => tr.from === s && tr.event === e);
+        if (!has) {
+          console.warn(`[StateMachine] Warning: state ${s} missing global event ${e}`);
+        }
+      }
+      if (timeoutRequiredStates.includes(s)) {
+        const hasTimeout = TRANSITIONS.some(tr => tr.from === s && tr.event === AgentEvent.TIMEOUT);
+        if (!hasTimeout) {
+          console.warn(`[StateMachine] Warning: state ${s} missing TIMEOUT transition`);
+        }
       }
     }
   }
@@ -1757,11 +1913,11 @@ export class AgentStateMachine {
   
   /** Get the tool filter mode based on state */
   getToolFilter(): 'all' | 'fix_only' | 'read_only' | 'action_only' {
-    // EXPLORING: policy-based read-only allowlist — tools array stays constant,
-    // enforcement happens at dispatch via the allowlist. Only exploration tools
-    // (list_directory, search_files, read_file, get_file_context) are usable.
+    // EXPLORING: offer all tools; enforcement happens at dispatch via the allowlist.
+    // This prevents XML tool-call fallbacks and ensures the EXPLORING → REASONING
+    // escalation can fire when the model actually calls a mutating tool.
     if (this._state === AgentState.EXPLORING) {
-      return 'read_only';
+      return 'all';
     }
     if (this._state === AgentState.COMPLETE || this._state === AgentState.FAILED) {
       // When force action mode is active, COMPLETE is not terminal: offer action tools
@@ -1804,6 +1960,11 @@ export class AgentStateMachine {
       this._context.metrics.failedToolCalls++;
     } else {
       this._context.metrics.successfulToolCalls++;
+      
+      // Track last successful mutation for loop detection window
+      if (!isExplorationToolCall(toolName, args)) {
+        this._context.lastSuccessfulMutationIteration = this._context.iteration;
+      }
     }
     
     // Recalculate average duration
@@ -1848,7 +2009,10 @@ export class AgentStateMachine {
     // parameters — calling it multiple times is often legitimate.
     const isEmptyArgs = argsSignature === '{}';
     const loopThreshold = isEmptyArgs ? 5 : 3; // 3 failures of same (tool, args) pattern
-    const loopWindow = iteration - 8; // sliding window over last 8 iterations
+    
+    // Ignore history older than the last successful mutation
+    const mutationWindow = this._context.lastSuccessfulMutationIteration || 0;
+    const loopWindow = Math.max(iteration - 8, mutationWindow);
 
     // Count ALL occurrences of this (tool, args) pattern within the sliding window,
     // not just consecutive ones. The model alternates between list_directory,

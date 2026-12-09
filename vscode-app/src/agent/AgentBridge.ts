@@ -1088,6 +1088,7 @@ export class AgentBridge {
   // reach the webview or the conversation history. These helpers track block
   // depth and strip DSML tag filler from text before it is forwarded.
   private _dsmlSuppress = false;
+  private _dsmlClosed = false;
   private _dsmlBuf = '';
   private _dsmlFillerChunks = 0;
 
@@ -1098,11 +1099,40 @@ export class AgentBridge {
     const openRe = /<\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*(?:calls|invoke)\b/i;
     const closeCallsRe = /<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*calls>/i;
     const closeInvokeRe = /<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*invoke>/i;
-    if (openRe.test(this._dsmlBuf)) this._dsmlSuppress = true;
+    if (openRe.test(this._dsmlBuf)) {
+      this._dsmlSuppress = true;
+      this._dsmlClosed = false;
+      return;
+    }
     if (closeCallsRe.test(this._dsmlBuf) || closeInvokeRe.test(this._dsmlBuf)) {
-      // Keep suppression on; the parser still needs the buffered raw text. A
-      // fresh open tag will re-arm it. We only release when the model produces
-      // a non-tag character run after the close (handled by _stripDsml).
+      this._dsmlClosed = true;
+    }
+    // Release suppression once real prose follows the closed block. Without
+    // this, _dsmlSuppress stays true for the life of the bridge after the
+    // first DSML tool call: every later text chunk is dropped by the stream
+    // gate and only the ~10-char end-of-stream leftover reaches the webview,
+    // so the streaming/result card never appears (or shows a fragment).
+    // Pure close-tag filler (repetition loop) strips to '' and must NOT
+    // release — the early-abort counter at the call site relies on that.
+    // (`@anchor:dsml-stream-suppression`)
+    if (this._dsmlClosed && this._dsmlSuppress) {
+      const stripped = this._stripDsml(text);
+      const hasProse = stripped.trim().length > 0 && !/DSML|\uFF5C\uFF5C/.test(stripped);
+      if (hasProse) {
+        // Prose counts only after the close tag in the rolling window: a
+        // chunk carrying just the tail of a straddled close tag ('oke>')
+        // strips to non-empty text but is still tag, not prose. If the tag
+        // has aged out of the window (>64 chars of whitespace/filler since
+        // the close), any marker-free prose releases.
+        const closeMatch = this._dsmlBuf.match(/<\/\uFF5C\uFF5CDSML\uFF5C\uFF5C\s*(?:calls|invoke)>/i);
+        const afterClose = closeMatch
+          ? this._dsmlBuf.slice(closeMatch.index! + closeMatch[0].length)
+          : stripped;
+        if (afterClose.trim().length > 0 && !/DSML|\uFF5C\uFF5C/.test(afterClose)) {
+          this._dsmlSuppress = false;
+          this._dsmlClosed = false;
+        }
+      }
     }
   }
 
@@ -2011,6 +2041,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
             Math.floor(baseTimeoutMs / (1 + this._consecutiveEmptyResponses * 0.5))
           );
           const timedStream = this.withStreamTimeout(streamResponse, adaptiveTimeoutMs);
+          // DSML suppression is per-response state: a block never spans LLM
+          // iterations, so reset it here. Persisting it across iterations
+          // left _dsmlSuppress stuck true after the first tool call and
+          // suppressed all later prose streaming in the turn.
+          this._dsmlSuppress = false;
+          this._dsmlClosed = false;
+          this._dsmlBuf = '';
+          this._dsmlFillerChunks = 0;
           let reasoningCaptured = false; let gotAnything = false;
           let thinkingStreamed = false;
           let _chunkDiagCount = 0;
@@ -2431,7 +2469,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
           if (!toolCallDetected && streamBuffer.trim()) {
             textAlreadyStreamed = true;
-            yield { type: 'text', text: streamBuffer.trim(), timestamp: Date.now() };
+            // Strip DSML residue: this leftover is the last <=10 buffered
+            // chars (or the whole buffer when the tool-JSON gate held it
+            // back), which for DSML turns is tag filler, not prose. Yielding
+            // it raw leaked fragments like "ML｜｜ calls>" into the result
+            // card. Prose after a closed DSML block survives _stripDsml.
+            const clean = this._stripDsml(streamBuffer.trim());
+            if (clean && !/DSML|\uFF5C\uFF5C/.test(clean)) {
+              yield { type: 'text', text: clean, timestamp: Date.now() };
+            }
           }
 
           // Fallback: parse tool calls from text when provider returned no native tool_calls

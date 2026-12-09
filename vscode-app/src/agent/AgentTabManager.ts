@@ -789,7 +789,7 @@ export class AgentTabManager {
         // second render pass. When the answer was already forwarded as
         // `streaming_text`, sending `content` again appended a duplicate card
         // (and, after the longest-paragraph heuristic, a *partial* one).
-        const fullyStreamed = streamingEnabled && streamedChars > 0 && streamedChars >= responseText.length;
+        const fullyStreamed = streamingEnabled && streamedChars > 0 && streamedChars === responseText.length;
         this.sendToWebview({
           command: 'assistant_response',
           content: fullyStreamed ? undefined : cleanedResponse,
@@ -895,13 +895,15 @@ export class AgentTabManager {
 
   private cleanResponseText(text: string): string {
     if (!text) return '';
-    text = text.replace(/reasoning:\s*[\s\S]*?(?=\n\n|EOS|[A-Z][a-z])/gi, '');
+    text = text.replace(/reasoning:\s*[\s\S]*?(?=\n\n|\n|EOS|[A-Z][a-z])/gi, '');
     text = text.replace(/^reasoning:.*$/gim, '');
     text = text.replace(/\bEOS\b\s*/g, '');
     text = text.replace(/tool_call:\s*\{[\s\S]*?\}(?=\n|$|tool_call:)/g, '');
     // @task:T23 — do NOT reduce a multi-paragraph answer to its longest
-    // paragraph. That heuristic dropped every other paragraph, so the final
-    // result card showed a fragment of the answer instead of the answer.
+    // paragraph, and do not let the reasoning-strip regex consume the
+    // concluding answer: the `[A-Z][a-z]` lookahead / single `\n` boundary
+    // must stop at the reasoning block end, not eat body text after it
+    // (that left result cards truncated to e.g. "into T41.").
     return text.trim();
   }
 

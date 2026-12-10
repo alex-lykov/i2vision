@@ -1,3 +1,10 @@
+<!--
+  ~ Copyright (c) 2026. Oleksii Lykov.
+  ~
+  ~ Licensed under the MIT License.
+  ~ SPDX-License-Identifier: MIT
+  -->
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -350,8 +357,8 @@
     .proxy-metric-fill.crit{background:#f85149}
     .proxy-close-btn{position:absolute;top:8px;right:8px;background:transparent;border:none;color:var(--vscode-foreground);cursor:pointer;font-size:1.1em}
     .proxy-close-btn:hover{color:var(--vscode-errorForeground)}
-    .auto-scroll-btn{position:sticky;bottom:8px;right:8px;width:36px;height:36px;border-radius:50%;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1}
-    .auto-scroll-btn.visible{display:inline-flex}
+    .auto-scroll-btn{position:sticky;bottom:8px;width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;aspect-ratio:1/1;box-sizing:border-box;padding:0;align-self:flex-end;margin-left:auto;margin-right:max(0px,calc((100% - 900px)/2));flex:0 0 auto;border-radius:50%;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1}
+    .auto-scroll-btn.visible{display:flex}
     .auto-scroll-btn:hover{transform:scale(1.1)}
     .diff-view{font-family:var(--vscode-editor-font-family);font-size:0.82em;border:1px solid var(--vscode-panel-border);border-radius:4px;overflow:hidden;margin-top:6px}
     .diff-line{display:flex;gap:8px;padding:0 8px;white-space:pre-wrap;word-break:break-word;line-height:1.45}

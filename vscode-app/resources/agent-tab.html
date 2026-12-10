@@ -83,6 +83,14 @@
     .header-left{display:flex;gap:12px;align-items:center;flex-wrap:nowrap}
     .header-item{display:flex;align-items:center;gap:6px;font-size:0.85em;color:var(--vscode-foreground);white-space:nowrap}
     .header-item .codicon{font-size:1.1em;color:var(--vscode-descriptionForeground)}
+    /* Auto-scroll toggle: circular, aligned with the right edge of the message cards */
+    .auto-scroll-toggle{padding:0;border-radius:50%;width:26px;height:26px;justify-content:center;align-items:center;flex:0 0 auto;transition:background .15s ease;box-sizing:border-box;align-self:center}
+    .auto-scroll-toggle .codicon{margin-right:0 !important}
+    .auto-scroll-toggle .auto-scroll-label{display:none}
+    .auto-scroll-toggle:hover{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.2))}
+    .auto-scroll-toggle.enabled{color:var(--vscode-foreground)}
+    .auto-scroll-toggle.enabled .codicon{color:var(--vscode-foreground)}
+    .auto-scroll-toggle:not(.enabled){opacity:.45}
     .provider-model-group{display:flex;gap:10px;align-items:center;flex-wrap:nowrap}
     .selector-group{display:flex;align-items:center;gap:6px}
     .selector-group label{font-weight:500;color:var(--vscode-descriptionForeground);font-size:0.8em}
@@ -127,7 +135,7 @@
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
     .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
     .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;position:relative;}
-    .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px}
+    .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px;padding:0 16px}
     /* ===== TOOL CARDS (refined) =====
        Layout contract (collapsed == expanded header, one row):
          .tool-call-card > .tool-call-header > [status dot] [category icon] [name + arg summary] [meta] [chevron]
@@ -357,7 +365,7 @@
     .proxy-metric-fill.crit{background:#f85149}
     .proxy-close-btn{position:absolute;top:8px;right:8px;background:transparent;border:none;color:var(--vscode-foreground);cursor:pointer;font-size:1.1em}
     .proxy-close-btn:hover{color:var(--vscode-errorForeground)}
-    .auto-scroll-btn{position:sticky;bottom:8px;width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;aspect-ratio:1/1;box-sizing:border-box;padding:0;align-self:flex-end;margin-left:auto;margin-right:max(0px,calc((100% - 900px)/2));flex:0 0 auto;border-radius:50%;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1}
+    .auto-scroll-btn{position:sticky;bottom:8px;width:36px;height:36px;min-width:36px;min-height:36px;max-width:36px;max-height:36px;box-sizing:border-box;padding:0;align-self:flex-end;margin-left:auto;margin-right:max(0px,calc((100% - 900px)/2));flex:0 0 auto;border-radius:9999px;background:var(--vscode-button-background,#007acc);color:var(--vscode-button-foreground,white);border:none;cursor:pointer;font-size:18px;display:none;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,0.3);transition:opacity 0.2s,transform 0.2s;align-items:center;justify-content:center;line-height:1;overflow:hidden}
     .auto-scroll-btn.visible{display:flex}
     .auto-scroll-btn:hover{transform:scale(1.1)}
     .diff-view{font-family:var(--vscode-editor-font-family);font-size:0.82em;border:1px solid var(--vscode-panel-border);border-radius:4px;overflow:hidden;margin-top:6px}
@@ -480,8 +488,8 @@
       </div>
       <!-- Auto-scroll toggle -->
       <div class="header-item auto-scroll-toggle enabled" id="autoScrollToggle" onclick="toggleAutoScroll()" title="Auto-scroll on new messages (click to toggle)">
-        <span class="codicon codicon-arrow-down" style="font-size:14px;margin-right:4px"></span>
-        <span style="font-size:0.85em">Auto-scroll</span>
+        <span class="codicon codicon-arrow-down" style="font-size:14px"></span>
+        <span class="auto-scroll-label" style="font-size:0.85em">Auto-scroll</span>
       </div>
       <button class="btn-icon" onclick="newChat()" title="New Chat"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="11" x2="15" y2="11"/><line x1="12" y1="8" x2="12" y2="14"/></svg></button>
       <button class="btn-icon" onclick="openSettings()" title="Settings (S)"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>

@@ -611,6 +611,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
       let streamedChars = 0;
       let hasAgentError = false;
       let startTime = Date.now();
+      let _lastReasoningLogTime = 0; // Batch reasoning-token logs ~100ms
       if (showThinking) this.sendToWebview({ command: 'thinking', message: 'Agent is thinking...', timestamp: Date.now() });
       // Force fresh session for new chats to prevent session reuse
       // Use the first input flag to distinguish truly new chats from continuations
@@ -647,7 +648,12 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
           case 'reasoning':
             this.sendToWebview({ command: 'reasoning', reasoning: chunk.reasoning, timestamp: chunk.timestamp });
             accumulatedReasoning += chunk.reasoning;
-            this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
+            // Batch reasoning-token logs ~100ms to reduce per-token volume
+            const now = Date.now();
+            if (now - _lastReasoningLogTime >= 100) {
+              this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
+              _lastReasoningLogTime = now;
+            }
             break;
         case 'tool_call_started':
           if (chunk.synthetic && chunk.toolName === 'web_search') this._syntheticSearchCardSent = true;

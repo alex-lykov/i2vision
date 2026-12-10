@@ -339,6 +339,7 @@ export class AgentBridge {
     let skippedAssistants = 0;
     let toolRounds = 0;
     let previousToolRound = false;
+    let toolCallId = 0;
     for (const msg of history) {
       if (msg.role === 'assistant') {
         const toolCalls = msg.toolCalls ?? [];
@@ -352,19 +353,29 @@ export class AgentBridge {
           lastRole = 'assistant';
           continue;
         }
-        const lines = toolCalls.map(tc => {
-          const args = tc.args ? JSON.stringify(tc.args) : '';
-          const result = tc.result !== undefined ? ` -> ${String(tc.result).slice(0, 200)}` : '';
-          return `- ${tc.toolName}(${args.slice(0, 200)})${result}`;
+        // Convert tool calls to structured tool_calls so the model sees the
+        // proper format and does not degenerate into text "Tool calls: - foo()" output.
+        const lmToolCalls = toolCalls.map(tc => ({
+          id: `call_${toolCallId++}`,
+          type: 'function' as const,
+          function: { name: tc.toolName, arguments: JSON.stringify(tc.args) },
+        }));
+        // Push assistant message with tool_calls, preserving any free-text content.
+        messages.push({
+          role: 'assistant',
+          content: msg.content?.trim() || '',
+          tool_calls: lmToolCalls,
         });
-        const summary = [msg.content?.trim() || '', 'Tool calls:', ...lines].filter(Boolean).join('\n');
-        const prev = messages[messages.length - 1];
-        if (previousToolRound && prev && prev.role === 'assistant') {
-          prev.content = `${prev.content}\n${summary}`;
-          toolRounds++;
-          continue;
+        // Push corresponding tool-result messages (verbatim results from 200-char cap).
+        for (const tc of toolCalls) {
+          if (tc.result !== undefined) {
+            messages.push({
+              role: 'tool',
+              tool_call_id: `call_${toolCallId - 1}`,
+              content: String(tc.result).slice(0, 200),
+            });
+          }
         }
-        messages.push({ role: 'assistant', content: summary });
         lastRole = 'assistant';
         previousToolRound = true;
         toolRounds++;
@@ -1488,7 +1499,13 @@ export class AgentBridge {
     if (!isFreshConversation && this._sessionState?.lastTokenUsage) {
       this._lastTokenUsage = this._sessionState.lastTokenUsage;
       this.log(`Restored token usage from session: prompt=${this._lastTokenUsage.prompt}, completion=${this._lastTokenUsage.completion}`);
-      
+      // Sync LLMAdapter baseline so token estimates don't start frozen at 0
+      // (AC7: prompt estimate must update across iterations, not stay stale).
+      this.llmAdapter.lastKnownPromptTokens = this._sessionState.lastTokenUsage.prompt;
+      const historyChars = (history || []).reduce((s, m) => s + (m.content?.length || 0), 0);
+      this.llmAdapter.lastKnownMessageChars = historyChars;
+      this.llmAdapter.lastKnownMessageCount = (history || []).length;
+
       // Also restore to session manager if compaction is available
       if (this.llmAdapter.providerCapabilities?.contextCompaction && this.sessionManager && this._sessionState.lastTokenUsage) {
         const sessionManagerAny = this.sessionManager as any;
@@ -1534,7 +1551,7 @@ export class AgentBridge {
       // 3. Never allow the non-system head to be a dangling `tool` message.
       const bloatLimits = this.sessionManager?.getLimits?.();
       const tokenBudget = bloatLimits?.maxPromptTokens;
-      const MAX_MESSAGES = 12;
+      const MAX_MESSAGES = 8;
       const overMessageCap = messages.length > MAX_MESSAGES;
       let overTokenBudget = false;
       if (tokenBudget && tokenBudget > 0) {
@@ -5222,6 +5239,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
   private async callLLM(messages: LLMMessage[], tools: LLMTool[]): Promise<LLMResponse> {
     await this.enforceLLMCallInterval();
     try {
+      const startTime = Date.now();
       const providerModel = {...this.config.model, ...this.providerModelOverrides()};
       const result = await this.llmAdapter.callLLM({
         modelId: providerModel.id,
@@ -5247,6 +5265,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
         state: this.stateMachine.state
       }, messages, tools);
+      const latencyMs = Date.now() - startTime;
+      this._contextMeter?.recordLatency(latencyMs);
       this._lastLLMCallTime = Date.now();
       this._llmCallCount++;
       this.decayRateLimitBackoff();
@@ -5328,6 +5348,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     this.log(`callLLMStreaming: invoking llmAdapter (msgs=${messages.length}, tools=${tools?.length || 0})`);
     await this.enforceLLMCallInterval();
     try {
+      const startTime = Date.now();
       const providerModel = {...this.config.model, ...this.providerModelOverrides()};
       const result = await this.llmAdapter.callLLMStreaming({
         modelId: providerModel.id,
@@ -5350,6 +5371,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
         state: this.stateMachine.state
       }, messages, tools);
+      const latencyMs = Date.now() - startTime;
+      this._contextMeter?.recordLatency(latencyMs);
       this._lastLLMCallTime = Date.now();
       this._llmCallCount++;
       this.decayRateLimitBackoff();

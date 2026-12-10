@@ -500,7 +500,7 @@ export class AgentBridge {
     this.log(`Provider capabilities loaded: streaming=${caps.streaming}, nativeToolCalls=${caps.nativeToolCalls}, sessionManagement=${caps.sessionManagement}, contextCompaction=${caps.contextCompaction}, maxContextLength=${caps.maxContextLength}`);
 
     // Configure ContextMeter for this provider/model
-    this._contextMeter.configure(provider, config.model.id, config.model.contextLength);
+    this._contextMeter.configure(provider, config.model.id, caps.maxContextLength ?? config.model.contextLength);
 
     // Layer C: wire generic budget policies from the active provider profile.
     // CostCapPolicy self-disables for free providers; TokenBudgetPolicy reads maxContextLength.
@@ -697,7 +697,8 @@ export class AgentBridge {
     // provider (it would report a fresh empty window on every model switch);
     // the window itself is still recomputed because it is per-model.
     if (providerChanged || previousModel !== this.config.model.id) {
-      this._contextMeter.configure(this.config.model.provider, this.config.model.id, this.config.model.contextLength);
+      const caps = getProviderCapabilities(this.config.model.provider, this.config.model.id);
+      this._contextMeter.configure(this.config.model.provider, this.config.model.id, caps?.maxContextLength ?? this.config.model.contextLength);
     }
   }
 

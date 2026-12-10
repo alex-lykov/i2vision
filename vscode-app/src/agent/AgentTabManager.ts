@@ -431,10 +431,11 @@ export class AgentTabManager {
 
     // Initialize context meter for this tab
     const contextMeter = new ContextMeter();
+const contextLength = getProviderProfile(config.model.provider)?.maxContextLength ?? config.model.contextLength;
     contextMeter.configure(
       config.model.provider,
       config.model.id,
-      config.model.contextLength
+      contextLength
     );
 
     const tabState: AgentTabState = { 
@@ -1311,7 +1312,7 @@ export class AgentTabManager {
       }
 
       // Reconfigure context meter for new provider
-      tabState.contextMeter.configure(provider, defaultModel, agentConfig.model.contextLength);
+tabState.contextMeter.configure(provider, defaultModel, getProviderProfile(provider)?.maxContextLength ?? agentConfig.model.contextLength);
       this.log('Context meter reconfigured for ' + provider + ' / ' + defaultModel);
 
       // The session manager is (re)built per provider. Switched providers get a
@@ -1369,7 +1370,7 @@ export class AgentTabManager {
         this.currentAgentBridge.updateConfig({ id: model });
         this.currentAgentBridge.reload();
       }
-      tabState.contextMeter.configure(agentConfig.model.provider, model, agentConfig.model.contextLength);
+tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderProfile(agentConfig.model.provider)?.maxContextLength ?? agentConfig.model.contextLength);
       this.log('Model changed to ' + model);
       // Re-send the list so the dropdown's current entry is the one the agent
       // actually uses (the picker also re-adds an unlisted id under a label).

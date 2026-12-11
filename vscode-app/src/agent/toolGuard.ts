@@ -9,6 +9,7 @@
  *    quotes returns "Command failed" with no useful detail.
  *  - apply_edits with empty/mismatched search text returns "All edits failed".
  *    Common cause: CRLF vs LF line-ending mismatch between search text and file.
+ *  - Missing required parameters (e.g., read_file without path).
  *
  * This module is side-effect free and does not mutate any global state.
  * Wire it into the tool dispatcher: if !guardToolCall(...).ok, short-circuit
@@ -18,12 +19,21 @@
 export type GuardCode =
   | 'SHELL_MULTILINE'
   | 'SHELL_NESTED_QUOTES'
-  | 'EDIT_EMPTY_MATCH';
+  | 'EDIT_EMPTY_MATCH'
+  | 'MISSING_REQUIRED_PARAMS';
 
 export interface GuardResult {
   ok: boolean;
   code?: GuardCode;
   message?: string;
+}
+
+export interface ToolSchema {
+  parameters: {
+    type: string;
+    properties: Record<string, any>;
+    required?: string[];
+  };
 }
 
 const PS_COMMAND_RE = /powershell[^\n]*-command/i;
@@ -72,12 +82,45 @@ export function canonicalizeApplyEditsArgs(args: Record<string, any>): Record<st
 }
 
 /**
+ * Validate that all required parameters are present in the arguments.
+ * Returns { ok: true } if all required params are present, or { ok: false, ... } with details.
+ */
+export function validateRequiredParams(
+  toolName: string,
+  args: Record<string, any>,
+  schema: ToolSchema
+): GuardResult {
+  const required = schema.parameters?.required || [];
+  if (required.length === 0) {
+    return { ok: true };
+  }
+
+  const missing: string[] = [];
+  for (const param of required) {
+    if (args[param] === undefined || args[param] === null || args[param] === '') {
+      missing.push(param);
+    }
+  }
+
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      code: 'MISSING_REQUIRED_PARAMS',
+      message: `BLOCKED: ${toolName} requires the following parameter(s): ${missing.join(', ')}. All required parameters must be provided.`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
  * Validate a single tool call. Returns { ok: true } when the call looks safe,
  * or { ok: false, code, message } when it matches a known-bad pattern.
  */
 export function guardToolCall(
   toolName: string,
   args: Record<string, any> = {},
+  schema?: ToolSchema,
 ): GuardResult {
   if (toolName === 'run_terminal') {
     const cmd = String(args.command ?? '');
@@ -125,6 +168,14 @@ export function guardToolCall(
           'Provide the exact existing text, and match the file line endings ' +
           '(this repo may use CRLF).',
       };
+    }
+  }
+
+  // Validate required parameters if schema is provided
+  if (schema) {
+    const paramValidation = validateRequiredParams(toolName, args, schema);
+    if (!paramValidation.ok) {
+      return paramValidation;
     }
   }
 

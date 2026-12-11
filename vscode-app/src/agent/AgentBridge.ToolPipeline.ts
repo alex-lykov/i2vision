@@ -91,7 +91,9 @@ export class ToolPipeline {
   // ---- Tool Execution -------------------------------------------------------
 
   async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
-    { const __guard = guardToolCall(toolCall.name, (toolCall.arguments as any) || {}); if (!__guard.ok) { this.log(`TOOL GUARD BLOCKED: ${toolCall.name} [${__guard.code}]`); return { result: '', error: __guard.message as string }; } }
+    const toolDef = this.host.toolRegistry.getTool(toolCall.name);
+    const schema = toolDef ? { parameters: toolDef.parameters } : undefined;
+    { const __guard = guardToolCall(toolCall.name, (toolCall.arguments as any) || {}, schema); if (!__guard.ok) { this.log(`TOOL GUARD BLOCKED: ${toolCall.name} [${__guard.code}]`); return { result: '', error: __guard.message as string }; } }
     try {
       // NOTE: Phase-based tool whitelisting (PHASE_TOOLS) was removed because it
       // desynced from the tool list shown to the LLM. The LLM call reads

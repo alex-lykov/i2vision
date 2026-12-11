@@ -26,6 +26,7 @@ toolCallingFormat: |-
     {"name":"search_files","arguments":{"pattern":"*.kt","path":"."}}
     No XML, no markdown, no explanations, no "Calling:" text.
     IMPORTANT: Use EXACT parameter names: path (NOT file_path), command (NOT cmd), pattern (NOT search)
+    IMPORTANT: ALL required parameters MUST be present (e.g., read_file requires "path", list_directory requires "path", apply_edits requires "path" and "edits")
 
     ## CRITICAL: Tool Usage Rules
     - run_terminal: SHELL COMMANDS ONLY (dir, type, cd, gradlew, npm, git)

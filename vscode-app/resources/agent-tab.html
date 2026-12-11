@@ -377,8 +377,19 @@
     .diff-file-header{padding:4px 8px;font-weight:600;background:var(--vscode-editorWidget-background);border-bottom:1px solid var(--vscode-panel-border)}
 
     /* ===== COLLAPSABLE STATE DRAWER (left) ===== */
-    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:0;max-width:300px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:60;overflow:hidden;transition:width 0.2s ease;}
+    .state-sidebar{position:absolute;left:0;top:0;bottom:0;width:32px;max-width:300px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:60;overflow:hidden;transition:width 0.2s ease;}
     .state-sidebar.open{width:300px;}
+    /* Minimized rail: compact graphical view, click to expand */
+    .state-rail{display:none;flex-direction:column;align-items:center;gap:6px;padding:6px 0;overflow-y:auto;flex:1;width:100%;cursor:pointer}
+    .state-sidebar:not(.open) .state-rail{display:flex}
+    .state-sidebar.open .state-rail{display:none}
+    .state-sidebar:not(.open) .state-sidebar-header,
+    .state-sidebar:not(.open) .state-meta,
+    .state-sidebar:not(.open) .state-points-list{display:none}
+    .rail-label{writing-mode:vertical-rl;font-size:0.6em;font-weight:700;letter-spacing:1px;color:var(--vscode-descriptionForeground);text-transform:uppercase;opacity:.8;user-select:none}
+    .rail-dots{display:flex;flex-direction:column;align-items:center;gap:4px}
+    .rail-dot{width:10px;height:10px;border-radius:50%;flex:0 0 auto}
+    .rail-dot.current{outline:2px solid var(--vscode-focusBorder,#fff);outline-offset:1px}
     .state-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block;cursor:pointer}
     .state-meta{padding:6px 10px;font-size:0.7em;color:var(--vscode-descriptionForeground);border-top:1px solid var(--vscode-widget-border);display:block}
     .state-meta-row{display:flex;justify-content:space-between;gap:8px;margin:2px 0}
@@ -393,8 +404,14 @@
     .state-point-time{font-size:0.62em;color:var(--vscode-descriptionForeground);white-space:nowrap}
 
     /* ===== COLLAPSABLE TIMELINE DRAWER (right) ===== */
-    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:0;max-width:300px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:60;overflow:hidden;transition:width 0.2s ease;}
+    .timeline-sidebar{position:absolute;right:0;top:0;bottom:0;width:32px;max-width:300px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);display:flex;flex-direction:column;z-index:60;overflow:hidden;transition:width 0.2s ease;}
     .timeline-sidebar.open{width:300px;}
+    /* Minimized rail: compact graphical view, click to expand */
+    .timeline-rail{display:none;flex-direction:column;align-items:center;gap:6px;padding:6px 0;overflow-y:auto;flex:1;width:100%;cursor:pointer}
+    .timeline-sidebar:not(.open) .timeline-rail{display:flex}
+    .timeline-sidebar.open .timeline-rail{display:none}
+    .timeline-sidebar:not(.open) .timeline-sidebar-header,
+    .timeline-sidebar:not(.open) .timeline-list{display:none}
     .timeline-sidebar-header{padding:8px 10px;border-bottom:1px solid var(--vscode-widget-border);font-size:0.68em;font-weight:600;color:var(--vscode-descriptionForeground);text-transform:uppercase;letter-spacing:0.3px;flex:0 0 auto;display:block;cursor:pointer}
     .timeline-list{padding:6px 10px;overflow-y:auto;flex:1;display:block}
     .tl-entry{display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;border-radius:4px;font-size:0.72em}
@@ -500,7 +517,11 @@
   
   <div class="center-panel">
     <!-- Collapsable state drawer (left) -->
-    <div class="state-sidebar open" id="stateSidebar">
+    <div class="state-sidebar" id="stateSidebar">
+      <div class="state-rail" id="stateRail" onclick="toggleSidebar('state', true)" title="Expand State panel">
+        <div class="rail-label">State</div>
+        <div class="rail-dots" id="stateRailDots"></div>
+      </div>
       <div class="state-sidebar-header" onclick="toggleSidebar('state')"><span>State</span><span id="stateCurrentLabel">—</span></div>
       <div class="state-meta" id="stateMeta"></div>
       <div class="state-points-list" id="statePointsList"></div>
@@ -517,7 +538,11 @@
     </div>
 
     <!-- Collapsable timeline drawer (right) -->
-    <div class="timeline-sidebar open" id="timelineSidebar">
+    <div class="timeline-sidebar" id="timelineSidebar">
+      <div class="timeline-rail" id="timelineRail" onclick="toggleSidebar('timeline', true)" title="Expand Timeline panel">
+        <div class="rail-label">Timeline</div>
+        <div class="rail-dots" id="timelineRailDots"></div>
+      </div>
       <div class="timeline-sidebar-header" onclick="toggleSidebar('timeline')"><span>Timeline</span></div>
       <div class="timeline-list" id="timelineList"></div>
     </div>
@@ -2206,6 +2231,18 @@ function toggleHistorySidebar() {
           '<div class="state-point-time">' + timeStr + '</div>' +
           '</div>';
       }).join('');
+      renderStateRail();
+    }
+
+    // Compact dots rendered inside the minimized state rail (mirrors state points)
+    function renderStateRail() {
+      var dots = document.getElementById('stateRailDots');
+      if (!dots) return;
+      dots.innerHTML = __statePoints.map(function(p, i) {
+        var cls = STATE_DOT_CLASS[p.state] || 's-idle';
+        var cur = (i === __currentStatePoint) ? ' current' : '';
+        return '<div class="rail-dot ' + cls + cur + '" title="' + escapeHtml(STATE_LABELS[p.state] || p.state) + '" onclick="event.stopPropagation();jumpToState(' + i + ')"></div>';
+      }).join('');
     }
 
     function jumpToState(index) {
@@ -2259,6 +2296,15 @@ function toggleHistorySidebar() {
         '</div>';
       row.onclick = (function(index) { return function() { jumpToTimeline(index); }; })(idx);
       if (list) list.appendChild(row);
+      // Mirror the entry as a compact dot in the minimized rail
+      var railDots = document.getElementById('timelineRailDots');
+      if (railDots) {
+        var rd = document.createElement('div');
+        rd.className = 'rail-dot ' + (TL_DOT_CLASS[type] || 't-agent');
+        rd.title = (TL_TYPE_LABEL[type] || 'Event') + (preview ? ': ' + preview : '');
+        rd.onclick = (function(index) { return function(ev) { if (ev) ev.stopPropagation(); jumpToTimeline(index); }; })(idx);
+        railDots.appendChild(rd);
+      }
 
       var entry = { id: idx, type: type, preview: preview, timestamp: timestamp, meta: meta, row: row, discussionEl: discussionEl || document.getElementById('timeline')?.lastElementChild || null };
       __tlEntries.push(entry);
@@ -2273,6 +2319,12 @@ function toggleHistorySidebar() {
       if (list) {
         Array.prototype.forEach.call(list.children, function(c, i) {
           c.classList.toggle('selected', i === index);
+        });
+      }
+      var railDots = document.getElementById('timelineRailDots');
+      if (railDots) {
+        Array.prototype.forEach.call(railDots.children, function(c, i) {
+          c.classList.toggle('current', i === index);
         });
       }
       var discussion = document.getElementById('discussion');

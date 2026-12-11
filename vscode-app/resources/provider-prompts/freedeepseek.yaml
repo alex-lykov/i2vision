@@ -9,6 +9,7 @@ toolCallingFormat: |
 
   Output exactly ONE flat JSON object. `name` MUST be a registered tool. `arguments` MUST be a flat object of scalars. No placeholders, no angle brackets.
   ❌ NEVER emit {"name":"tool",...}
+  ❌ NEVER emit {"name":"<real_tool_from_registry>",...}
 
   Examples:
   {"name":"read_file","arguments":{"path":"src/main.ts"}}

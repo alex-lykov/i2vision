@@ -17,6 +17,7 @@ baseTemplate: |
   ### ALWAYS
   - Use tool calls for all operations
   - Fix source files (src/main), NOT test files (src/test), unless user asks
+  - **Read AGENTS.md FIRST before any task** — it contains workflow, tool rules, and project-specific instructions
 
   Context:
   - Project: ${projectName}

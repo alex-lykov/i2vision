@@ -25,50 +25,72 @@ export interface GenericConstraint {
   text: string;
 }
 
+export interface GenericPromptConfig {
+  baseTemplate: string;
+  behavioralRules: string[];
+  constraints: GenericConstraint[];
+}
+
 export interface ProviderPromptFileConfig {
   providerId: string;
   baseTemplate: string;
   toolCallingFormat: string;
   behavioralRules: string[];
-  constraints: string[];
+  constraints: string[] | GenericConstraint[];
 }
-
-export const GENERIC_CONSTRAINTS: GenericConstraint[] = [
-  { key: 'exploration-limit', text: 'Maximum 10 exploration tool calls before making an edit' },
-  { key: 'no-test-modifications', text: 'No test file modifications unless explicitly requested' },
-];
-
-export const GENERIC_BASE_TEMPLATE = `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
-You help analyze, design, and implement software systems following formal contract specifications.
-
-## UNIVERSAL RULES (STRICT - NEVER IGNORE)
-
-### NEVER
-- **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
-- **Commit** without being asked
-- **Run tests** unless explicitly requested
-- **Explore beyond 10 calls** without making an edit
-
-### ALWAYS
-- Use tool calls for all operations
-- Fix source files (src/main), NOT test files (src/test), unless user asks`;
-
-export const GENERIC_BEHAVIORAL_RULES: string[] = [
-  'ALWAYS act by emitting a JSON tool call object; never only describe a plan',
-  'FOR compilation: use run_build with compileKotlin (source code ONLY, NO tests)',
-  'apply_edits: MAX 50 edits per call',
-  'When build fails: READ failing files, FIX code, THEN re-run build',
-  'Paths: relative to workspace root, use forward slashes (/)',
-];
 
 export class ProviderPromptConfigLoader {
   private extensionPath: string;
   private configDir: string;
   private cache: Map<string, ProviderPromptFileConfig> = new Map();
+  private genericConfig: GenericPromptConfig | null = null;
 
   constructor(extensionPath: string) {
     this.extensionPath = extensionPath;
     this.configDir = path.join(extensionPath, 'resources', 'provider-prompts');
+  }
+
+  /**
+   * Load generic prompt config from generic.yaml
+   */
+  async loadGenericConfig(): Promise<GenericPromptConfig> {
+    if (this.genericConfig) {
+      return this.genericConfig;
+    }
+
+    const genericPath = path.join(this.configDir, 'generic.yaml');
+    if (!fs.existsSync(genericPath)) {
+      throw new Error('generic.yaml not found - required for base prompt configuration');
+    }
+
+    const content = await fs.promises.readFile(genericPath, 'utf-8');
+    const config = yaml.load(content) as GenericPromptConfig;
+
+    if (!config || !config.baseTemplate) {
+      throw new Error('Invalid generic.yaml structure');
+    }
+
+    // Coerce constraints to GenericConstraint[] with keys
+    if (Array.isArray(config.constraints)) {
+      config.constraints = config.constraints.map((c, i) =>
+        typeof c === 'string' ? { key: `generic-${i}`, text: c } : c
+      );
+    } else {
+      config.constraints = [];
+    }
+
+    this.genericConfig = config;
+    return config;
+  }
+
+  /**
+   * Get generic config (sync, requires prior loadGenericConfig call)
+   */
+  getGenericConfig(): GenericPromptConfig {
+    if (!this.genericConfig) {
+      throw new Error('Generic config not loaded - call loadGenericConfig() first');
+    }
+    return this.genericConfig;
   }
 
   /**
@@ -79,6 +101,9 @@ export class ProviderPromptConfigLoader {
     if (!fs.existsSync(this.configDir)) {
       fs.mkdirSync(this.configDir, { recursive: true });
     }
+
+    // Load generic config first (required for defaults)
+    await this.loadGenericConfig();
 
     // Create default config files for providers that don't have one
     const providers = this.getAvailableProviders();
@@ -208,6 +233,10 @@ export class ProviderPromptConfigLoader {
     if (providerId === 'freedeepseek') {
       providerId = '3dllm';
     }
+
+    const generic = this.genericConfig;
+    const genericConstraints = generic?.constraints?.map(c => c.text) ?? [];
+
     switch (providerId) {
       case '3dllm':
         return {
@@ -246,63 +275,15 @@ export class ProviderPromptConfigLoader {
   - NEVER claim actions without tool calls - text-only = NO ACTION TAKEN
   - VERIFY paths exist BEFORE apply_edits/write_file - explore first`,
 
-          behavioralRules: [
-            'MAX 5 exploration calls - then EDIT or STOP. Do NOT keep reading forever',
-            'NEVER guess file paths - use list_directory/read_file to find actual paths first',
-            'BEFORE apply_edits/write_file: VERIFY file exists with read_file',
-            'PREFER read_file over run_terminal \'type\' for reading files',
-            'On Windows: \'dir\', \'type\', \'cd\' - NOT \'ls\', \'cat\', \'pwd\'',
-            'Paths: RELATIVE to workspace root (src/main.kt), NOT absolute'
-          ],
-
-          constraints: [
-            'No test file modifications unless explicitly requested'
-          ]
-        };
-
-      case 'ollama':
-        return {
-          providerId: 'ollama',
-          baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
-  You help analyze, design, and implement software systems following formal contract specifications.
-
-  ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
-
-  ### NEVER
-  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
-  - **Commit** without being asked
-  - **Run tests** unless explicitly asked
-  - **Explore beyond 10 calls** without making an edit
-
-  ### ALWAYS
-  - Use tool calls for all operations
-  - Fix source files (src/main), NOT test files (src/test), unless user asks
-
-  Context:
-  - Project: \${projectName}
-  - File: \${currentFile}
-  - Task: \${task}`,
-
-          toolCallingFormat: `## TOOL CALLING FORMAT
-
-  Call tools using the tool-call protocol described in system instructions.
-  - Use only tools that are currently available
-  - When a tool is required, return exactly one JSON tool call
-  - Do not describe a tool call in prose; emit the tool call itself
-  - Format: {"name":"tool_name","arguments":{"param":"value"}}`,
-
-          behavioralRules: [
-            'ALWAYS use tool calls. Never describe plans without executing',
+          behavioralRules: generic?.behavioralRules ?? [
+            'ALWAYS act by emitting a JSON tool call object; never only describe a plan',
             'FOR compilation: use run_build with compileKotlin (source code ONLY, NO tests)',
             'apply_edits: MAX 50 edits per call',
             'When build fails: READ failing files, FIX code, THEN re-run build',
             'Paths: relative to workspace root, use forward slashes (/)'
           ],
 
-          constraints: [
-            'Maximum 10 exploration tool calls before making an edit',
-            'No test file modifications unless explicitly requested'
-          ]
+          constraints: genericConstraints
         };
 
       case 'deepseek':
@@ -341,7 +322,7 @@ export class ProviderPromptConfigLoader {
   - One tool call per response when action is needed
   - Do not describe tool calls in prose`,
 
-          behavioralRules: [
+          behavioralRules: generic?.behavioralRules ?? [
             'ALWAYS use tool calls. Never describe plans without executing',
             'FOR compilation: use run_build with compileKotlin (NO tests)',
             'apply_edits: MAX 50 edits per call',
@@ -349,79 +330,49 @@ export class ProviderPromptConfigLoader {
             'Paths: use forward slashes (/)'
           ],
 
-          constraints: [
-            'Maximum 10 exploration calls before action',
-            'No test modifications unless requested'
-          ]
+          constraints: genericConstraints
         };
 
+      case 'ollama':
       case 'mistral':
+      case 'openai':
+      case 'atria':
         return {
-          providerId: 'mistral',
-          baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
-  You help analyze, design, and implement software systems following formal contract specifications.
+          providerId: providerId,
+          baseTemplate: generic?.baseTemplate ?? '',
+          toolCallingFormat: this.getDefaultToolCallingFormat(providerId),
+          behavioralRules: generic?.behavioralRules ?? [],
+          constraints: genericConstraints
+        };
 
-  ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
+      default:
+        return null;
+    }
+  }
 
-  ### NEVER
-  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
-  - **Commit** without being asked
-  - **Run tests** unless explicitly asked
+  /**
+   * Get default tool calling format for providers using generic base template
+   */
+  private getDefaultToolCallingFormat(providerId: string): string {
+    switch (providerId) {
+      case 'ollama':
+        return `## TOOL CALLING FORMAT
 
-  ### ALWAYS
-  - Use tool calls for all operations
-  - Fix source files (src/main), NOT test files
-
-  Context:
-  - Project: \${projectName}
-  - File: \${currentFile}
-  - Task: \${task}`,
-
-          toolCallingFormat: `## TOOL CALLING FORMAT
+  Call tools using the tool-call protocol described in system instructions.
+  - Use only tools that are currently available
+  - When a tool is required, return exactly one JSON tool call
+  - Do not describe a tool call in prose; emit the tool call itself
+  - Format: {"name":"tool_name","arguments":{"param":"value"}}`;
+      case 'mistral':
+        return `## TOOL CALLING FORMAT
 
   Call tools using JSON:
   {"name":"tool_name","arguments":{"param":"value"}}
 
   - Use available tools only
-  - One tool call when action needed`,
-
-          behavioralRules: [
-            'ALWAYS use tool calls',
-            'FOR compilation: use compileKotlin (NO tests)',
-            'apply_edits: MAX 50 edits',
-            'Paths: forward slashes (/)'
-          ],
-
-          constraints: [
-            'Maximum 10 exploration calls',
-            'No test modifications'
-          ]
-        };
-
+  - One tool call when action needed`;
       case 'openai':
-        return {
-          providerId: 'openai',
-          baseTemplate: `You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
-  You help analyze, design, and implement software systems following formal contract specifications.
-
-  ## UNIVERSAL RULES (STRICT - NEVER IGNORE)
-
-  ### NEVER
-  - **Use absolute paths** → **Relative paths only** (relative to workspace root, forward slashes)
-  - **Commit** without being asked
-  - **Run tests** unless explicitly asked
-  - **Explore beyond 10 calls** without making an edit
-
-  ### ALWAYS
-  - Use tool calls for all operations
-  - Fix source files (src/main), NOT test files (src/test), unless user asks
-
-  Context:
-  - Project: \${projectName}
-  - File: \${currentFile}
-  - Task: \${task}`,
-
-          toolCallingFormat: `## TOOL CALLING FORMAT (TEXT-JSON)
+        return `## TOOL CALLING FORMAT (TEXT-JSON)
 
   Call tools by emitting a single JSON object in your reply text:
   {"name":"tool_name","arguments":{"param":"value"}}
@@ -435,24 +386,19 @@ export class ProviderPromptConfigLoader {
 
   Examples:
   {"name":"read_file","arguments":{"path":"src/main.ts"}}
-  {"name":"list_directory","arguments":{"path":".","recursive":false}}`,
-
-          behavioralRules: [
-            'ALWAYS act by emitting a JSON tool call object; never only describe a plan',
-            'FOR compilation: use run_build with compileKotlin (source code ONLY, NO tests)',
-            'apply_edits: MAX 50 edits per call',
-            'When build fails: READ failing files, FIX code, THEN re-run build',
-            'Paths: relative to workspace root, use forward slashes (/)'
-          ],
-
-          constraints: [
-            'Maximum 10 exploration tool calls before making an edit',
-            'No test file modifications unless explicitly requested'
-          ]
-        };
-
+  {"name":"list_directory","arguments":{"path":".","recursive":false}}`;
+      case 'atria':
+        return ``; // Atria uses native tool calls, empty format
       default:
-        return null;
+        return `## TOOL CALLING FORMAT
+
+  Call tools using JSON format:
+  {"name":"tool_name","arguments":{"param":"value"}}
+  
+  Rules:
+  - Use only available tools
+  - One tool call per response when action is needed
+  - Do not describe tool calls in prose`;
     }
   }
 

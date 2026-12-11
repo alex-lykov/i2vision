@@ -15,7 +15,7 @@
 import type { ProviderRule } from '../agent/settings/model/ProviderRule';
 import type { ProviderProfile } from './ProviderProfile';
 import { getProviderProfile } from './ProviderProfile';
-import { ProviderPromptConfigLoader, type ProviderPromptFileConfig, type GenericConstraint, GENERIC_CONSTRAINTS, GENERIC_BASE_TEMPLATE, GENERIC_BEHAVIORAL_RULES } from './ProviderPromptConfigLoader';
+import { ProviderPromptConfigLoader, type ProviderPromptFileConfig, type GenericConstraint, type GenericPromptConfig } from './ProviderPromptConfigLoader';
 
 export interface ProviderPromptBuilderOptions {
   /** Provider ID (e.g., "ollama", "deepseek", "3dllm") */
@@ -66,10 +66,16 @@ export class ProviderPromptBuilder {
       }
     }
 
+    // Load generic config for merging
+    let genericConfig: GenericPromptConfig | undefined;
+    if (configLoader) {
+      genericConfig = await configLoader.loadGenericConfig();
+    }
+
     // Start with base template: use the shared VSLFC universal-rules template for
     // providers whose file duplicates it, otherwise fall back to the file's own.
     // (`@anchor:generic-base-template`)
-    let prompt = ProviderPromptBuilder.effectiveBaseTemplate(config);
+    let prompt = ProviderPromptBuilder.effectiveBaseTemplate(config, genericConfig);
 
     // Interpolate template variables
     for (const [key, value] of Object.entries(templateVariables)) {
@@ -91,7 +97,7 @@ export class ProviderPromptBuilder {
 
     // Append behavioral rules: generic baseline merged with provider entries
     // (dedup by exact text; provider-only rules are appended).
-    const mergedBehavioralRules = ProviderPromptBuilder.mergeBehavioralRules(config.behavioralRules);
+    const mergedBehavioralRules = ProviderPromptBuilder.mergeBehavioralRules(config.behavioralRules, genericConfig?.behavioralRules);
     if (mergedBehavioralRules.length > 0 || customRules.length > 0) {
       prompt += '\n\n## BEHAVIORAL RULES\n';
       
@@ -115,7 +121,7 @@ export class ProviderPromptBuilder {
     // it (matched by topic, so "Maximum 5 exploration…" replaces the 10-call
     // default). Provider-only constraints are appended, so a provider can still
     // add anything unique to it. (`@anchor:generic-constraints-merge`)
-    const mergedConstraints = ProviderPromptBuilder.mergeConstraints(config.constraints);
+    const mergedConstraints = ProviderPromptBuilder.mergeConstraints(config.constraints, genericConfig?.constraints);
     if (mergedConstraints.length > 0) {
       prompt += '\n\n## CONSTRAINTS\n';
       for (const constraint of mergedConstraints) {
@@ -136,25 +142,28 @@ export class ProviderPromptBuilder {
   /**
    * Merge generic constraints with per-provider overrides.
    * Generic constraints (exploration budget, test-file policy) are defined once
-   * in GENERIC_CONSTRAINTS; a provider only needs to repeat a constraint to override
+   * in generic.yaml; a provider only needs to repeat a constraint to override
    * it (matched by topic — first word after "maximum N " / "no "), otherwise new
    * constraints are appended.
    */
-  static mergeConstraints(providerConstraints: string[]): string[] {
+  static mergeConstraints(providerConstraints: string[] | GenericConstraint[], genericConstraints?: GenericConstraint[]): string[] {
     const merged: string[] = [];
     const overriddenKeys = new Set<string>();
     const pcList = Array.isArray(providerConstraints) ? providerConstraints : [];
 
     // Baseline: generic constraints
-    for (const gc of GENERIC_CONSTRAINTS) {
+    const genericList = genericConstraints ?? [];
+    for (const gc of genericList) {
       merged.push(gc.text);
     }
 
     // Provider constraints override matching generic topics or add new ones
     for (const pc of pcList) {
-      const providerTopic = ProviderPromptBuilder.constraintTopic(pc);
+      const pcText = typeof pc === 'string' ? pc : pc.text;
+      const pcKey = typeof pc === 'string' ? ProviderPromptBuilder.constraintTopic(pc) : pc.key;
+      const providerTopic = ProviderPromptBuilder.constraintTopic(pcText);
       let matched: GenericConstraint | undefined;
-      for (const gc of GENERIC_CONSTRAINTS) {
+      for (const gc of genericList) {
         if (!overriddenKeys.has(gc.key) && ProviderPromptBuilder.constraintTopic(gc.text) === providerTopic) {
           matched = gc;
           break;
@@ -164,12 +173,12 @@ export class ProviderPromptBuilder {
         // Replace the generic's entry with the provider override
         const idx = merged.indexOf(matched.text);
         if (idx >= 0) {
-          merged[idx] = pc;
+          merged[idx] = pcText;
         }
         overriddenKeys.add(matched.key);
       } else {
         // Truly new constraint (not matching any generic topic)
-        merged.push(pc);
+        merged.push(pcText);
       }
     }
 
@@ -197,12 +206,12 @@ export class ProviderPromptBuilder {
    * fully custom template (e.g. 3d-llm, inception) keep theirs.
    * (`@anchor:generic-base-template`)
    */
-  static effectiveBaseTemplate(config: ProviderPromptFileConfig): string {
+  static effectiveBaseTemplate(config: ProviderPromptFileConfig, genericConfig?: GenericPromptConfig): string {
     const t = (config && typeof config.baseTemplate === 'string') ? config.baseTemplate.trim() : '';
-    if (!t) return GENERIC_BASE_TEMPLATE;
-    if (t.includes('## UNIVERSAL RULES (STRICT - NEVER IGNORE)')) return GENERIC_BASE_TEMPLATE;
+    if (!t) return genericConfig?.baseTemplate ?? '';
+    if (t.includes('## UNIVERSAL RULES (STRICT - NEVER IGNORE)')) return genericConfig?.baseTemplate ?? '';
     // Only the standard VSLFC preamble (no other `## ` sections) → inject generic
-    if (!t.includes('## ')) return GENERIC_BASE_TEMPLATE;
+    if (!t.includes('## ')) return genericConfig?.baseTemplate ?? '';
     return t; // custom template (3d-llm, inception, …)
   }
 
@@ -210,10 +219,10 @@ export class ProviderPromptBuilder {
    * Merge generic behavioral rules with provider entries.
    * Dedup by exact text; provider-only rules are appended (generic first).
    */
-  static mergeBehavioralRules(providerRules: string[]): string[] {
+  static mergeBehavioralRules(providerRules: string[], genericRules?: string[]): string[] {
     const merged: string[] = [];
     const seen = new Set<string>();
-    for (const rule of GENERIC_BEHAVIORAL_RULES) {
+    for (const rule of genericRules ?? []) {
       merged.push(rule);
       seen.add(rule);
     }

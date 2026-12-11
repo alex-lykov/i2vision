@@ -1,45 +1,39 @@
-providerId: 3dllm
-baseTemplate: |-
-  You are an AI assistant for the VSLFC architecture.
+providerId: freedeepseek
 
-    ## CRITICAL RULES
-    - Tool calls for ALL operations (filesystem, terminal, build, edit)
-    - RELATIVE paths with forward slashes (/), relative to workspace root
-    - VERIFY file exists BEFORE editing - use read_file or list_directory first
-    - NEVER guess file paths - explore to find actual paths
-    - PREFER read_file over run_terminal 'type' - read_file is faster, no truncation
-    - MAX 5 exploration calls - then EDIT or STOP (NEVER exceed 10)
-    - Fix source files only (src/main), not tests
+# Uses GENERIC_BASE_TEMPLATE (VSLFC universal rules + context vars)
+# Only override if provider needs a CUSTOM base template (e.g., 3d-llm, inception)
 
-    Context:
-    - Project: ${projectName}
-    - File: ${currentFile}
-    - Task: ${task}
-toolCallingFormat: |-
-  ## Tool Calls
-    Output ONLY JSON: {"name":"tool","arguments":{"key":"value"}}
-    Examples:
-    {"name":"read_file","arguments":{"path":"src/main.kt"}}
-    {"name":"list_directory","arguments":{"path":".","recursive":false}}
-    {"name":"apply_edits","arguments":{"path":"file.kt","edits":[{"search":"old","replace":"new"}]}}
-    {"name":"run_terminal","arguments":{"command":"dir","workingDir":"."}}
-    {"name":"search_files","arguments":{"pattern":"*.kt","path":"."}}
-    No XML, no markdown, no explanations, no "Calling:" text.
-    IMPORTANT: Use EXACT parameter names: path (NOT file_path), command (NOT cmd), pattern (NOT search)
-    IMPORTANT: ALL required parameters MUST be present (e.g., read_file requires "path", list_directory requires "path", apply_edits requires "path" and "edits")
+# Tool calling format - FreeDeepSeek uses text-JSON protocol
+toolCallingFormat: |
+  ## TOOL CALLING FORMAT
 
-    ## CRITICAL: Tool Usage Rules
-    - run_terminal: SHELL COMMANDS ONLY (dir, type, cd, gradlew, npm, git)
-    - run_terminal: NEVER for code, NEVER for reading files - use read_file instead
-    - write_file/apply_edits: CODE CHANGES ONLY (TypeScript, Kotlin, Java, etc.)
-    - NEVER claim actions without tool calls - text-only = NO ACTION TAKEN
-    - VERIFY paths exist BEFORE apply_edits/write_file - explore first
+  Output exactly ONE flat JSON object. `name` MUST be a registered tool. `arguments` MUST be a flat object of scalars. No placeholders, no angle brackets.
+  ❌ NEVER emit {"name":"tool",...}
+
+  Examples:
+  {"name":"read_file","arguments":{"path":"src/main.ts"}}
+  {"name":"list_directory","arguments":{"path":".","recursive":false}}
+  {"name":"apply_edits","arguments":{"path":"file.ts","edits":[{"search":"old","replace":"new"}]}}
+  {"name":"run_terminal","arguments":{"command":"dir","workingDir":"."}}
+  {"name":"search_files","arguments":{"pattern":"*.ts","path":"."}}
+
+  No XML, no markdown, no explanations, no "Calling:" text.
+  IMPORTANT: Use EXACT parameter names: path (NOT file_path), command (NOT cmd), pattern (NOT search)
+  IMPORTANT: ALL required parameters MUST be present (e.g., read_file requires "path", list_directory requires "path", apply_edits requires "path" and "edits")
+
+  ## CRITICAL: Tool Usage Rules
+  - run_terminal: SHELL COMMANDS ONLY (dir, type, cd, gradlew, npm, git)
+  - run_terminal: NEVER for code, NEVER for reading files - use read_file instead
+  - write_file/apply_edits: CODE CHANGES ONLY (TypeScript, Kotlin, Java, etc.)
+  - NEVER claim actions without tool calls - text-only = NO ACTION TAKEN
+  - VERIFY paths exist BEFORE apply_edits/write_file - explore first
+
+# Behavioral rules - only ADD or OVERRIDE generic rules
+# Generic rules already include: tool call enforcement, compile via run_build, apply_edits max 50, build-fail read-fix-rebuild, paths forward slashes
 behavioralRules:
-  - MAX 5 exploration calls - then EDIT or STOP. Do NOT keep reading forever
-  - NEVER guess file paths - use list_directory/read_file to find actual paths first
-  - "BEFORE apply_edits/write_file: VERIFY file exists with read_file"
-  - PREFER read_file over run_terminal 'type' for reading files
   - "On Windows: 'dir', 'type', 'cd' - NOT 'ls', 'cat', 'pwd'"
-  - "Paths: RELATIVE to workspace root (src/main.kt), NOT absolute"
+
+# Constraints - only OVERRIDE generic constraints (matched by topic) or ADD new ones
+# Generic constraints: "Maximum 10 exploration tool calls before making an edit", "No test file modifications unless explicitly requested"
 constraints:
-  - No test file modifications unless explicitly requested
+  - "Maximum 5 exploration tool calls before making an edit"

@@ -2277,9 +2277,6 @@ function toggleHistorySidebar() {
     };
     // Maps timeline entry type -> CSS dot color class (see .t-* rules).
     // Referenced by addTimelineEntry when mirroring entries into the minimized rail.
-    const TL_DOT_CLASS = {
-      user: 't-user', agent: 't-agent', tool: 't-tool', error: 't-error', stopped: 't-stopped'
-    };
 
     // Timeline entries: { type, preview, timestamp, meta, discussionEl }
     var __tlEntries = [];

@@ -944,13 +944,8 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
       retainContextWhenHidden: true,
       localResourceRoots: [vscode.Uri.file(path.join(this.context.extensionPath, 'media'))]
     });
-    this.webviewPanel.webview.html = this.getWebviewContent();
-    // @anchor:agent-tasks-registry — push the current registry into the fresh
-    // panel so 'Agent Tasks' is populated immediately, not after a manual refresh.
-    void this.sendTasksToWebview();
-    if (loadConversation && this.activeTabId) {
-      this.loadedConversationTimeout = setTimeout(() => { if (this.activeTabId) this.sendLoadedConversation(this.activeTabId); }, 500);
-    }
+    // Attach message handler BEFORE setting HTML to avoid race condition where
+    // webview sends messages (e.g., fetch_models on load) before handler is ready.
     this.webviewPanel.webview.onDidReceiveMessage(async (message) => {
       this.log('Webview message received: ' + message.command);
       switch (message.command) {
@@ -1066,6 +1061,13 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
         default: this.log('Unknown message command: ' + message.command);
       }
     }, null, this.context.subscriptions);
+    this.webviewPanel.webview.html = this.getWebviewContent();
+    // @anchor:agent-tasks-registry — push the current registry into the fresh
+    // panel so 'Agent Tasks' is populated immediately, not after a manual refresh.
+    void this.sendTasksToWebview();
+    if (loadConversation && this.activeTabId) {
+      this.loadedConversationTimeout = setTimeout(() => { if (this.activeTabId) this.sendLoadedConversation(this.activeTabId); }, 500);
+    }
     this.webviewPanel.onDidDispose(() => { this.webviewPanel = null; this.log('Webview panel disposed'); }, null, this.context.subscriptions);
   }
 

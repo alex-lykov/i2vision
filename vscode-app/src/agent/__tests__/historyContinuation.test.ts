@@ -142,6 +142,41 @@ describe('AgentBridge.trimMessagesToCap (resume baseline)', () => {
   });
 });
 
+describe('LLMAdapter.compactToolTurnMessages on a resumed/follow-up turn', () => {
+  const adapter: any = new LLMAdapter({} as any, { log: jest.fn() } as any);
+  const m = (role: string, content: string, extra: any = {}) => ({ role, content, ...extra } as any);
+
+  it('keeps the trailing current user input after the tool results', () => {
+    // Regression: compaction kept only system + preceding user + last tool
+    // round and dropped the trailing "go on" input entirely.
+    const messages = [
+      m('user', 'original task'),
+      m('assistant', '', { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] }),
+      m('tool', 'result 1', { tool_call_id: 'c1' }),
+      m('user', 'go on'),
+    ];
+    const compacted = adapter.compactToolTurnMessages(messages);
+    expect(compacted[compacted.length - 1]).toMatchObject({ role: 'user', content: 'go on' });
+    expect(compacted.some((x: any) => x.role === 'tool')).toBe(true);
+  });
+
+  it('keeps the first-user task anchor when the preceding user is a later ping', () => {
+    const messages = [
+      m('user', 'original task'),
+      m('assistant', 'earlier answer'),
+      m('user', 'go on'),
+      m('assistant', '', { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] }),
+      m('tool', 'result 1', { tool_call_id: 'c1' }),
+    ];
+    const compacted = adapter.compactToolTurnMessages(messages);
+    const contents = compacted.map((x: any) => x.content);
+    expect(contents).toContain('original task');
+    expect(contents).toContain('go on');
+    // Anchor precedes the preceding user.
+    expect(contents.indexOf('original task')).toBeLessThan(contents.indexOf('go on'));
+  });
+});
+
 describe('LLMAdapter prompt parts on a continuation', () => {
   it('reports cached prompt parts only after an injection', () => {
     const adapter: any = new LLMAdapter({} as any, { log: jest.fn() } as any);

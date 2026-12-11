@@ -1460,6 +1460,10 @@ export class AgentBridge {
       this.log(`Injecting ${history.length} historical messages into LLM context`);
       const assembled = AgentBridge.assembleHistory(history);
       resumedHistoryCount = assembled.messages.length;
+      // First call of this turn must carry the full restored transcript:
+      // tool-turn compaction would collapse it to the last tool round.
+      // (`@anchor:resume-compaction-skip`)
+      this.llmAdapter.skipNextToolCompaction = true;
       messages.push(...assembled.messages);
       this.log(`  History injected: ${assembled.messages.length} message(s), ${assembled.toolRounds} tool round(s), ${assembled.skippedAssistants} empty assistant message(s) dropped`);
     }
@@ -1987,7 +1991,14 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // destroys conversation context prematurely (11→3 messages loses all prior turns).
       const hasToolResults = messages.some(m => m.role === 'tool');
       const MSG_COMPACT_THRESHOLD = 16; // Only compact above this to preserve context
-      if (hasToolResults && messages.length > MSG_COMPACT_THRESHOLD) {
+      // Never compact tool turns during a resumed turn (any iteration): the
+      // injected transcript IS the context, and collapsing it after the
+      // first call still loses the grounding (84→4 observed). Growth stays
+      // bounded by the resume-baseline bloat trim at the loop top.
+      // (`@anchor:resume-compaction-skip`)
+      const isResumedTurn = resumedHistoryCount > 0;
+      this.llmAdapter.skipNextToolCompaction = isResumedTurn;
+      if (hasToolResults && messages.length > MSG_COMPACT_THRESHOLD && !isResumedTurn) {
         const compacted = this.llmAdapter.compactToolTurnMessages(messages);
         if (compacted.length < messages.length) {
           this.log(`[MSG COMPACT] ${messages.length} → ${compacted.length} messages (tool turn compaction)`);

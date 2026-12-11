@@ -319,6 +319,14 @@ export class LLMAdapter {
   /** Tracks injected part IDs by cache level for principled re-injection control */
   private _injectedParts: Set<string> = new Set();
   /**
+   * Skip tool-turn compaction (and the plain-conversation tail slice) on the
+   * next prepareMessages call. Set by AgentBridge for every call of a resumed
+   * turn — compacting the restored transcript collapses it to the last tool
+   * round. Consumed on use; the bridge re-sets it per iteration.
+   * (`@anchor:resume-compaction-skip`)
+   */
+  skipNextToolCompaction: boolean = false;
+  /**
    * Last context block injected into the first user message. Used to detect
    * content changes (e.g. AGENTS.md edited mid-session) and to strip the
    * previous copy before re-injecting, so refresh is idempotent (replace),
@@ -645,6 +653,11 @@ export class LLMAdapter {
     // Compacting on every call destroys intermediate turns (11→3 messages).
     const MSG_COMPACT_THRESHOLD = 16;
     if (trimmedMessages.length > MSG_COMPACT_THRESHOLD) {
+      if (this.skipNextToolCompaction) {
+        // Resumed transcript: first call carries the full injected history.
+        this.skipNextToolCompaction = false;
+        return trimmedMessages;
+      }
       const compacted = this.compactToolTurnMessages(trimmedMessages);
       if (compacted === trimmedMessages) {
         // No tool result in play, so tool-turn compaction has nothing to do.
@@ -713,12 +726,25 @@ export class LLMAdapter {
     // Preserve system prompt if it exists (it will be re‑added by prepareMessages if needed)
     const systemMsg = messages.find(m => m.role === 'system');
     if (systemMsg) compacted.push(systemMsg);
+    // Anchor: the FIRST non-nudge user turn (the original task), kept alongside
+    // the preceding user so compaction never loses the task identity when the
+    // preceding user is a later follow-up ping.
+    const anchorUser = messages.find(m => m.role === 'user' && !(m as any)._isNudge);
+    if (anchorUser && anchorUser !== precedingUser) compacted.push(anchorUser);
     // Preserve the user message that led to the tool call
     if (precedingUser) compacted.push(precedingUser);
     // Preserve the assistant request that contains the tool_calls
     compacted.push(lastAssistantToolCall);
     // Add only the tool results from the current turn (after the last assistant message)
     compacted.push(...currentTurnToolResults);
+    // Trailing user messages (the current input on a resumed/follow-up turn)
+    // must survive compaction — dropping them left the model answering a
+    // stale preceding prompt with orphaned tool results.
+    const lastToolIdx = messages.reduce(
+      (acc, m, i) => (m.role === 'tool' && i > lastAssistantIdx ? i : acc), -1);
+    if (lastToolIdx >= 0) {
+      compacted.push(...messages.slice(lastToolIdx + 1).filter(m => m.role === 'user'));
+    }
 
     return compacted;
   }

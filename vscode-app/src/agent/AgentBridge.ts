@@ -334,6 +334,26 @@ export class AgentBridge {
    * tool rounds collapses into one assistant turn so the model still sees
    * what it did without replaying the whole tool transcript.
    */
+  /**
+   * Anchored bloat trim: preserve the system message and the first
+   * non-nudge user turn (the task), keep the most recent tail up to `cap`
+   * messages, and never start the kept tail with a dangling `tool` message.
+   * Returns the input unchanged when already within cap.
+   * (`@anchor:bloat-trim`)
+   */
+  static trimMessagesToCap(messages: LLMMessage[], cap: number): LLMMessage[] {
+    if (messages.length <= cap) return messages;
+    const systemMsg = messages.find(m => m.role === 'system');
+    const nonSystem = messages.filter(m => m.role !== 'system');
+    const firstUserIdx = nonSystem.findIndex(m => m.role === 'user' && !(m as any)._isNudge);
+    const anchor: typeof nonSystem = firstUserIdx >= 0 ? [nonSystem[firstUserIdx]] : [];
+    const rest = nonSystem.filter((_, i) => i !== firstUserIdx);
+    const budget = Math.max(1, cap - 1 - anchor.length);
+    const kept = rest.slice(-budget);
+    while (kept.length && kept[0].role === 'tool') kept.shift();
+    return [systemMsg, ...anchor, ...kept].filter(m => m !== undefined) as LLMMessage[];
+  }
+
   static assembleHistory(history: ChatMessage[]): { messages: LLMMessage[]; toolRounds: number; skippedAssistants: number } {
     const messages: LLMMessage[] = [];
     let lastRole: string | null = null;
@@ -356,27 +376,36 @@ export class AgentBridge {
         }
         // Convert tool calls to structured tool_calls so the model sees the
         // proper format and does not degenerate into text "Tool calls: - foo()" output.
-        const lmToolCalls = toolCalls.map(tc => ({
-          id: `call_${toolCallId++}`,
+        const baseToolCallId = toolCallId;
+        const lmToolCalls = toolCalls.map((tc, i) => ({
+          id: `call_${baseToolCallId + i}`,
           type: 'function' as const,
           function: { name: tc.toolName, arguments: JSON.stringify(tc.args) },
         }));
+        toolCallId += toolCalls.length;
         // Push assistant message with tool_calls, preserving any free-text content.
         messages.push({
           role: 'assistant',
           content: msg.content?.trim() || '',
           tool_calls: lmToolCalls,
         });
-        // Push corresponding tool-result messages (verbatim results from 200-char cap).
-        for (const tc of toolCalls) {
+        // Push corresponding tool-result messages. Results keep the LIVE caps
+        // (2000 chars, 32000 for read_file) — slicing resumed results to 200
+        // chars starved the model of grounding and made it re-explore.
+        // (`@anchor:resume-result-cap`) Tool-call ids are per-call: every tool
+        // message must reference its own assistant tool_call.
+        toolCalls.forEach((tc, i) => {
           if (tc.result !== undefined) {
+            const cap = tc.toolName === 'read_file'
+              ? AgentBridge.MAX_READ_FILE_RESULT_LENGTH
+              : AgentBridge.MAX_TOOL_RESULT_LENGTH;
             messages.push({
               role: 'tool',
-              tool_call_id: `call_${toolCallId - 1}`,
-              content: String(tc.result).slice(0, 200),
+              tool_call_id: `call_${baseToolCallId + i}`,
+              content: String(tc.result).slice(0, cap),
             });
           }
-        }
+        });
         lastRole = 'assistant';
         previousToolRound = true;
         toolRounds++;
@@ -1422,9 +1451,15 @@ export class AgentBridge {
     // (The old skipHistory logic assumed a provider-side session retained
     // earlier turns; that is not true for any wired provider, and dropping
     // history here made continuation turns ("go on") lose all context.)
+    // Size of the injected resumed transcript (0 on a fresh conversation).
+    // The bloat trim must never cut below this baseline during the turn, or
+    // a resumed "go on" loses the exploration grounding it restored.
+    // (`@anchor:resume-baseline-cap`)
+    let resumedHistoryCount = 0;
     if (history && history.length > 0) {
       this.log(`Injecting ${history.length} historical messages into LLM context`);
       const assembled = AgentBridge.assembleHistory(history);
+      resumedHistoryCount = assembled.messages.length;
       messages.push(...assembled.messages);
       this.log(`  History injected: ${assembled.messages.length} message(s), ${assembled.toolRounds} tool round(s), ${assembled.skippedAssistants} empty assistant message(s) dropped`);
     }
@@ -1550,10 +1585,17 @@ export class AgentBridge {
       // 2. Always preserve system + first user turn (the task) and the most recent
       //    assistant↔tool pair.
       // 3. Never allow the non-system head to be a dangling `tool` message.
+      // 4. On a resumed conversation the cap never drops below the injected
+      //    transcript size (+ slack for this turn's live rounds): trimming a
+      //    resumed history to the live cap erased the model's grounding and
+      //    made "go on" re-explore from scratch. (`@anchor:resume-baseline-cap`)
       const bloatLimits = this.sessionManager?.getLimits?.();
       const tokenBudget = bloatLimits?.maxPromptTokens;
       const MAX_MESSAGES = 8;
-      const overMessageCap = messages.length > MAX_MESSAGES;
+      const effectiveCap = resumedHistoryCount > 0
+        ? Math.max(MAX_MESSAGES, resumedHistoryCount + 1 + 16)
+        : MAX_MESSAGES;
+      const overMessageCap = messages.length > effectiveCap;
       let overTokenBudget = false;
       if (tokenBudget && tokenBudget > 0) {
         // Cheap char/4 approximation; ContextMeter only tracks reported usage,
@@ -1567,24 +1609,15 @@ export class AgentBridge {
         overTokenBudget = approxChars / 4 > tokenBudget;
       }
       if (overMessageCap || overTokenBudget) {
-        const systemMsg = messages.find(m => m.role === 'system');
-        const nonSystem = messages.filter(m => m.role !== 'system');
-
-        // Anchor: first non-system user (the task), never a nudge.
-        const firstUserIdx = nonSystem.findIndex(m => m.role === 'user' && !(m as any)._isNudge);
-        const anchor: typeof nonSystem = firstUserIdx >= 0 ? [nonSystem[firstUserIdx]] : [];
-
-        const rest = nonSystem.filter((_, i) => i !== firstUserIdx);
-        const budget = Math.max(1, MAX_MESSAGES - 1 - anchor.length);
-        const kept = rest.slice(-budget);
-
-        // Never start the kept tail with a dangling `tool` message.
-        while (kept.length && kept[0].role === 'tool') kept.shift();
-
-        messages = [systemMsg, ...anchor, ...kept].filter(m => m !== undefined);
+        // Token-budget overflow still trims to the live cap; message-count
+        // overflow trims to the resume baseline (see effectiveCap above).
+        messages = AgentBridge.trimMessagesToCap(
+          messages,
+          overTokenBudget ? MAX_MESSAGES : effectiveCap,
+        );
         this.log(
           `Message bloat prevention: trimmed to ${messages.length} messages ` +
-          `(tokenAware=${!!tokenBudget}, anchor=${anchor.length})`
+          `(tokenAware=${!!tokenBudget}, cap=${overTokenBudget ? MAX_MESSAGES : effectiveCap}, resumed=${resumedHistoryCount})`
         );
       }
       

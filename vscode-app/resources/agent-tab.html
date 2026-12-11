@@ -1695,6 +1695,10 @@ function toggleHistorySidebar() {
       switch(command) {
         case 'clear_conversation':
           timeline.innerHTML = '';
+          __tlEntries.length = 0;
+          __tlSelectedId = null;
+          var tlListEl = document.getElementById('timelineList');
+          if (tlListEl) tlListEl.innerHTML = '';
           cardLifecycle.streamingElement = null;
           cardLifecycle.reasoningElement = null;
           cardLifecycle.reasoningRenderedThisTurn = false;
@@ -2478,6 +2482,10 @@ function toggleHistorySidebar() {
           var cardEl = card.firstElementChild;
           cardEl.classList.add('state-' + currentState.toLowerCase());
           timeline.appendChild(cardEl);
+          // Restored tool cards get timeline entries too — the sidebar must
+          // reflect the whole resumed history, not only the live segment.
+          var resultPreview = tc.result ? String(tc.result).slice(0, 80) : (tc.error || '');
+          addTimelineEntry('tool', tc.toolName + ' ' + (tc.error ? 'failed' : 'completed'), timestamp, tc.toolName + ' • ' + resultPreview, cardEl);
         });
       }
       // Render the final result as a finished response card (markdown, copy button)
@@ -2508,6 +2516,7 @@ function toggleHistorySidebar() {
           });
         }
         timeline.appendChild(card);
+        addTimelineEntry('agent', content.slice(0, 80), timestamp, '', card);
       }
     }
     

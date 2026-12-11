@@ -69,16 +69,33 @@ describe('AgentBridge.assembleHistory', () => {
     expect(result.skippedAssistants).toBe(1);
   });
 
-  it('collapses consecutive tool rounds into one assistant turn', () => {
+  it('emits structured tool_calls + tool results with per-call ids for tool rounds', () => {
     const { messages, toolRounds } = AgentBridge.assembleHistory([
       user('read the config'),
-      assistant('First look.', [{ toolName: 'read_file', args: { path: 'a.yaml' }, result: 'ok' }] as any),
-      assistant('', [{ toolName: 'read_file', args: { path: 'b.yaml' }, result: 'ok' }] as any),
+      assistant('First look.', [{ toolName: 'read_file', args: { path: 'a.yaml' }, result: 'ok a' }] as any),
+      assistant('', [{ toolName: 'read_file', args: { path: 'b.yaml' }, result: 'ok b' }] as any),
     ]);
-    expect(roles(messages)).toEqual(['user', 'assistant']);
-    expect(messages[1].content).toContain('a.yaml');
-    expect(messages[1].content).toContain('b.yaml');
+    expect(roles(messages)).toEqual(['user', 'assistant', 'tool', 'assistant', 'tool']);
+    expect((messages[1] as any).tool_calls[0].function.name).toBe('read_file');
+    expect((messages[1] as any).tool_calls[0].function.arguments).toContain('a.yaml');
+    expect(messages[2].content).toBe('ok a');
+    expect(messages[4].content).toBe('ok b');
+    // Each tool result references its OWN call id (previously every result
+    // shared the last call's id).
+    expect((messages[2] as any).tool_call_id).toBe((messages[1] as any).tool_calls[0].id);
+    expect((messages[4] as any).tool_call_id).toBe((messages[3] as any).tool_calls[0].id);
+    expect((messages[2] as any).tool_call_id).not.toBe((messages[4] as any).tool_call_id);
     expect(toolRounds).toBe(2);
+  });
+
+  it('keeps resumed tool results at the live caps, not a 200-char slice', () => {
+    const longResult = 'x'.repeat(1500);
+    const { messages } = AgentBridge.assembleHistory([
+      user('read it'),
+      assistant('', [{ toolName: 'read_file', args: { path: 'big.ts' }, result: longResult }] as any),
+    ]);
+    const toolMsg = messages.find(m => m.role === 'tool') as any;
+    expect(toolMsg.content).toHaveLength(1500);
   });
 
   it('keeps an answer that follows a tool round as its own turn', () => {
@@ -90,6 +107,38 @@ describe('AgentBridge.assembleHistory', () => {
     ]);
     expect(roles(messages)).toEqual(['user', 'assistant', 'assistant', 'user']);
     expect(messages[2].content).toBe('The file pins stream: false.');
+  });
+});
+
+describe('AgentBridge.trimMessagesToCap (resume baseline)', () => {
+  const msg = (role: string, content: string) => ({ role, content } as any);
+
+  it('leaves a resumed transcript untouched when within the resume-baseline cap', () => {
+    // Regression: resume injected 51 messages, then the live cap of 8 trimmed
+    // them to task+error+ping before iteration 1 and the model re-explored.
+    const history: any[] = [msg('user', 'the original task')];
+    for (let i = 0; i < 25; i++) {
+      history.push(msg('assistant', `round ${i}`), msg('tool', `result ${i}`));
+    }
+    history.push(msg('user', 'go on'));
+    const cap = history.length + 1 + 16; // resume baseline used by the loop
+    const trimmed = AgentBridge.trimMessagesToCap(history, cap);
+    expect(trimmed).toBe(history);
+    expect(trimmed).toHaveLength(history.length);
+  });
+
+  it('anchors the task and keeps the recent tail when over the live cap', () => {
+    const msgs: any[] = [msg('system', 'sys'), msg('user', 'task')];
+    for (let i = 0; i < 6; i++) {
+      msgs.push(msg('assistant', `a${i}`), msg('tool', `t${i}`));
+    }
+    const trimmed = AgentBridge.trimMessagesToCap(msgs, 8);
+    expect(trimmed.length).toBeLessThanOrEqual(8);
+    expect(trimmed[0].content).toBe('sys');
+    expect(trimmed[1].content).toBe('task');
+    expect(trimmed[trimmed.length - 1].content).toBe('t5');
+    // Kept tail never starts with a dangling tool message after the anchor.
+    expect(trimmed[2].role).not.toBe('tool');
   });
 });
 

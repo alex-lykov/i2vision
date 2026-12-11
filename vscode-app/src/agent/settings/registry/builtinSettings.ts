@@ -101,10 +101,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
       category: 'URL',
       description: `Base URL for ${provider} API`,
       type: 'string',
-      defaultValue: provider === 'ollama' ? 'http://127.0.0.1:11434' :
-                    provider === 'deepseek' ? 'https://api.deepseek.com' :
-                    provider === 'openai' ? 'https://api.openai.com' :
-                    provider === 'mistral' ? 'https://api.mistral.ai' : '',
+      defaultValue: profile.baseUrl ?? '',
       ui: { order: 1, placeholder: 'https://...' },
     });
 
@@ -118,7 +115,7 @@ const PROVIDER_SCOPED_SETTING_DESCRIPTORS: SettingDescriptor[] = Object.keys(PRO
         description: `Model id sent to this provider`,
         type: 'enum',
         defaultValue: profile.defaultModel,
-        enumValues: provider === 'ollama' || !profile.models?.length
+        enumValues: !profile.models?.length
           ? undefined
           : profile.models.map((model) => ({ value: model, label: model })),
         ui: { order: 2, placeholder: profile.defaultModel },

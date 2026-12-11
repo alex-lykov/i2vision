@@ -1,20 +1,24 @@
 // ProviderRateLimiter.ts
-// Implements per‑provider rate‑limit back‑off. Currently only the "free-deepseek"
-// provider uses exponential back‑off; other providers are no‑ops.
+// Implements per‑provider rate‑limit back‑off. Providers whose tooling
+// channel is `prompt` (models that emit tool calls as text‑JSON) use
+// exponential back‑off; native‑channel providers are no‑ops. The gate is
+// the profile's tooling descriptor, never a provider name.
 
 import type { RateLimitProfile } from '../AgentSettings';
+import { getProviderProfile, getToolingChannel } from '../../providers/ProviderProfile';
 
 export class ProviderRateLimiter {
-  private readonly providerId: string;
   private readonly cfg: RateLimitProfile;
   private backoffFactor: number;
+  /** Whether this provider's type gets back‑off (prompt tooling channel). */
+  private readonly applyBackoff: boolean;
 
   /** Provider this limiter was built for (used when a live switch rebuilds it). */
   readonly id: string;
 
   constructor(providerId: string, cfg?: RateLimitProfile) {
     this.id = providerId;
-    this.providerId = providerId;
+    this.applyBackoff = getToolingChannel(getProviderProfile(providerId)) === 'prompt';
     // Default values match the historic generic back‑off (delayMs = 3000, backoffStep = 0.5, maxBackoff = 3)
     this.cfg = cfg ?? {
       delayMs: 3000,
@@ -33,12 +37,13 @@ export class ProviderRateLimiter {
   }
 
   /**
-   * If the error matches a retry‑able pattern and the provider is "free-deepseek",
-   * wait for an exponentially‑increasing delay before returning.
+   * If the error matches a retry‑able pattern and this provider's type
+   * (prompt tooling channel) uses back‑off, wait for an
+   * exponentially‑increasing delay before returning.
    */
   async maybeDelay(error: unknown): Promise<void> {
-    if (this.providerId !== 'free-deepseek') {
-      // No back‑off for other providers – just return immediately.
+    if (!this.applyBackoff) {
+      // No back‑off for native‑channel providers – just return immediately.
       return;
     }
     const msg = (error as any)?.message ?? '';

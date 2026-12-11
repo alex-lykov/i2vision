@@ -1395,11 +1395,19 @@ export class CLI {
       
     } catch (error: any) {
       const elapsed = Date.now() - startTime;
-      this.log(`[LLM ERROR] Failed after ${elapsed}ms: ${error.message}`);
+      // Undici surfaces network failures as a bare "fetch failed" TypeError
+      // whose root cause (DNS / ECONNRESET / TLS / timeout) lives on
+      // `error.cause` — include it so a dead gateway is distinguishable
+      // from a reset socket in the log. (`@anchor:fetch-cause-logging`)
+      const cause = (error as any)?.cause;
+      const causeText = cause
+        ? ` (cause: ${[cause.code, cause.message ?? String(cause)].filter(Boolean).join(' ')})`
+        : '';
+      this.log(`[LLM ERROR] Failed after ${elapsed}ms: ${error.message}${causeText}`);
       
       // Return error response in expected format
       return {
-        content: `Error: LLM call failed - ${error.message}`,
+        content: `Error: LLM call failed - ${error.message}${causeText}`,
         toolCalls: []
       };
     }

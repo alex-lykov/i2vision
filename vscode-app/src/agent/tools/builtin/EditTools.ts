@@ -264,6 +264,16 @@ Tip: Check if your tool call is properly formatted as an array or valid JSON str
             lineHint: edit.lineHint || edit.line_number
           };
         }
+        // Hybrid: {new_string: <new>, replace: <old>} — `replace`
+        // holds the OLD text here. (`@anchor:edit-alias-normalization`)
+        if (edit.search === undefined && edit.old_string === undefined
+          && typeof edit.new_string === 'string' && typeof edit.replace === 'string') {
+          return {
+            search: edit.replace,
+            replace: edit.new_string,
+            lineHint: edit.lineHint || edit.line_number
+          };
+        }
         if (edit.oldText !== undefined && edit.newText !== undefined) {
           // Convert oldText/newText format to search/replace
           return {

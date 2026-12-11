@@ -29,6 +29,49 @@ export interface GuardResult {
 const PS_COMMAND_RE = /powershell[^\n]*-command/i;
 
 /**
+ * Canonicalize one apply_edits entry to {search, replace}.
+ *
+ * Models mix the two documented schemas:
+ * {search, replace} and {old_string, new_string} — including the hybrid
+ * {new_string: <new>, replace: <old>} where `replace` holds the OLD text.
+ * Alias-normalize nested edits[] items to the canonical fields so the
+ * guard (and handler) see one shape. (`@anchor:edit-alias-normalization`)
+ */
+export function canonicalizeEdit(edit: any): any {
+  if (!edit || typeof edit !== 'object' || Array.isArray(edit)) return edit;
+  const out: Record<string, any> = { ...edit };
+  const str = (k: string): string | undefined => (typeof out[k] === 'string' ? out[k] : undefined);
+
+  const hasSearch = str('search') !== undefined || str('old_string') !== undefined
+    || str('oldText') !== undefined || str('old_str') !== undefined;
+  const hybrid = !hasSearch && str('new_string') !== undefined && str('replace') !== undefined;
+
+  if (hybrid) {
+    out.search = out.replace;
+    out.replace = out.new_string;
+  } else {
+    if (str('search') === undefined) {
+      const s = str('old_string') ?? str('oldText') ?? str('old_str') ?? str('from');
+      if (s !== undefined) out.search = s;
+    }
+    if (str('replace') === undefined) {
+      const r = str('new_string') ?? str('newText') ?? str('new_str') ?? str('to');
+      if (r !== undefined) out.replace = r;
+    }
+  }
+  for (const alias of ['old_string', 'oldText', 'old_str', 'from', 'new_string', 'newText', 'new_str', 'to']) {
+    delete out[alias];
+  }
+  return out;
+}
+
+/** Canonicalize the edits[] array of an apply_edits arguments object. */
+export function canonicalizeApplyEditsArgs(args: Record<string, any>): Record<string, any> {
+  if (!args || !Array.isArray(args.edits)) return args;
+  return { ...args, edits: args.edits.map(canonicalizeEdit) };
+}
+
+/**
  * Validate a single tool call. Returns { ok: true } when the call looks safe,
  * or { ok: false, code, message } when it matches a known-bad pattern.
  */
@@ -61,7 +104,7 @@ export function guardToolCall(
   }
 
   if (toolName === 'apply_edits') {
-    const edits = Array.isArray(args.edits) ? args.edits : [];
+    const edits = Array.isArray(args.edits) ? args.edits.map(canonicalizeEdit) : [];
     if (edits.length === 0) {
       return {
         ok: false,
@@ -70,7 +113,7 @@ export function guardToolCall(
       };
     }
     const hasSearchText = edits.some((e: any) => {
-      const s = e?.search ?? e?.old_string;
+      const s = e?.search;
       return typeof s === 'string' && s.length > 0;
     });
     if (!hasSearchText) {

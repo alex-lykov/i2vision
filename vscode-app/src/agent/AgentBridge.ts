@@ -58,6 +58,7 @@ import {SearchCache} from './SearchCache';
 import {ContextMeter} from './ContextMeter';
 import {detectUserDirectedQuestion, isNarrationOfIntent} from './UserYieldDetector';
 import {SessionManagerBridge} from './AgentBridge.SessionManagerBridge';
+import {canonicalizeApplyEditsArgs} from './toolGuard';
 import {ToolPipeline} from './AgentBridge.ToolPipeline';
 import {CommandExecutor} from './AgentBridge.CommandExecutor';
 import {LegacyTools} from './AgentBridge.LegacyTools';
@@ -4563,7 +4564,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         normalized[canonical] = value;
       }
     }
-    return normalized;
+    // Nested apply_edits edits[] aliases (old_string/new_string, incl. the
+    // hybrid {new_string, replace-as-old}) -> {search, replace},
+    // so toolGuard/dispatch see the canonical shape. (`@anchor:edit-alias-normalization`)
+    return canonicalizeApplyEditsArgs(normalized);
   }
 
   static normalizeToolName(name: string): string {

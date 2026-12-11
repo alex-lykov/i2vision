@@ -391,6 +391,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   mistral: {
     id: 'mistral',
     defaultModel: 'mistral-tiny',
+    baseUrl: 'https://api.mistral.ai',
     maxContextLength: 32000,
     models: ['mistral-tiny', 'mistral-small', 'mistral-medium', 'mistral-large', 'mistral-embed'],
     transport: {
@@ -414,6 +415,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   ollama: {
     id: 'ollama',
     defaultModel: 'llama3.2:3b',
+    baseUrl: 'http://127.0.0.1:11434',
     maxContextLength: 128000,
     transport: {
       streaming: false,
@@ -434,6 +436,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   },
   deepseek: {
     id: 'deepseek',
+    baseUrl: 'https://api.deepseek.com',
     // Official API (https://api-docs.deepseek.com/): two live model ids.
     // Thinking / effort / vision are request options, not model aliases.
     // (`@anchor:deepseek-official-routing`)
@@ -636,6 +639,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
   'openai': {
     id: 'openai',
     defaultModel: 'gpt-4o-mini',
+    baseUrl: 'https://api.openai.com',
     maxContextLength: 128000,
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo', 'o1', 'o1-mini'],
     transport: {

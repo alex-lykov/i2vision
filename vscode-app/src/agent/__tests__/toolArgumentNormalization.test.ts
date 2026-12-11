@@ -46,6 +46,7 @@ jest.mock('vscode', () => {
 jest.mock('../../vscode', () => require('vscode'), { virtual: true });
 
 import { AgentBridge } from '../AgentBridge';
+import { guardToolCall } from '../toolGuard';
 
 describe('AgentBridge.normalizeToolArguments', () => {
   it('AC1: unwraps a double-encoded arguments string', () => {
@@ -157,5 +158,39 @@ describe('parseToolCallsFromText argument shapes', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].name).toBe('list_directory');
     expect(calls[0].arguments).toEqual({ path: '.', recursive: null });
+  });
+
+  it('AC16: hybrid edit {new_string, replace-as-old} canonicalizes to {search, replace}', () => {
+    // Observed payload shape: new_string held the NEW text, replace held
+    // the OLD text. Guard-only check blocked it as EDIT_EMPTY_MATCH before
+    // the handler normalization could run.
+    const args = {
+      path: 'vscode-app/resources/agent-tab.html',
+      edits: [{ new_string: '.state-sidebar{width:30px}', replace: '.state-sidebar{width:0}' }],
+    };
+    expect(AgentBridge.normalizeToolArguments(args)).toEqual({
+      path: 'vscode-app/resources/agent-tab.html',
+      edits: [{ search: '.state-sidebar{width:0}', replace: '.state-sidebar{width:30px}' }],
+    });
+  });
+
+  it('AC17: old_string/new_string edits canonicalize; canonical edits untouched', () => {
+    expect(AgentBridge.normalizeToolArguments({
+      path: 'a.ts', edits: [{ old_string: 'old', new_string: 'new' }],
+    })).toEqual({ path: 'a.ts', edits: [{ search: 'old', replace: 'new' }] });
+    const canonical = { path: 'a.ts', edits: [{ search: 'old', replace: 'new', lineHint: 3 }] };
+    expect(AgentBridge.normalizeToolArguments(canonical)).toEqual(canonical);
+  });
+
+  it('AC18: toolGuard passes hybrid/alias edits, still blocks truly empty search', () => {
+    expect(guardToolCall('apply_edits', {
+      path: 'a.ts', edits: [{ new_string: 'new', replace: 'old' }],
+    }).ok).toBe(true);
+    expect(guardToolCall('apply_edits', {
+      path: 'a.ts', edits: [{ old_string: 'old', new_string: 'new' }],
+    }).ok).toBe(true);
+    const blocked = guardToolCall('apply_edits', { path: 'a.ts', edits: [{ search: '', replace: 'new' }] });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.code).toBe('EDIT_EMPTY_MATCH');
   });
 });

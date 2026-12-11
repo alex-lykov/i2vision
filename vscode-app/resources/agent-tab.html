@@ -2265,9 +2265,7 @@ function toggleHistorySidebar() {
       if (!el) return;
       var open = forceOpen !== undefined ? forceOpen : !el.classList.contains('open');
       el.classList.toggle('open', open);
-      // Close the other drawer when one opens
-      var other = which === 'state' ? document.getElementById('timelineSidebar') : document.getElementById('stateSidebar');
-      if (other && open) other.classList.remove('open');
+      // Both drawers are independent — no auto-close, they can be open simultaneously
     }
 
     // ===== TIMELINE VISUALIZATION (attached right sidebar) =====

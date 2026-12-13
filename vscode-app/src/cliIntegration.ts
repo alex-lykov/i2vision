@@ -233,6 +233,9 @@ export interface LLMMessage {
   annotations?: any[];
   _isNudge?: boolean;
   _isAuto?: boolean;
+  /** marks the empty-response retry nudge so retries replace it
+   *  instead of stacking consecutive user nudges (bloat trim keeps the tail). */
+  _isEmptyResponseNudge?: boolean;
 }
 
 export interface LLMTool {
@@ -678,6 +681,13 @@ export class CLI {
       }
 
       return {
+        // Expose the providers map: createProviderForProvider and
+        // createProviderFromConfig read provider-wide model switches
+        // (stream/thinkingEnabled/searchEnabled/reasoningEffort/maxTokens)
+        // from config.providers.<id>.model. Without it those reads were
+        // always undefined and settings switches (e.g. Atria
+        // thinkingEnabled:false, reasoningEffort:low) never reached the wire.
+        providers,
         ollamaUrl: providers.ollama?.url?.baseUrl || 'http://localhost:11434',
         
         deepSeekApiKey: providers.deepseek?.authentication?.apiKey ?? process.env['DEEPSEEK_API_KEY'],
@@ -1016,6 +1026,14 @@ export class CLI {
     if (request.temperature) body.temperature = request.temperature;
     if (request.topP) body.top_p = request.topP;
     if (request.maxTokens) body.max_tokens = request.maxTokens;
+    // Forward the configured reasoning effort (settings
+    // providers.<id>.model.reasoningEffort arrives via httpConfig). The HTTP
+    // shim previously dropped it, so Atria-Dawn always ran at the gateway
+    // default depth despite the profile pinning `low` to stop narration-only
+    // turns. (`@anchor:reasoning-effort-forward`)
+    const reasoningEffort = (request as any).reasoningEffort ?? (request as any).reasoning_effort ?? config?.reasoningEffort;
+    if (reasoningEffort !== undefined && reasoningEffort !== null && reasoningEffort !== '') body.reasoning_effort = reasoningEffort;
+    if ((request as any).tool_choice !== undefined) body.tool_choice = (request as any).tool_choice;
     if (request.thinking_enabled !== undefined) body.thinking_enabled = request.thinking_enabled;
     if (request.thinking !== undefined) body.thinking = request.thinking;
     if (request.search_enabled !== undefined) body.search_enabled = request.search_enabled;
@@ -1101,6 +1119,50 @@ export class CLI {
     let buffer = '';
     // Accumulate tool calls across SSE chunks (OpenAI format sends them incrementally)
     const accumulatedToolCalls: Map<number, { id: string; name: string; arguments: string }> = new Map();
+    // Shared delta accumulation/finalisation for the main loop, the
+    // trailing-buffer flush and the terminal yield. Gateways differ: some omit
+    // `index` on continuation fragments, some send `arguments` as a parsed
+    // object instead of a JSON string, and a stream can die mid-arguments.
+    // The old per-site copies collapsed index-less calls onto slot 0, coerced
+    // object arguments to "[object Object]", and threw on partial JSON in the
+    // terminal yield — silently losing the calls. (`@anchor:sse-tool-accumulation`)
+    let lastToolIndex = -1;
+    const indexById = new Map<string, number>();
+    const accumulateToolDelta = (tc: any): void => {
+      let idx: number;
+      if (tc.index !== undefined && tc.index !== null) {
+        idx = tc.index;
+      } else if (tc.id && indexById.has(tc.id)) {
+        idx = indexById.get(tc.id) as number;
+      } else if (tc.id) {
+        idx = accumulatedToolCalls.size;
+      } else {
+        idx = lastToolIndex >= 0 ? lastToolIndex : 0;
+      }
+      lastToolIndex = idx;
+      if (tc.id) indexById.set(tc.id, idx);
+      const existing = accumulatedToolCalls.get(idx) || { id: '', name: '', arguments: '' };
+      if (tc.id) existing.id = tc.id;
+      const fnName = tc.function?.name || tc.name;
+      if (fnName) existing.name = fnName;
+      const rawArgs = tc.function?.arguments ?? tc.arguments;
+      if (rawArgs !== undefined && rawArgs !== null) {
+        if (typeof rawArgs === 'string') existing.arguments += rawArgs;
+        else if (typeof rawArgs === 'object') existing.arguments = JSON.stringify(rawArgs);
+      }
+      accumulatedToolCalls.set(idx, existing);
+    };
+    const finalizeToolCalls = (): Array<{ id: string; name: string; arguments: any }> =>
+      Array.from(accumulatedToolCalls.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([_, tc]) => {
+          let args: any = {};
+          if (tc.arguments) {
+            try { args = JSON.parse(tc.arguments); }
+            catch { this.log(`[SSE] ${modelId} malformed tool arguments for ${tc.name} — keeping {}`); }
+          }
+          return { id: tc.id, name: tc.name, arguments: args };
+        });
     const IDLE_MS = idleTimeoutMs;
 
     try {
@@ -1129,8 +1191,9 @@ export class CLI {
         buffer = lines.pop() || '';
         
         for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
+          const trimmedLine = line.trim();
+          if (trimmedLine.startsWith('data:')) {
+            const data = trimmedLine.slice(5).trim();
             if (data === '[DONE]') continue;
             
             try {
@@ -1155,26 +1218,13 @@ export class CLI {
               // Tool calls arrive incrementally: index 0 gets id+name first, then arguments in chunks
               const deltaToolCalls = choice?.delta?.tool_calls;
               if (deltaToolCalls && Array.isArray(deltaToolCalls)) {
-                for (const tc of deltaToolCalls) {
-                  const idx = tc.index ?? 0;
-                  const existing = accumulatedToolCalls.get(idx) || { id: '', name: '', arguments: '' };
-                  if (tc.id) existing.id = tc.id;
-                  if (tc.function?.name) existing.name = tc.function.name;
-                  if (tc.function?.arguments) existing.arguments += tc.function.arguments;
-                  accumulatedToolCalls.set(idx, existing);
-                }
+                for (const tc of deltaToolCalls) accumulateToolDelta(tc);
               }
               
               // Build final tool calls array when stream is done
               let finalToolCalls: any[] | undefined;
               if (isDone && accumulatedToolCalls.size > 0) {
-                finalToolCalls = Array.from(accumulatedToolCalls.entries())
-                  .sort(([a], [b]) => a - b)
-                  .map(([_, tc]) => ({
-                    id: tc.id,
-                    name: tc.name,
-                    arguments: tc.arguments ? JSON.parse(tc.arguments) : {}
-                  }));
+                finalToolCalls = finalizeToolCalls();
               }
               
               // Server-side (proxy) search citations. Accept the same shapes the
@@ -1203,8 +1253,9 @@ export class CLI {
         }
       }
       // Flush any remaining buffer after stream ends (last line may lack trailing newline)
-      if (buffer.startsWith('data: ')) {
-        const data = buffer.slice(6).trim();
+      const trimmedBuffer = buffer.trim();
+      if (trimmedBuffer.startsWith('data:')) {
+        const data = trimmedBuffer.slice(5).trim();
         if (data && data !== '[DONE]') {
           try {
             const chunk = JSON.parse(data);
@@ -1218,20 +1269,11 @@ export class CLI {
             }
             const deltaToolCalls = choice?.delta?.tool_calls;
             if (deltaToolCalls && Array.isArray(deltaToolCalls)) {
-              for (const tc of deltaToolCalls) {
-                const idx = tc.index ?? 0;
-                const existing = accumulatedToolCalls.get(idx) || { id: '', name: '', arguments: '' };
-                if (tc.id) existing.id = tc.id;
-                if (tc.function?.name) existing.name = tc.function.name;
-                if (tc.function?.arguments) existing.arguments += tc.function.arguments;
-                accumulatedToolCalls.set(idx, existing);
-              }
+              for (const tc of deltaToolCalls) accumulateToolDelta(tc);
             }
             let finalToolCalls: any[] | undefined;
             if (isDone && accumulatedToolCalls.size > 0) {
-              finalToolCalls = Array.from(accumulatedToolCalls.entries())
-                .sort(([a], [b]) => a - b)
-                .map(([_, tc]) => ({ id: tc.id, name: tc.name, arguments: tc.arguments ? JSON.parse(tc.arguments) : {} }));
+              finalToolCalls = finalizeToolCalls();
             }
             const rawSources = chunk.sources ?? chunk.references ?? chunk.citations
               ?? choice?.sources ?? choice?.references ?? choice?.citations;
@@ -1258,14 +1300,7 @@ export class CLI {
     
     // Final chunk: emit accumulated tool calls if any
     if (accumulatedToolCalls.size > 0) {
-      const finalToolCalls = Array.from(accumulatedToolCalls.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([_, tc]) => ({
-          id: tc.id,
-          name: tc.name,
-          arguments: tc.arguments ? JSON.parse(tc.arguments) : {}
-        }));
-      yield { text: '', done: true, toolCalls: finalToolCalls };
+      yield { text: '', done: true, toolCalls: finalizeToolCalls() };
     } else {
       yield { text: '', done: true };
     }
@@ -1280,11 +1315,20 @@ export class CLI {
     // Thinking models put the chain-of-thought in reasoning_content. Surface it
     // so a thinking-mode reply is never silently empty.
     const reasoning: string = msg.reasoning_content || msg.reasoning || '';
-    const toolCalls = msg.tool_calls?.map((tc: any) => ({
-      id: tc.id,
-      name: tc.function?.name || tc.name,
-      arguments: JSON.parse(tc.function?.arguments || tc.arguments || '{}')
-    })) || [];
+    const toolCalls = msg.tool_calls?.map((tc: any) => {
+      const rawArgs = tc.function?.arguments ?? tc.arguments;
+      let args: any = {};
+      if (rawArgs && typeof rawArgs === 'object') {
+        args = rawArgs;
+      } else if (typeof rawArgs === 'string' && rawArgs) {
+        try { args = JSON.parse(rawArgs); } catch { args = {}; }
+      }
+      return {
+        id: tc.id,
+        name: tc.function?.name || tc.name,
+        arguments: args
+      };
+    }) || [];
     
     return {
       content,

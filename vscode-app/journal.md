@@ -17,6 +17,13 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-13 — T44: Atria empty-argument tool calls + reasoning-only loop
+- Outcome: Resumed Atria sessions no longer emit name-only `{}` tool calls; reasoning-only streaks recover in one non-streaming retry instead of 5 empty responses; `reasoning_effort` from settings reaches the wire.
+- Key decision: Root cause was extension-side, not the gateway (raw SSE probed standard): `AgentTabManager` persisted every call with `args:{}`, `assembleHistory` re-emitted `"{}"` structured calls, the dedup pass never filtered execution, and `getProviderConfig()` omitted the `providers` map so all model switches read undefined. Fixes: real args on completion chunks + started/completed pairing, argument-less history as text, executed dedup list, malformed-batch corrective nudge (cap 3), narration recovery (one non-streaming iteration + leave COMPLETE), nudge de-stacking, shared SSE accumulation (`@anchor:sse-tool-accumulation`), `providers` in provider config + `reasoning_effort` forwarding (`@anchor:reasoning-effort-forward`). `tool_choice:"required"` deliberately unused — the gateway answers it with an unbounded parallel-call stream (probed).
+- Verified: tsc green; jest targeted suites green (full suite: same 5 pre-existing failing suites as baseline — `providerSettingsReconcile`, `settingsReconcile`, `searchRequestComposition`, `serverSideSearch`, `toolRequestComposer`); live capture through compiled CLI against the real gateway (history renders as text, proper arguments returned, `reasoning_effort: low` on wire).
+- Commit: `fix(agent): Atria empty-argument tool calls + reasoning-only loop (T44)`
+- Task: tasks/done/T44-atria-tool-args-loss-and-reasoning-only-loop.md
+
 ## 2026-12-07 — T40: State machine COMPLETE dead-end fix (force action mode)
 - Outcome: state machine reached COMPLETE after read-only exploration (11+ iterations) and never transitioned back to ACTION, leaving the model with only read tools and no way to apply edits. Changes:
   - Added `forceActionMode` flag to `StateContext`; `getToolFilter()` returns `action_only` when COMPLETE+forceActionMode instead of `read_only`.

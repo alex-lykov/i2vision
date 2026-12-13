@@ -101,6 +101,9 @@ interface AgentTabState {
   layer: string;
   history: ChatMessage[];
   accumulatedToolCalls: ToolCall[];
+  /** FIFO of arguments from `tool_call_started` chunks, paired back
+   *  onto completion so persisted calls keep their real arguments. */
+  pendingToolArgs?: Map<string, Array<Record<string, any>>>;
   isActive: boolean;
   createdAt: number;
   lastActivityAt: number;
@@ -356,11 +359,11 @@ export class AgentTabManager {
   }
 
   /**
-   * Dispose the tab manager â€” save all tabs and stop timers.
+   * Dispose the tab manager — save all tabs and stop timers.
    * Called from extension deactivate().
    */
   async dispose(): Promise<void> {
-    this.log('Disposing AgentTabManager â€” saving all tabs...');
+    this.log('Disposing AgentTabManager — saving all tabs...');
     this.stopProxyHealthTimer();
     if (this.historyManager) {
       for (const [tabId, tabState] of this.tabs.entries()) {
@@ -422,7 +425,7 @@ export class AgentTabManager {
     // HARDCODED: Until VSLFC layer support is fully implemented, all agent sessions
     // use only the CODE layer with .vision-ai/code-agent.yaml.
     const effectiveLayer = 'code';
-    this.log('Creating ' + effectiveLayer + ' agent tab (hardcoded â€” CODE layer only at current implementation stage)...');
+    this.log('Creating ' + effectiveLayer + ' agent tab (hardcoded — CODE layer only at current implementation stage)...');
     const layerEnum = effectiveLayer.toUpperCase() as VslfcLayer;
     const agent = await this.agentProvider.createAgent(layerEnum);
     const tabId = conversationId || 'tab-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4);
@@ -442,6 +445,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
       tabId, agent, layer: effectiveLayer, 
       history: [], 
       accumulatedToolCalls: [], 
+      pendingToolArgs: new Map(),
       isActive: true, 
       createdAt: Date.now(), 
       lastActivityAt: Date.now(), 
@@ -545,7 +549,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
   }
   
   /**
-   * Estimate token count from messages (rough approximation: 1 token â‰ˆ 4 characters for code)
+   * Estimate token count from messages (rough approximation: 1 token ≈ 4 characters for code)
    * Uses more conservative estimate to avoid inflated numbers
    */
   private estimateTokensFromMessages(messages: ChatMessage[]): number {
@@ -556,7 +560,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
       }
       return sum + msgChars;
     }, 0);
-    // Conservative estimate: 1 token â‰ˆ 6 characters for code (includes whitespace, brackets, etc.)
+    // Conservative estimate: 1 token ≈ 6 characters for code (includes whitespace, brackets, etc.)
     return Math.round(totalChars / 6);
   }
 
@@ -601,6 +605,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
     let responseText = '';
     try {
       tabState.accumulatedToolCalls = [];
+      tabState.pendingToolArgs = new Map();
       this._syntheticSearchCardSent = false;
       this.cancelTokenSource = new vscode.CancellationTokenSource();
       this.currentAgentBridge.setCancellationTokenSource(this.cancelTokenSource);
@@ -657,6 +662,14 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
             break;
         case 'tool_call_started':
           if (chunk.synthetic && chunk.toolName === 'web_search') this._syntheticSearchCardSent = true;
+          // Stash the started args (FIFO per tool). Completion
+          // chunks historically carried no args, so every persisted call was
+          // recorded with args:{} — resumed history then re-emitted "{}" for
+          // all prior calls and the model imitated name-only tool calls.
+          if (!tabState.pendingToolArgs) tabState.pendingToolArgs = new Map();
+          const pendingForTool = tabState.pendingToolArgs.get(chunk.toolName) || [];
+          pendingForTool.push(chunk.args || {});
+          tabState.pendingToolArgs.set(chunk.toolName, pendingForTool);
           try {
             this.sendToWebview({ command: 'tool_start', toolName: chunk.toolName, args: chunk.args, timestamp: chunk.timestamp });
           } catch (e) {
@@ -665,15 +678,20 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
           // @anchor:agent-tasks-registry — surface the running tool in the card.
           this.updateTask(taskId, { tool: chunk.toolName, detail: `Running ${chunk.toolName}`, progress: 50 });
           break;
-        case 'tool_call_completed':
-          const toolCall: ToolCall = { toolName: chunk.toolName, args: {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
+        case 'tool_call_completed': {
+          // Prefer args now carried on the completion chunk; fall
+          // back to the paired started-chunk stash. Never hardcode {}.
+          const pendingArgs = tabState.pendingToolArgs?.get(chunk.toolName);
+          const stashedArgs = pendingArgs && pendingArgs.length > 0 ? pendingArgs.shift() : undefined;
+          const toolCall: ToolCall = { toolName: chunk.toolName, args: (chunk as any).args ?? stashedArgs ?? {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
           tabState.accumulatedToolCalls.push(toolCall);
           try {
-            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
+            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, args: toolCall.args, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
           } catch (e) {
             this.log('Failed to send tool_complete to webview: ' + (e instanceof Error ? e.message : String(e)));
           }
           break;
+        }
           case 'text':
             responseText += chunk.text;
             if (streamingEnabled) {

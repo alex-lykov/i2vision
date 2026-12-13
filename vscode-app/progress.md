@@ -24,6 +24,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T44 | Fix Atria tool misbehaviour: empty-argument tool calls and reasoning-only loop | 2026-12-13 | tasks/done/T44-atria-tool-args-loss-and-reasoning-only-loop.md |
 | T39 | Align provider config syncing mechanism | 2026-12-06 | tasks/done/T39-align-provider-config-syncing-mechanism.md |
 | T40 | State machine COMPLETE dead-end fix (force action mode) | 2026-12-07 | tasks/done/T40-state-machine-deep-revision-exploration-action-pipeline-comp.md |
 | T35 | Atria-Dawn: force text-JSON tool calls (prompt/nudge alignment) | 2026-12-01 | tasks/done/T35-atria-dawn-force-text-json-tool-calls-not-native-prompt-mis.md |

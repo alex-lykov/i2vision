@@ -320,6 +320,34 @@ export class OpenAIProvider implements LLMProvider {
     let fullReasoning = '';
     let usage: any = undefined;
     let toolCalls: any[] = [];
+    // Gateways that omit `index` on continuation fragments used to
+    // lose every argument fragment (the old guard required index !==
+    // undefined). Fall back to id-keyed slots, then the last slot; object
+    // arguments are stringified instead of coerced to "[object Object]".
+    // (`@anchor:sse-tool-accumulation`)
+    let lastToolIndex = -1;
+    const indexById = new Map<string, number>();
+    const collectToolDeltas = (delta: any): void => {
+      if (!delta?.tool_calls || !Array.isArray(delta.tool_calls)) return;
+      for (const tc of delta.tool_calls) {
+        let idx: number;
+        if (tc.index !== undefined && tc.index !== null) idx = tc.index;
+        else if (tc.id && indexById.has(tc.id)) idx = indexById.get(tc.id) as number;
+        else if (tc.id) idx = toolCalls.length;
+        else idx = lastToolIndex >= 0 ? lastToolIndex : 0;
+        lastToolIndex = idx;
+        if (tc.id) indexById.set(tc.id, idx);
+        if (!toolCalls[idx]) {
+          toolCalls[idx] = { id: '', type: 'function', function: { name: '', arguments: '' } };
+        }
+        if (tc.id) toolCalls[idx].id = tc.id;
+        const fnName = tc.function?.name || tc.name;
+        if (fnName) toolCalls[idx].function.name = fnName;
+        const rawArgs = tc.function?.arguments ?? tc.arguments;
+        if (typeof rawArgs === 'string' && rawArgs) toolCalls[idx].function.arguments += rawArgs;
+        else if (rawArgs && typeof rawArgs === 'object') toolCalls[idx].function.arguments = JSON.stringify(rawArgs);
+      }
+    };
 
     while (true) {
       // Idle-timeout guard (see STREAM_IDLE_TIMEOUT_MS): race the read against a
@@ -365,18 +393,7 @@ export class OpenAIProvider implements LLMProvider {
             yield { reasoning, done: false };
           }
           // Collect tool call deltas during streaming.
-          if (delta?.tool_calls) {
-            for (const tc of delta.tool_calls) {
-              if (tc.index !== undefined) {
-                if (!toolCalls[tc.index]) {
-                  toolCalls[tc.index] = { id: '', type: 'function', function: { name: '', arguments: '' } };
-                }
-                if (tc.id) toolCalls[tc.index].id = tc.id;
-                if (tc.function?.name) toolCalls[tc.index].function.name = tc.function.name;
-                if (tc.function?.arguments) toolCalls[tc.index].function.arguments += tc.function.arguments;
-              }
-            }
-          }
+          collectToolDeltas(delta);
           if (chunk.usage) {
             usage = {
               promptTokens: chunk.usage.prompt_tokens || 0,
@@ -405,6 +422,16 @@ export class OpenAIProvider implements LLMProvider {
           if (delta?.reasoning_content) {
             fullReasoning += delta.reasoning_content;
             yield { reasoning: delta.reasoning_content, done: false };
+          }
+          // The flush previously ignored tool_calls/usage in the
+          // trailing line, losing a final-fragment call or its usage.
+          collectToolDeltas(delta);
+          if (chunk.usage) {
+            usage = {
+              promptTokens: chunk.usage.prompt_tokens || 0,
+              completionTokens: chunk.usage.completion_tokens || 0,
+              totalTokens: chunk.usage.total_tokens || 0,
+            };
           }
         } catch (e) {
           // ignore

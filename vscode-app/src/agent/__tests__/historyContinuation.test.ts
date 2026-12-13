@@ -108,6 +108,43 @@ describe('AgentBridge.assembleHistory', () => {
     expect(roles(messages)).toEqual(['user', 'assistant', 'assistant', 'user']);
     expect(messages[2].content).toBe('The file pins stream: false.');
   });
+
+  it('renders argument-less historical calls as text, never structured "{}" tool_calls', () => {
+    // Older sessions persisted every call with args:{} (AgentTabManager
+    // dropped them). Re-emitting those as structured tool_calls taught the
+    // model to emit name-only calls, which tool-guard then blocked to a
+    // hard stop on resume (Atria-Dawn, 2026-12-12 session log).
+    const { messages } = AgentBridge.assembleHistory([
+      user('fix auto-scroll'),
+      assistant('Exploring.', [
+        { toolName: 'list_directory', args: {}, result: 'vscode-app/src/agent/' },
+        { toolName: 'search_files', args: {}, result: 'no matches' },
+      ] as any),
+    ]);
+    expect(roles(messages)).toEqual(['user', 'assistant']);
+    expect((messages[1] as any).tool_calls).toBeUndefined();
+    expect(messages[1].content).toContain('list_directory');
+    expect(messages[1].content).toContain('vscode-app/src/agent/');
+    expect(messages.some(m => m.role === 'tool')).toBe(false);
+  });
+
+  it('keeps structured tool_calls only for calls whose arguments survived', () => {
+    const { messages } = AgentBridge.assembleHistory([
+      user('go'),
+      assistant('', [
+        { toolName: 'read_file', args: { path: 'a.ts' }, result: 'ok a' },
+        { toolName: 'list_directory', args: {}, result: 'listing' },
+      ] as any),
+    ]);
+    const assistantMsg = messages.find(m => m.role === 'assistant') as any;
+    expect(assistantMsg.tool_calls).toHaveLength(1);
+    expect(assistantMsg.tool_calls[0].function.name).toBe('read_file');
+    expect(assistantMsg.content).toContain('list_directory');
+    const toolMsgs = messages.filter(m => m.role === 'tool');
+    expect(toolMsgs).toHaveLength(1);
+    expect((toolMsgs[0] as any).content).toBe('ok a');
+    expect((toolMsgs[0] as any).tool_call_id).toBe(assistantMsg.tool_calls[0].id);
+  });
 });
 
 describe('AgentBridge.trimMessagesToCap (resume baseline)', () => {

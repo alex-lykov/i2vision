@@ -165,7 +165,7 @@ export type AgentChunk =
   | { type: 'thinkingChunk'; text: string; timestamp: number }
   | { type: 'thinkingComplete'; timestamp: number }
   | { type: 'tool_call_started'; toolName: string; args: Record<string, any>; timestamp: number; synthetic?: boolean }
-  | { type: 'tool_call_completed'; toolName: string; result: string; error?: string; timestamp: number; durationMs?: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
+  | { type: 'tool_call_completed'; toolName: string; args?: Record<string, any>; result: string; error?: string; timestamp: number; durationMs?: number; synthetic?: boolean; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'text'; text: string; timestamp: number }
   | { type: 'done'; outcome: 'success' | 'error'; timestamp: number; iterations?: number; durationMs?: number; tokenUsage?: { prompt: number; completion: number; total: number }; sources?: Array<{ title?: string; url?: string; snippet?: string }> }
   | { type: 'iteration_complete'; iteration: number; timestamp: number }
@@ -292,6 +292,13 @@ export class AgentBridge {
   
   // Track consecutive empty responses (proxy parse failures) to bound retry loop
   private _consecutiveEmptyResponses: number = 0;
+  /** consecutive all-malformed (missing-required-args) tool batches
+   *  diverted to a corrective nudge instead of blocked executions. */
+  private _consecutiveMalformedBatches: number = 0;
+  /** one-shot narration recovery latch (reset on any real tool call). */
+  private _narrationRecoveryTried: boolean = false;
+  /** force the next loop iteration onto the non-streaming path once. */
+  private _forceNonStreamingNext: boolean = false;
   private static readonly MAX_CONSECUTIVE_EMPTY_RESPONSES = 5;
   
   // Flag set by withStreamTimeout when a stream times out (used for non-streaming fallback)
@@ -376,25 +383,42 @@ export class AgentBridge {
         }
         // Convert tool calls to structured tool_calls so the model sees the
         // proper format and does not degenerate into text "Tool calls: - foo()" output.
+        // Calls persisted without arguments (older sessions recorded
+        // args:{} for EVERY call — see AgentTabManager) must not re-enter
+        // history as structured tool_calls with "{}": the model imitates the
+        // demonstrated shape and emits name-only calls that tool-guard blocks.
+        // Render those as text lines (result kept as grounding) and reserve
+        // structured tool_calls for calls whose arguments survived.
+        const hasArgs = (tc: ToolCall): boolean =>
+          !!tc.args && typeof tc.args === 'object' && Object.keys(tc.args).length > 0;
+        const structuredCalls = toolCalls.filter(hasArgs);
+        const unstructuredCalls = toolCalls.filter(tc => !hasArgs(tc));
         const baseToolCallId = toolCallId;
-        const lmToolCalls = toolCalls.map((tc, i) => ({
+        const lmToolCalls = structuredCalls.map((tc, i) => ({
           id: `call_${baseToolCallId + i}`,
           type: 'function' as const,
           function: { name: tc.toolName, arguments: JSON.stringify(tc.args) },
         }));
-        toolCallId += toolCalls.length;
+        toolCallId += structuredCalls.length;
+        let assistantContent = msg.content?.trim() || '';
+        for (const tc of unstructuredCalls) {
+          const excerpt = tc.result !== undefined ? String(tc.result).slice(0, 240) : '';
+          assistantContent += `${assistantContent ? '\n' : ''}- ${tc.toolName}${excerpt ? `: ${excerpt}` : ''}`;
+        }
         // Push assistant message with tool_calls, preserving any free-text content.
-        messages.push({
-          role: 'assistant',
-          content: msg.content?.trim() || '',
-          tool_calls: lmToolCalls,
-        });
+        if (assistantContent || lmToolCalls.length > 0) {
+          messages.push({
+            role: 'assistant',
+            content: assistantContent,
+            ...(lmToolCalls.length > 0 ? { tool_calls: lmToolCalls } : {}),
+          });
+        }
         // Push corresponding tool-result messages. Results keep the LIVE caps
         // (2000 chars, 32000 for read_file) — slicing resumed results to 200
         // chars starved the model of grounding and made it re-explore.
         // (`@anchor:resume-result-cap`) Tool-call ids are per-call: every tool
         // message must reference its own assistant tool_call.
-        toolCalls.forEach((tc, i) => {
+        structuredCalls.forEach((tc, i) => {
           if (tc.result !== undefined) {
             const cap = tc.toolName === 'read_file'
               ? AgentBridge.MAX_READ_FILE_RESULT_LENGTH
@@ -1417,6 +1441,9 @@ export class AgentBridge {
       this._toolCallHistory = [];
       this._setForceActionMode(false); // Fresh start for new message — don't carry over mode
       this._consecutiveEmptyResponses = 0; // Reset empty-response counter for new user turn
+      this._consecutiveMalformedBatches = 0; // 
+      this._narrationRecoveryTried = false; // 
+      this._forceNonStreamingNext = false; // 
     }
 
     // When the provider doesn't natively handle tool_calls, embed tool definitions
@@ -2015,7 +2042,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // non-streaming path which returns the full message in one shot.
       const useStreaming = options.streaming
         && this.llmAdapter.providerCapabilities?.streaming !== false
-        && !isToolOnlyLikely;
+        && !isToolOnlyLikely
+        // narration recovery: one non-streaming iteration (complete
+        // message.tool_calls via a different gateway code path) to break a
+        // reasoning-only streak. Consumed immediately.
+        && !this._forceNonStreamingNext;
+      this._forceNonStreamingNext = false;
       
       if (useStreaming) {
         this.log(`loop iteration ${iteration}: calling LLM (msgs=${messages.length}, tools=${tools?.length || 0})`);
@@ -2448,6 +2480,23 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
               responseText = '';
               textBuffer = [''];
               gotAnything = true; // narration was streamed; not an empty transport
+              // One-shot recovery for the reasoning-only streak: the
+              // in-stream retry above was never actually tried on the native
+              // path, and a terminal COMPLETE state (no phase guidance,
+              // read-only tools) keeps the model narrating then ending the
+              // turn. Retry once non-streaming and leave COMPLETE
+              // (reset → INTENT restores guidance + full tools). Bounded by
+              // _narrationRecoveryTried; reset on any real tool call.
+              // (`@anchor:narration-recovery`)
+              if (!this._narrationRecoveryTried) {
+                this._narrationRecoveryTried = true;
+                this._forceNonStreamingNext = true;
+                if (this.stateMachine.state === AgentState.COMPLETE) {
+                  this.stateMachine.reset();
+                  this.stateMachine.dispatch(AgentEvent.USER_INPUT);
+                  this.log('[AgentBridge] Narration recovery: left COMPLETE (reset → INTENT), next iteration non-streaming');
+                }
+              }
             } else {
               this.log('[AgentBridge] Streaming yielded nothing – retrying non‑streaming');
               const plainResponse = await this.callLLM(messages, tools);
@@ -2786,7 +2835,15 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           ? `❌ ERROR: Your REPLY was empty — the system only reads the reply channel.\n\nYou wrote in your REASONING:\n${reasoningTrace.substring(0, 500)}\n\nBUT YOU EMITTED NO TOOL CALL IN YOUR REPLY.\n\nCRITICAL: You MUST output exactly ONE JSON tool call object as your REPLY text:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT narrate in reasoning — ACT by emitting the JSON in your reply.`
           : `❌ ERROR: Your response was empty. The proxy failed to parse your output from ${providerLabel}.\n\nCRITICAL: You MUST output tool calls in JSON format:\n{"name":"tool_name","arguments":{"key":"value"}}\n\nDo NOT use XML, markdown, or any other format. If you cannot use tools, provide a text response explaining what you learned.`;
         
-        messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true });
+        // Replace the previous empty-response nudge instead of
+        // stacking user nudges: the bloat trim keeps the most recent tail, so
+        // stacked nudges crowded out real context over 4-5 retries.
+        const prevMessage = messages[messages.length - 1];
+        if (prevMessage?.role === 'user' && (prevMessage as any)._isEmptyResponseNudge) {
+          prevMessage.content = emptyResponseNudge;
+        } else {
+          messages.push({ role: 'user', content: emptyResponseNudge, _isNudge: true, _isEmptyResponseNudge: true });
+        }
         this.log('Empty response nudge added - forcing retry');
         // Surface the retry to the user: a reasoning model (Atria-Dawn) that
         // returns empty content every turn otherwise looks like a silent hang
@@ -2816,6 +2873,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // Reset parse-loop counter on any successful tool-call parse
       if (streamingToolCalls.length > 0) {
         (this as any)._unparsedToolCallNudges = 0;
+        this._narrationRecoveryTried = false; // re-arm narration recovery
       }
 
       // Reset empty-response counter on any valid (non-empty) response
@@ -3509,6 +3567,10 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       const repeatCountMap = new Map<string, number>();
       const shouldNudge: string[] = [];
       const thisIterationCalls = new Map<string, string>();
+      // Calls surviving dedup — the execution loop must iterate
+      // THIS list (it previously iterated the raw list, so the "DUPLICATE:
+      // Skipping" log lied and every duplicate executed).
+      const executableToolCalls: typeof streamingToolCalls = [];
 
       for (const toolCall of streamingToolCalls) {
         // Safety check: skip tool calls with no name (shouldn't happen, but be defensive)
@@ -3556,6 +3618,45 @@ Do NOT call ${loopTool} again with similar arguments.`;
         if (!isAutoExploreMode) {
           toolCallHistory.push({ toolName: toolCall.name, argsSignature, iteration });
         }
+        executableToolCalls.push(toolCall); // 
+      }
+
+      // Apply the dedup result before execution/history. Identical
+      // calls here are usually an empty-arguments batch (every call signs as
+      // `name:{}`), which previously executed N times, tool-guard blocked N
+      // times, and hard-stopped the turn at 5 consecutive errors.
+      if (executableToolCalls.length < streamingToolCalls.length) {
+        this.log(`Duplicate filter: executing ${executableToolCalls.length}/${streamingToolCalls.length} tool calls`);
+        streamingToolCalls = executableToolCalls;
+      }
+
+      // Empty-arguments batch guard: if EVERY call in the batch is
+      // missing required parameters, the response is malformed (gateway/model
+      // dropped the arguments) — do not execute any of them. Divert to a
+      // corrective nudge and retry the iteration; cap consecutive diversions
+      // so a persistently malformed provider still terminates via the normal
+      // error path. (`@anchor:malformed-tool-batch`) (`@doc:changelog.md#unreleased`)
+      const missingParamsOf = (name: string, args: Record<string, any>): string[] => {
+        const def = this.toolRegistry.getTool(name) as any;
+        const required: string[] = Array.isArray(def?.parameters?.required) ? def.parameters.required : [];
+        return required.filter(p => args?.[p] === undefined || args?.[p] === null || args?.[p] === '');
+      };
+      const malformedCalls = streamingToolCalls.filter(tc => missingParamsOf(tc.name, tc.arguments).length > 0);
+      if (malformedCalls.length === 0) {
+        this._consecutiveMalformedBatches = 0;
+      } else if (malformedCalls.length === streamingToolCalls.length && this._consecutiveMalformedBatches < 3) {
+        this._consecutiveMalformedBatches++;
+        const detail = malformedCalls.map(tc => `${tc.name} (missing: ${missingParamsOf(tc.name, tc.arguments).join(', ')})`).join('; ');
+        this.log(`MALFORMED TOOL BATCH: all ${malformedCalls.length} call(s) missing required arguments — ${detail}. Diverting to corrective nudge (${this._consecutiveMalformedBatches}/3)`, 'warn');
+        messages.push({
+          role: 'user',
+          content: `⚠️ Your previous tool calls arrived WITHOUT their required arguments: ${detail}.\nName-only tool calls cannot execute. Resend each call WITH its arguments as a JSON object, e.g. {"path":"vscode-app/src"} or {"pattern":"AgentTabManager","path":"vscode-app/src"}.`,
+          _isNudge: true,
+        });
+        if (options.streaming) {
+          yield { type: 'thinking', message: '⚠️ Tool calls arrived without arguments — asking the model to resend them with arguments', timestamp: Date.now() };
+        }
+        continue;
       }
 
       if (shouldNudge.length > 0) {
@@ -3713,7 +3814,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
           }
 
           if (options.streaming) {
-            yield { type: 'tool_call_completed', toolName: toolCall.name, result: result.result, error: result.error, durationMs: durationMs, timestamp: Date.now() };
+            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: result.result, error: result.error, durationMs: durationMs, timestamp: Date.now() };
           }
         } catch (error: any) {
           toolCallObj.error = error.message;
@@ -3721,7 +3822,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
           this.log(`Stack trace: ${error.stack}`, 'error');
           this.stateMachine.recordToolCall(toolCall.name, toolCall.arguments, undefined, error.message);
           if (options.streaming) {
-            yield { type: 'tool_call_completed', toolName: toolCall.name, result: `Error: ${error.message}`, timestamp: Date.now() };
+            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: `Error: ${error.message}`, timestamp: Date.now() };
             yield { type: 'error', error: `TOOL_EXECUTION_FAILED: ${toolCall.name}: ${error.message}`, timestamp: Date.now() };
           }
         }

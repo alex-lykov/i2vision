@@ -21,7 +21,7 @@ Format:
 - Outcome: Resumed prompts no longer replay a 59-call historical mega-batch (~120k chars of results) as 59 `tool` messages on every iteration. `assembleHistory` keeps the first 12 calls of a round structured (deduplicated by name+args) and renders the excess as assistant text excerpts (name + args + 240-char result excerpt).
 - Key decision: The block was protocol-valid — the defect was unbounded replay size (resumed compaction skipped, 512k token budget never trips). Cap at history assembly only; live fresh rounds stay full so the immediate next iteration keeps the grounding it just earned. (`@anchor:history-tool-round-cap`)
 - Verified: `historyContinuation.test.ts` + `toolMessageOrder.test.ts` 27/27 green (2 new T46 cases); `tsc --noEmit` exit 0.
-- Commit: uncommitted working tree (no commit requested)
+- Commit: `2470cc1` fix(agent): cap structured tool-round replay in resumed history (T46)
 - Task: tasks/done/T46-history-tool-round-cap.md
 
 ## 2026-12-13 — T45: HTTP shim stream mismatch (SSE body parsed as JSON)

@@ -12,7 +12,7 @@ tags:
   - "@task:T46"
 created: 2026-12-13
 closed: 2026-12-13
-commits: []              # uncommitted working tree (no commit requested)
+commits: [2470cc1]
 ---
 
 ## Goal

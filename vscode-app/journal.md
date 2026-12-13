@@ -21,7 +21,7 @@ Format:
 - Outcome: A deliberately non-streaming iteration (narration recovery / stream-timeout fallback) no longer fails with `Unexpected token 'd', "data: {..." is not valid JSON`. `callHTTPProvider` drives the wire `stream` flag and the parser branch from one `effectiveStream` decision, and sniffs the actual response content-type/body.
 - Key decision: Settings `stream:false` pins streaming off; an explicit per-request `stream` otherwise wins so AgentBridge's forced non-streaming fallbacks reach the wire; the settings value (`true` or legacy `{idleTimeoutMs}` object) is the default. This preserves the T44 narration-recovery path that a symmetric profile-pin (OpenAIProvider style) would defeat. Belt-and-suspenders: `text/event-stream`/`data:` bodies parse as SSE even on non-streaming requests, JSON bodies parse as JSON even on streaming requests (`@anchor:stream-toggle`, `@anchor:stream-response-sniff`).
 - Verified: tsc green; `atriaSseToolCalls.test.ts` 7/7 (4 new T45 cases); `selectedModelRouting` + `OpenAIProvider` green; `providerSettingsReconcile` single failure confirmed pre-existing via stash A/B.
-- Commit: uncommitted working tree (no commit requested)
+- Commit: `b2e672a` fix(agent): HTTP shim stream mismatch - SSE body parsed as JSON (T45)
 - Task: tasks/done/T45-http-shim-stream-mismatch-sse-parsed-as-json.md
 
 ## 2026-12-13 — T44: Atria empty-argument tool calls + reasoning-only loop

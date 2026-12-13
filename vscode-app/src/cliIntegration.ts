@@ -1014,13 +1014,36 @@ export class CLI {
     // (`FreeDeepSeekProvider`) decides how it reaches the proxy. Nothing to
     // translate here. (`@anchor:free-deepseek-real-model`)
 
+    // One effective-stream decision drives BOTH the wire flag
+    // and the parser branch below. Previously the body used
+    // `config.stream ?? request.stream` while the parser used
+    // `request.stream` alone: with the provider setting restored (T44
+    // `providers` map) `config.stream=true` sent SSE on the wire for a
+    // deliberately non-streaming fallback iteration, and `response.json()`
+    // then choked on the `data: {...}` frames.
+    // Precedence: a settings `stream:false` pins streaming off (the gateway
+    // is declared non-streaming); otherwise an explicit per-request choice
+    // wins — AgentBridge deliberately forces one non-streaming iteration
+    // for narration recovery / stream-timeout fallback and that must reach
+    // the wire; the settings value (`true`, or the legacy object form
+    // `{ idleTimeoutMs }`) is only the default when no request choice
+    // exists. (`@anchor:stream-toggle`)
+    const configStreamRaw = config?.stream;
+    const configStream: boolean | undefined = typeof configStreamRaw === 'boolean'
+      ? configStreamRaw
+      : (configStreamRaw && typeof configStreamRaw === 'object' ? true : undefined);
+    const streamIdleMs = (configStreamRaw && typeof configStreamRaw === 'object'
+      && typeof configStreamRaw.idleTimeoutMs === 'number')
+      ? configStreamRaw.idleTimeoutMs
+      : 30000;
+    const effectiveStream = configStream === false
+      ? false
+      : (typeof request.stream === 'boolean' ? request.stream : configStream ?? false);
+
     const body: any = {
       model: wireModel,
       messages: request.messages || [{ role: 'user', content: request.prompt }],
-      // Provider-wide model settings (`providers.<id>.model.stream`) outrank the
-      // per-request toggle, so the settings UI toggle is authoritative.
-      // Falls back to the request toggle, then false. (`@anchor:stream-toggle`)
-      stream: config?.stream ?? request.stream ?? false
+      stream: effectiveStream
     };
     
     if (request.temperature) body.temperature = request.temperature;
@@ -1094,19 +1117,46 @@ export class CLI {
       throw new Error(`${providerType} API error ${response.status}: ${errorText}`);
     }
 
-    if (request.stream) {
+    // Parser follows the response the gateway actually sent, not only the
+    // flag we requested: a gateway/proxy that streams anyway
+    // (`text/event-stream`, or a `data:` body with no/wrong content-type)
+    // must not be fed to `response.json()`, and a gateway that answers
+    // JSON to a streaming request must not be fed to the SSE parser.
+    // @anchor:stream-response-sniff
+    const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+    const looksEventStream = contentType.includes('text/event-stream');
+    const looksJson = contentType.includes('application/json');
+
+    if (looksEventStream || (effectiveStream && !looksJson)) {
       // Headers arrived — the connection is alive. Idle-timeout and abort are
       // handled inside parseSSEStream so a stalled stream cannot hang either.
       clearTimeout(connectTimer);
-      const idleMs = config?.stream?.idleTimeoutMs ?? 30000;
-      return this.parseSSEStream(response.body!, modelId, connectController, idleMs);
-    } else {
-      try {
-        const data = await response.json();
-        return this.convertResponse(data, modelId);
-      } finally {
+      return this.parseSSEStream(response.body!, modelId, connectController, streamIdleMs);
+    }
+
+    try {
+      const text = await response.text();
+      const trimmed = text.trim();
+      if (trimmed.startsWith('data:')) {
+        // Gateway streamed without saying so — replay the buffered body
+        // through the SSE parser. Callers drain a returned generator
+        // (CLI.callLLM passes it through; LLMAdapter.callLLM drains it).
+        const replay = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+          },
+        });
         clearTimeout(connectTimer);
+        return this.parseSSEStream(replay, modelId, connectController, streamIdleMs);
       }
+      clearTimeout(connectTimer);
+      return this.convertResponse(JSON.parse(text), modelId);
+    } catch (e) {
+      // Clearing again after the success path is a no-op; it keeps the
+      // abort from firing once control has left this method.
+      clearTimeout(connectTimer);
+      throw e;
     }
   }
 

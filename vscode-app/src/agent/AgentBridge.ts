@@ -391,8 +391,31 @@ export class AgentBridge {
         // structured tool_calls for calls whose arguments survived.
         const hasArgs = (tc: ToolCall): boolean =>
           !!tc.args && typeof tc.args === 'object' && Object.keys(tc.args).length > 0;
-        const structuredCalls = toolCalls.filter(hasArgs);
-        const unstructuredCalls = toolCalls.filter(tc => !hasArgs(tc));
+        // Bound the structured replay of ONE historical round.
+        // A mega-batch round (observed: 59 parallel calls, ~120k chars of
+        // results) otherwise re-enters every resumed prompt verbatim —
+        // resumed compaction is skipped and the token budget never trips,
+        // so the block is re-sent on every iteration. Keep the first
+        // MAX calls structured (deduplicated by name+args); render the
+        // excess exactly like argument-less calls: one text line with
+        // name, args and a 240-char result excerpt, so the model still
+        // sees which files were read/searched and can re-read on demand.
+        // Live rounds are not assembled through here and stay untouched.
+        // (`@anchor:history-tool-round-cap`)
+        const dedupedStructured: ToolCall[] = [];
+        const seenCallKeys = new Set<string>();
+        const overflowCalls: ToolCall[] = [];
+        for (const tc of toolCalls.filter(hasArgs)) {
+          const key = `${tc.toolName}:${JSON.stringify(tc.args)}`;
+          if (seenCallKeys.has(key) || dedupedStructured.length >= AgentBridge.MAX_HISTORY_STRUCTURED_CALLS_PER_ROUND) {
+            overflowCalls.push(tc);
+          } else {
+            seenCallKeys.add(key);
+            dedupedStructured.push(tc);
+          }
+        }
+        const structuredCalls = dedupedStructured;
+        const unstructuredCalls = [...toolCalls.filter(tc => !hasArgs(tc)), ...overflowCalls];
         const baseToolCallId = toolCallId;
         const lmToolCalls = structuredCalls.map((tc, i) => ({
           id: `call_${baseToolCallId + i}`,
@@ -403,7 +426,8 @@ export class AgentBridge {
         let assistantContent = msg.content?.trim() || '';
         for (const tc of unstructuredCalls) {
           const excerpt = tc.result !== undefined ? String(tc.result).slice(0, 240) : '';
-          assistantContent += `${assistantContent ? '\n' : ''}- ${tc.toolName}${excerpt ? `: ${excerpt}` : ''}`;
+          const argsText = hasArgs(tc) ? `(${JSON.stringify(tc.args).slice(0, 160)})` : '';
+          assistantContent += `${assistantContent ? '\n' : ''}- ${tc.toolName}${argsText}${excerpt ? `: ${excerpt}` : ''}`;
         }
         // Push assistant message with tool_calls, preserving any free-text content.
         if (assistantContent || lmToolCalls.length > 0) {
@@ -497,6 +521,9 @@ export class AgentBridge {
   private _lastToolResultLength: number = 0;
   
   private static readonly MAX_TOOL_RESULT_LENGTH = 2000;
+  // Structured calls replayed per historical tool round on resume; the
+  // excess renders as text excerpts. (`@anchor:history-tool-round-cap`)
+  private static readonly MAX_HISTORY_STRUCTURED_CALLS_PER_ROUND = 12;
   // read_file needs a much larger cap: 2000 chars = ~47 lines, which truncates
   // nearly every real source file and starves the model (causing repeated
   // identical read_file calls that never advance). 32000 chars ≈ 800 lines —

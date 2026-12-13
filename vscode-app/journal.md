@@ -17,6 +17,13 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-13 — T46: Cap structured history tool-round replay (59-call mega round)
+- Outcome: Resumed prompts no longer replay a 59-call historical mega-batch (~120k chars of results) as 59 `tool` messages on every iteration. `assembleHistory` keeps the first 12 calls of a round structured (deduplicated by name+args) and renders the excess as assistant text excerpts (name + args + 240-char result excerpt).
+- Key decision: The block was protocol-valid — the defect was unbounded replay size (resumed compaction skipped, 512k token budget never trips). Cap at history assembly only; live fresh rounds stay full so the immediate next iteration keeps the grounding it just earned. (`@anchor:history-tool-round-cap`)
+- Verified: `historyContinuation.test.ts` + `toolMessageOrder.test.ts` 27/27 green (2 new T46 cases); `tsc --noEmit` exit 0.
+- Commit: uncommitted working tree (no commit requested)
+- Task: tasks/done/T46-history-tool-round-cap.md
+
 ## 2026-12-13 — T45: HTTP shim stream mismatch (SSE body parsed as JSON)
 - Outcome: A deliberately non-streaming iteration (narration recovery / stream-timeout fallback) no longer fails with `Unexpected token 'd', "data: {..." is not valid JSON`. `callHTTPProvider` drives the wire `stream` flag and the parser branch from one `effectiveStream` decision, and sniffs the actual response content-type/body.
 - Key decision: Settings `stream:false` pins streaming off; an explicit per-request `stream` otherwise wins so AgentBridge's forced non-streaming fallbacks reach the wire; the settings value (`true` or legacy `{idleTimeoutMs}` object) is the default. This preserves the T44 narration-recovery path that a symmetric profile-pin (OpenAIProvider style) would defeat. Belt-and-suspenders: `text/event-stream`/`data:` bodies parse as SSE even on non-streaming requests, JSON bodies parse as JSON even on streaming requests (`@anchor:stream-toggle`, `@anchor:stream-response-sniff`).

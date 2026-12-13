@@ -145,6 +145,51 @@ describe('AgentBridge.assembleHistory', () => {
     expect((toolMsgs[0] as any).content).toBe('ok a');
     expect((toolMsgs[0] as any).tool_call_id).toBe(assistantMsg.tool_calls[0].id);
   });
+
+  it('caps structured replay of a mega-batch round at 12 calls and renders the excess as text excerpts', () => {
+    // Regression (T46): one historical round carried 59 parallel
+    // calls (~120k chars of results) and re-entered every resumed prompt
+    // verbatim — one assistant followed by 59 `tool` messages in the
+    // prepareMessages roles log, re-sent on every iteration.
+    const calls = Array.from({ length: 15 }, (_, i) => ({
+      toolName: 'read_file',
+      args: { path: `file-${i}.ts` },
+      result: `result ${i}`,
+    }));
+    const { messages } = AgentBridge.assembleHistory([
+      user('fix auto-scroll'),
+      assistant('', calls as any),
+      user('go on'),
+    ]);
+    const assistantMsg = messages.find(m => m.role === 'assistant') as any;
+    const toolMsgs = messages.filter(m => m.role === 'tool') as any[];
+    expect(assistantMsg.tool_calls).toHaveLength(12);
+    expect(toolMsgs).toHaveLength(12);
+    // Structured ids still pair 1:1 with their results, in order.
+    expect(toolMsgs.map(m => m.tool_call_id)).toEqual(assistantMsg.tool_calls.map((tc: any) => tc.id));
+    // Excess calls survive as text: name + args + result excerpt.
+    expect(assistantMsg.content).toContain('read_file({"path":"file-12.ts"})');
+    expect(assistantMsg.content).toContain('result 14');
+    expect(messages[messages.length - 1]).toMatchObject({ role: 'user', content: 'go on' });
+  });
+
+  it('structures an identical duplicate call only once and renders the repeat as an excerpt', () => {
+    const { messages } = AgentBridge.assembleHistory([
+      user('go'),
+      assistant('', [
+        { toolName: 'read_file', args: { path: 'a.ts' }, result: 'ok a' },
+        { toolName: 'read_file', args: { path: 'a.ts' }, result: 'ok a again' },
+        { toolName: 'read_file', args: { path: 'b.ts' }, result: 'ok b' },
+      ] as any),
+    ]);
+    const assistantMsg = messages.find(m => m.role === 'assistant') as any;
+    expect(assistantMsg.tool_calls).toHaveLength(2);
+    expect(assistantMsg.tool_calls.map((tc: any) => tc.function.arguments)).toEqual([
+      '{"path":"a.ts"}', '{"path":"b.ts"}',
+    ]);
+    expect(messages.filter(m => m.role === 'tool')).toHaveLength(2);
+    expect(assistantMsg.content).toContain('ok a again');
+  });
 });
 
 describe('AgentBridge.trimMessagesToCap (resume baseline)', () => {

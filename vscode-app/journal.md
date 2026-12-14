@@ -17,6 +17,18 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-14 — T49: Add Kilo Gateway as a keyless-capable free provider (Auto Free route)
+- Outcome: The extension gains a 10th provider — the Kilo Gateway itself. Unlike direct OpenRouter (T47), which 401s keyless chat calls, the gateway accepts keyless calls for free models (auth docs: `Authorization` required "unless free model"; verified live 2026-12-14 — keyless `kilo-auto/free` is served by `meta/muse-ember-1.1:free` at cost 0). Selecting `kilo` + `kilo-auto/free` reproduces the Kilo Auto Free experience with no key at all; a Kilo API key (settings or `KILO_API_KEY`) is sent only when configured, for paid models.
+- Key decision: Same data-driven wiring as T47/T48 (`bearer-optional` in `resources/providers/kilo.yaml`, registry-resolved in both transports) — the only difference between the two providers is the endpoint and the gateway's keyless policy. The T48 401 hint was generalized (dropped the hardcoded openrouter.ai URL) so it stays correct for both.
+- Commit: pending (implementation left uncommitted for owner review; includes the uncommitted T48 set)
+- Task: tasks/done/T49-add-kilo-gateway-provider.md
+
+## 2026-12-14 — T48: OpenRouter key is optional (keyless free models)
+- Outcome: Selecting `openrouter` with no key configured no longer fails fast in either transport. `auth.type: bearer-optional` in the YAML drives it data-wise: the factory (`authOptional` in `OpenAIRequestDefaults`) and the HTTP shim both tolerate an empty key and send `Authorization` only when a key exists; the shim still throws for other keyed providers. The Settings UI keeps showing the key field (`authRequired` stays true) for paid models.
+- Key decision: Verified upstream first — keyless `chat/completions` currently 401s ("No cookie auth credentials found", 2026-12-14) while `GET /models` works keyless, so keyless is the supported configuration but a free account key remains the reliable setup. No `providerType === 'openrouter'` branch: behaviour keys on the registry auth type.
+- Commit: pending (implementation left uncommitted for owner review)
+- Task: tasks/done/T48-openrouter-keyless-auth.md
+
 ## 2026-12-14 — T47: Add OpenRouter as a first-class provider
 - Outcome: The extension gains a 9th provider — the OpenAI-compatible OpenRouter gateway behind Kilo's free tier. Users select `openrouter` in the agent tab and the picker offers 11 free (`:free`), tool-capable models verified live against `GET https://openrouter.ai/api/v1/models` (`meta/muse-ember-1.1:free` default). The key resolves from `providers.openrouter.authentication.apiKey` or `OPENROUTER_API_KEY`; definition lives in `resources/providers/openrouter.yaml` (`openAi: true`, schema-validated).
 - Key decision: Mirror `atria` exactly (registry YAML + profile + factory/shared transport + shim maps) instead of a new transport — `openAi: true` reuses bearer auth, `/chat/completions`, native tool calls and thinking-object normalization. Free model ids carry their own colon (`vendor/model:free`), so the composite-split seams (`bareModelId`, `splitProviderModelId`, generic `provider:model` fallback) now treat a `/`-or-`.`-bearing prefix as a bare id instead of stripping a provider prefix.

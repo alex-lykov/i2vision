@@ -44,7 +44,23 @@ const PROVIDER_API_KEY_FIELDS: Record<string, string> = {
   mistral: 'mistralApiKey',
   deepseek: 'deepSeekApiKey',
   openai: 'openAiApiKey',
-  openrouter: 'openRouterApiKey'
+  openrouter: 'openRouterApiKey',
+  kilo: 'kiloApiKey'
+};
+
+/**
+ * Environment variable each keyed provider's API key may come from — the
+ * fallback after settings (`providers.<id>.authentication.apiKey`) and the
+ * flat config field. Also named in the missing-key error, so it must be the
+ * real variable name, not the flat field upper-cased.
+ */
+const PROVIDER_API_KEY_ENV: Record<string, string> = {
+  atria: 'ATRIA_API_KEY',
+  mistral: 'MISTRAL_API_KEY',
+  deepseek: 'DEEPSEEK_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  openrouter: 'OPENROUTER_API_KEY',
+  kilo: 'KILO_API_KEY'
 };
 
 /**
@@ -60,6 +76,7 @@ const PROVIDER_BASE_URL_FIELD: Record<string, string> = {
   atria: 'atriaUrl',
   openai: 'openAiUrl',
   openrouter: 'openRouterUrl',
+  kilo: 'kiloUrl',
 };
 
 /**
@@ -74,6 +91,7 @@ const PROVIDER_BASE_URL_DEFAULT: Record<string, string> = {
   atria: 'https://discovery-api.intern-ai.org.cn/v1',
   openai: 'https://api.openai.com',
   openrouter: 'https://openrouter.ai/api/v1',
+  kilo: 'https://ai-gateway.kilo.ai/api/v1',
 };
 
 /**
@@ -89,14 +107,8 @@ function resolveProviderApiKey(providerType: string, config: any): string | unde
   const flatField = PROVIDER_API_KEY_FIELDS[providerType];
   if (flatField && config[flatField]) return config[flatField];
   // 3. Check the environment variable
-  const envMap: Record<string, string> = {
-    atria: 'ATRIA_API_KEY',
-    mistral: 'MISTRAL_API_KEY',
-    deepseek: 'DEEPSEEK_API_KEY',
-    openai: 'OPENAI_API_KEY',
-    openrouter: 'OPENROUTER_API_KEY'
-  };
-  const env = envMap[providerType] && process.env[envMap[providerType]];
+  const envName = PROVIDER_API_KEY_ENV[providerType];
+  const env = envName && process.env[envName];
   if (env) return env;
   return undefined;
 }
@@ -624,6 +636,10 @@ export class CLI {
     try {
       const registryConfig = this.providerFactory.getProviderRegistry()?.get(providerType);
       if (registryConfig?.openAi) httpConfig.openAi = true;
+      // YAML `auth.type: bearer-optional` (OpenRouter free models): keyless
+      // calls are valid — the shim must not throw on an empty key and sends
+      // no Authorization header unless one is configured.
+      if (registryConfig?.auth?.type === 'bearer-optional') httpConfig.authOptional = true;
       // Fallback: if registry lookup failed or openAi not in registry,
       // check the provider's YAML kind (openai-compatible = should normalize thinking).
       // This ensures atria always gets thinking normalization even if registry
@@ -724,6 +740,12 @@ export class CLI {
         openRouterUrl: providers.openrouter?.url?.baseUrl || 'https://openrouter.ai/api/v1',
         openRouterApiKey: providers.openrouter?.authentication?.apiKey ?? process.env['OPENROUTER_API_KEY'],
 
+        // Kilo Gateway — the gateway itself (Auto Free route): free models
+        // are callable keylessly; a Kilo API key is sent only when configured
+        // and is needed for paid models.
+        kiloUrl: providers.kilo?.url?.baseUrl || 'https://ai-gateway.kilo.ai/api/v1',
+        kiloApiKey: providers.kilo?.authentication?.apiKey ?? process.env['KILO_API_KEY'],
+
         // FreeDeepSeek shares the proxy endpoint but always uses the single
         // real model id; thinking/search are request options.
         freeDeepseekUrl: providers['free-deepseek']?.url?.baseUrl ||
@@ -779,6 +801,12 @@ export class CLI {
       providerType = 'openrouter';
       baseUrl = config.openRouterUrl || 'https://openrouter.ai/api/v1';
       actualModelId = modelId.replace('openrouter:', '');
+    } else if (modelId.startsWith('kilo:')) {
+      // Kilo Gateway (Auto Free route — free models keyless, see T49). Same
+      // first-colon rule: `kilo:kilo-auto/free`, `kilo:meta/...:free`.
+      providerType = 'kilo';
+      baseUrl = config.kiloUrl || 'https://ai-gateway.kilo.ai/api/v1';
+      actualModelId = modelId.replace('kilo:', '');
     } else if (modelId.startsWith('3dllm:')) {
       // A selected model id wins over the provider-wide default; only the
       // `3dllm:default` sentinel means "whatever this provider is set to".
@@ -1025,12 +1053,16 @@ export class CLI {
     const apiKeyField = PROVIDER_API_KEY_FIELDS[providerType];
     if (apiKeyField) {
       const apiKey = resolveProviderApiKey(providerType, config);
-      if (!apiKey) {
+      if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      } else if (!config.authOptional) {
+        // `bearer-optional` providers (OpenRouter free tier) run keylessly:
+        // no header, no throw. Every other keyed provider fails fast here so
+        // a missing key surfaces as configuration, not a 401 from upstream.
         throw new Error(
-          `${providerType} API key is not configured (set providers.${providerType}.authentication.apiKey or ${apiKeyField.toUpperCase()}).`
+          `${providerType} API key is not configured (set providers.${providerType}.authentication.apiKey or ${PROVIDER_API_KEY_ENV[providerType] ?? 'the *_API_KEY environment variable'}).`
         );
       }
-      headers['Authorization'] = `Bearer ${apiKey}`;
     }
     
     const baseModel = bareModelId(modelId);
@@ -1139,7 +1171,13 @@ export class CLI {
     if (!response.ok) {
       clearTimeout(connectTimer);
       const errorText = await response.text();
-      throw new Error(`${providerType} API error ${response.status}: ${errorText}`);
+      // A `bearer-optional` provider that 401s without a key sent (OpenRouter
+      // free tier) — say which key to add instead of repeating the raw body.
+      const keyless401 = response.status === 401 && config.authOptional && !headers['Authorization'];
+      const hint = keyless401
+        ? ` Hint: no API key is configured and this model requires one — set providers.${providerType}.authentication.apiKey or ${PROVIDER_API_KEY_ENV[providerType] ?? 'the *_API_KEY environment variable'} (a free key from the ${providerType} dashboard works for free-tier models).`
+        : '';
+      throw new Error(`${providerType} API error ${response.status}: ${errorText}${hint}`);
     }
 
     // Parser follows the response the gateway actually sent, not only the

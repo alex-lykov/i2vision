@@ -289,7 +289,8 @@ export class ProviderFactory {
 
       case 'openai':
       case 'atria':
-      case 'openrouter': {
+      case 'openrouter':
+      case 'kilo': {
         const registry = this.getProviderRegistry();
         const config = registry?.get(providerId);
         return this.createOpenAICompatibleProvider(model, providerId, config);
@@ -359,6 +360,9 @@ export class ProviderFactory {
         searchEnabled: model.options?.searchEnabled as boolean | undefined,
         reasoningEffort: model.options?.reasoningEffort as string | undefined,
         vision: visionEnabled ?? providerProfile.capabilities?.vision?.supported ?? false,
+        // YAML `auth.type: bearer-optional` (e.g. OpenRouter free models):
+        // keyless calls are valid configuration.
+        authOptional: registryConfig?.auth?.type === 'bearer-optional',
       },
     );
     provider.validateConfiguration();

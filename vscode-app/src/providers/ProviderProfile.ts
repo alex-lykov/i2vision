@@ -9,7 +9,7 @@ import type {LLMProviderCapabilities} from '../types/provider-types';
 import {DEEPSEEK_MODELS} from './deepseek/DeepSeekModels';
 import {applyProviderOverlay} from './ProviderCapabilityRegistry';
 
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'atria' | 'openrouter';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'atria' | 'openrouter' | 'kilo';
 
 /**
  * The transport-level part of `LLMProviderCapabilities` — everything the agent
@@ -800,6 +800,11 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       structuredMessages: true,
       sessionManagement: false,
       contextCompaction: false,
+      // authRequired stays true so the Settings UI shows the API-key field —
+      // but the key is optional in practice: the YAML declares
+      // `bearer-optional` (free models are used keylessly) and both transports
+      // tolerate an empty key. A free account key improves reliability
+      // (keyless chat calls currently 401 upstream).
       authRequired: true,
       chatEndpoint: '/chat/completions',
       healthEndpoint: '/models',
@@ -814,6 +819,68 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
     // `tool_calls` for tool-capable models; the TEXT-JSON prompt contract
     // (resources/provider-prompts/openrouter.yaml) covers models that don't.
     // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
+    prompt: {},
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      vision: { supported: false },
+      search: { executor: 'none' },
+    },
+  },
+  // Kilo Gateway — the gateway behind Kilo's own Auto Free tier. Unlike
+  // direct OpenRouter (which 401s keyless chat calls since 2026), the gateway
+  // accepts keyless calls for free models (auth docs: Authorization required
+  // "unless free model") — verified live 2026-12-14: `kilo-auto/free` served
+  // by `meta/muse-ember-1.1:free` at cost 0 with no key. Declarative
+  // definition in resources/providers/kilo.yaml (`bearer-optional`): a Kilo
+  // API key (settings or KILO_API_KEY) is sent only when configured and is
+  // needed for paid models. (`@doc:README.md#providers`)
+  kilo: {
+    id: 'kilo',
+    defaultModel: 'kilo-auto/free',
+    // Free / auto-routing ids verified keyless against GET /models
+    // (2026-12-14). User-declared `modelProfiles` always win.
+    models: [
+      'kilo-auto/free',
+      'kilo-auto/efficient',
+      'kilo-auto/frontier',
+      'kilo-auto/balanced',
+      'kilo-auto/small',
+      'openrouter/free',
+      'meta/muse-ember-1.1:free',
+      'recursive/flint-v1.1:free',
+      'scaledown/toolcall:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      '~z-ai/glm-latest:free',
+      'z-ai/glm-5.3:free',
+      'upstage/solar-mini-4-5-free',
+    ],
+    maxContextLength: 256000,
+    baseUrl: 'https://ai-gateway.kilo.ai/api/v1',
+    transport: {
+      streaming: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      // true keeps the Settings key field visible; the key itself is optional
+      // for free models (`bearer-optional` in the YAML, both transports
+      // tolerate an empty key — see the openrouter entry).
+      authRequired: true,
+      chatEndpoint: '/chat/completions',
+      healthEndpoint: '/models',
+    },
+    // Seed models are the free tier — no per-token cost to cap.
+    pricing: null,
+    modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
+    supportsThinking: true,
     tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
     prompt: {},
     sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },

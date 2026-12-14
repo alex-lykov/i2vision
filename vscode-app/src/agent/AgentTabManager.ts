@@ -36,6 +36,7 @@ const AGENT_TAB_PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI',
   atria: 'Atria (Dawn)',
   openrouter: 'OpenRouter',
+  kilo: 'Kilo Gateway',
 };
 
 /**

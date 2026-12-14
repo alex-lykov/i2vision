@@ -338,6 +338,7 @@ export class ProviderPromptConfigLoader {
       case 'openai':
       case 'atria':
       case 'openrouter':
+      case 'kilo':
         return {
           providerId: providerId,
           baseTemplate: generic?.baseTemplate ?? '',
@@ -374,6 +375,7 @@ export class ProviderPromptConfigLoader {
   - One tool call when action needed`;
       case 'openai':
       case 'openrouter':
+      case 'kilo':
         return `## TOOL CALLING FORMAT (TEXT-JSON)
 
   Call tools by emitting a single JSON object in your reply text:
@@ -408,7 +410,7 @@ export class ProviderPromptConfigLoader {
    * Get all available provider IDs
    */
   getAvailableProviders(): string[] {
-    return ['3dllm', 'ollama', 'deepseek', 'mistral', 'openai', 'atria', 'openrouter'];
+    return ['3dllm', 'ollama', 'deepseek', 'mistral', 'openai', 'atria', 'openrouter', 'kilo'];
   }
 
   /**

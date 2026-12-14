@@ -31,6 +31,12 @@ export interface OpenAIRequestDefaults {
   reasoningEffort?: string;
   /** Vision enablement for multimodal models. */
   vision?: boolean;
+  /**
+   * The endpoint accepts keyless calls (YAML `auth.type: bearer-optional`,
+   * e.g. OpenRouter free models): an empty API key is valid configuration and
+   * no `Authorization` header is sent.
+   */
+  authOptional?: boolean;
 }
 
 export class OpenAIProvider implements LLMProvider {
@@ -99,7 +105,7 @@ export class OpenAIProvider implements LLMProvider {
     if (!this.baseUrl) {
       throw new Error('OpenAI base URL is required');
     }
-    if (!this.apiKey) {
+    if (!this.apiKey && !this.requestDefaults.authOptional) {
       throw new Error('OpenAI API key is required');
     }
   }
@@ -132,10 +138,15 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   private buildHeaders(): Record<string, string> {
-    return {
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${this.apiKey}`,
     };
+    // An empty `Bearer ` is never valid — keyless-capable endpoints
+    // (`bearer-optional`) get no Authorization header at all.
+    if (this.apiKey) {
+      headers['Authorization'] = `Bearer ${this.apiKey}`;
+    }
+    return headers;
   }
 
   async callAPI(request: LLMRequest): Promise<LLMResponse | AsyncGenerator<any>> {

@@ -15,7 +15,11 @@ openAi: true
 baseUrl: https://openrouter.ai/api/v1
 
 auth:
-  type: api-key-header
+  # bearer-optional: the free (`:free`) models are used keylessly — the key is
+  # sent only when configured (paid models / higher limits). Note OpenRouter
+  # currently 401s keyless chat calls upstream; a free account key is the
+  # reliable setup, but none is required to select this provider. (T48)
+  type: bearer-optional
   keySetting: providers.openrouter.authentication.apiKey
   header: Authorization
 

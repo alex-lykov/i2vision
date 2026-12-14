@@ -222,15 +222,29 @@ selects a wire alias from the same toggles.
 | `3dllm` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
 | `atria` (OpenAI-compatible) | `Atria-Dawn` | `https://discovery-api.intern-ai.org.cn/v1` (or settings) | `ATRIA_API_KEY` / settings |
-| `openrouter` (OpenAI-compatible gateway) | `meta/muse-ember-1.1:free` | `https://openrouter.ai/api/v1` (or settings) | `OPENROUTER_API_KEY` / settings |
+| `openrouter` (OpenAI-compatible gateway) | `meta/muse-ember-1.1:free` | `https://openrouter.ai/api/v1` (or settings) | optional: `OPENROUTER_API_KEY` / settings (free models run keylessly) |
+| `kilo` (Kilo Gateway, OpenAI-compatible) | `kilo-auto/free` | `https://ai-gateway.kilo.ai/api/v1` (or settings) | optional: `KILO_API_KEY` / settings (free models run keylessly) |
+
+The `kilo` provider (`T49`) is the Kilo Gateway route behind Kilo's own
+Auto Free tier: unlike direct OpenRouter, the gateway accepts keyless calls
+for free models (its auth docs list `Authorization` as required "unless free
+model" — verified live 2026-12-14: `kilo-auto/free` is served by
+`meta/muse-ember-1.1:free` at zero cost with no key). Select it in the agent
+tab and pick `kilo-auto/free` (auto-routing) or any seeded free model; a Kilo
+API key is only needed for paid models. The `openrouter` provider (`T47`) is
+the same pattern pointed at OpenRouter directly, where a (free) API key is
+required for chat calls (keyless requests 401 upstream) while `GET /models`
+works keyless.
 
 The `openrouter` provider (`T47`) is the gateway behind Kilo's free tier:
 "Auto Free routes to the best available free models on OpenRouter"
 (https://kilo.ai/docs/getting-started/using-kilo-for-free#free-agentic-usage).
 Following the custom-models pattern
 (https://kilo.ai/docs/code-with-ai/agents/custom-models), it is declared in
-`resources/providers/openrouter.yaml` (`kind: openai-compatible`, `openAi: true`)
-with Bearer auth and `vendor/model` ids; the picker seeds are the free
+`resources/providers/openrouter.yaml` (`kind: openai-compatible`, `openAi: true`,
+`auth.type: bearer-optional` — the free models run without a key; a key, when
+configured, is sent as Bearer and is needed for paid models)
+with `vendor/model` ids; the picker seeds are the free
 (`:free`), tool-capable models verified against `GET /models`. Free ids rotate
 as providers change promotional periods — add any other OpenRouter model via
 `providers.openrouter.modelProfiles` in the settings file. Do not submit

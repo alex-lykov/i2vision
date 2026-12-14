@@ -20,13 +20,13 @@ Format:
 ## 2026-12-14 — T49: Add Kilo Gateway as a keyless-capable free provider (Auto Free route)
 - Outcome: The extension gains a 10th provider — the Kilo Gateway itself. Unlike direct OpenRouter (T47), which 401s keyless chat calls, the gateway accepts keyless calls for free models (auth docs: `Authorization` required "unless free model"; verified live 2026-12-14 — keyless `kilo-auto/free` is served by `meta/muse-ember-1.1:free` at cost 0). Selecting `kilo` + `kilo-auto/free` reproduces the Kilo Auto Free experience with no key at all; a Kilo API key (settings or `KILO_API_KEY`) is sent only when configured, for paid models.
 - Key decision: Same data-driven wiring as T47/T48 (`bearer-optional` in `resources/providers/kilo.yaml`, registry-resolved in both transports) — the only difference between the two providers is the endpoint and the gateway's keyless policy. The T48 401 hint was generalized (dropped the hardcoded openrouter.ai URL) so it stays correct for both.
-- Commit: pending (implementation left uncommitted for owner review; includes the uncommitted T48 set)
+- Commit: `dcc4373` feat(T48,T49): keyless-capable OpenRouter auth + Kilo Gateway provider
 - Task: tasks/done/T49-add-kilo-gateway-provider.md
 
 ## 2026-12-14 — T48: OpenRouter key is optional (keyless free models)
 - Outcome: Selecting `openrouter` with no key configured no longer fails fast in either transport. `auth.type: bearer-optional` in the YAML drives it data-wise: the factory (`authOptional` in `OpenAIRequestDefaults`) and the HTTP shim both tolerate an empty key and send `Authorization` only when a key exists; the shim still throws for other keyed providers. The Settings UI keeps showing the key field (`authRequired` stays true) for paid models.
 - Key decision: Verified upstream first — keyless `chat/completions` currently 401s ("No cookie auth credentials found", 2026-12-14) while `GET /models` works keyless, so keyless is the supported configuration but a free account key remains the reliable setup. No `providerType === 'openrouter'` branch: behaviour keys on the registry auth type.
-- Commit: pending (implementation left uncommitted for owner review)
+- Commit: `dcc4373` feat(T48,T49): keyless-capable OpenRouter auth + Kilo Gateway provider
 - Task: tasks/done/T48-openrouter-keyless-auth.md
 
 ## 2026-12-14 — T47: Add OpenRouter as a first-class provider

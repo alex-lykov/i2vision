@@ -11,7 +11,7 @@ docs:
 tags:
   - "@task:T49"
 created: 2026-12-14
-commits: []              # append SHAs at close
+commits: ["dcc4373"]
 closed: 2026-12-14
 ---
 
@@ -88,7 +88,7 @@ See `tasks/README.md#definition-of-done`.
 - [x] moved to `tasks/done/`
 - [x] journal.md updated
 - [x] progress.md updated
-- [ ] committed (owner commits after review — implementation left uncommitted; includes the uncommitted T48 set)
+- [x] committed (`dcc4373` feat(T48,T49))
 
 ## Acceptance criteria
 

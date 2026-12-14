@@ -43,7 +43,8 @@ const PROVIDER_API_KEY_FIELDS: Record<string, string> = {
   atria: 'atriaApiKey',
   mistral: 'mistralApiKey',
   deepseek: 'deepSeekApiKey',
-  openai: 'openAiApiKey'
+  openai: 'openAiApiKey',
+  openrouter: 'openRouterApiKey'
 };
 
 /**
@@ -58,6 +59,7 @@ const PROVIDER_BASE_URL_FIELD: Record<string, string> = {
   inception: 'inceptionUrl',
   atria: 'atriaUrl',
   openai: 'openAiUrl',
+  openrouter: 'openRouterUrl',
 };
 
 /**
@@ -71,6 +73,7 @@ const PROVIDER_BASE_URL_DEFAULT: Record<string, string> = {
   inception: 'http://localhost:9655',
   atria: 'https://discovery-api.intern-ai.org.cn/v1',
   openai: 'https://api.openai.com',
+  openrouter: 'https://openrouter.ai/api/v1',
 };
 
 /**
@@ -90,7 +93,8 @@ function resolveProviderApiKey(providerType: string, config: any): string | unde
     atria: 'ATRIA_API_KEY',
     mistral: 'MISTRAL_API_KEY',
     deepseek: 'DEEPSEEK_API_KEY',
-    openai: 'OPENAI_API_KEY'
+    openai: 'OPENAI_API_KEY',
+    openrouter: 'OPENROUTER_API_KEY'
   };
   const env = envMap[providerType] && process.env[envMap[providerType]];
   if (env) return env;
@@ -169,11 +173,18 @@ function isProfileMatch(profile: any, modelId: string): boolean {
 
 /**
  * The model id as the endpoint expects it: `provider:model` composites lose
- * their prefix, bare ids pass through untouched. (`@anchor:selected-model-routing`)
+ * their prefix, bare ids pass through untouched. A bare gateway id
+ * (`vendor/model:free`, OpenRouter) keeps its `:free` suffix — only a prefix
+ * spelled like a provider id (no '/' or '.') counts as a composite.
+ * (`@anchor:selected-model-routing`)
  */
 function bareModelId(modelId: string): string {
   const wanted = (modelId || '').trim();
-  return wanted.includes(':') ? wanted.slice(wanted.indexOf(':') + 1) : wanted;
+  const idx = wanted.indexOf(':');
+  if (idx <= 0) return wanted;
+  const prefix = wanted.slice(0, idx);
+  if (prefix.includes('/') || prefix.includes('.')) return wanted;
+  return wanted.slice(idx + 1);
 }
 
 /**
@@ -708,6 +719,11 @@ export class CLI {
         atriaUrl: providers.atria?.url?.baseUrl || 'https://discovery-api.intern-ai.org.cn/v1',
         atriaApiKey: providers.atria?.authentication?.apiKey ?? process.env['ATRIA_API_KEY'],
 
+        // OpenRouter — the gateway behind Kilo's free tier. Same resolution
+        // order as atria: settings block, then OPENROUTER_API_KEY.
+        openRouterUrl: providers.openrouter?.url?.baseUrl || 'https://openrouter.ai/api/v1',
+        openRouterApiKey: providers.openrouter?.authentication?.apiKey ?? process.env['OPENROUTER_API_KEY'],
+
         // FreeDeepSeek shares the proxy endpoint but always uses the single
         // real model id; thinking/search are request options.
         freeDeepseekUrl: providers['free-deepseek']?.url?.baseUrl ||
@@ -756,6 +772,13 @@ export class CLI {
       providerType = 'mistral';
       baseUrl = config.mistralUrl || 'https://api.mistral.ai';
       actualModelId = modelId.replace('mistral:', '');
+    } else if (modelId.startsWith('openrouter:')) {
+      // OpenRouter gateway (free tier behind Kilo's Auto Free). The model half
+      // keeps everything after the FIRST colon — free variants carry their own
+      // `:free` suffix (`vendor/model:free`), which a bare-id strip would eat.
+      providerType = 'openrouter';
+      baseUrl = config.openRouterUrl || 'https://openrouter.ai/api/v1';
+      actualModelId = modelId.replace('openrouter:', '');
     } else if (modelId.startsWith('3dllm:')) {
       // A selected model id wins over the provider-wide default; only the
       // `3dllm:default` sentinel means "whatever this provider is set to".
@@ -780,10 +803,12 @@ export class CLI {
       if (selected && selected !== 'default') {
         actualModelId = selected;
       }
-    } else if (modelId.includes(':') && !modelId.startsWith('openai:')) {
+    } else if (modelId.includes(':') && !modelId.startsWith('openai:') && !modelId.slice(0, modelId.indexOf(':')).includes('/')) {
       // Any other `provider:model` composite a picker can hand over (the
       // shared proxy listens for several providers): the model half is the
-      // user's choice, never the provider-wide default.
+      // user's choice, never the provider-wide default. A '/' before the
+      // first ':' marks a bare gateway id (`vendor/model:free`), not a
+      // composite — those pass through untouched.
       const selected = modelId.slice(modelId.indexOf(':') + 1);
       if (selected && selected !== 'default') {
         actualModelId = selected;

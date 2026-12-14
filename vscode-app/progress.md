@@ -24,6 +24,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T47 | Add OpenRouter as a first-class OpenAI-compatible provider (Kilo free-tier gateway) | 2026-12-14 | tasks/done/T47-add-openrouter-provider.md |
 | T46 | Cap structured tool-round replay in resumed history (59-call mega round) | 2026-12-13 | tasks/done/T46-history-tool-round-cap.md |
 | T45 | Fix HTTP shim stream mismatch: SSE response parsed as JSON | 2026-12-13 | tasks/done/T45-http-shim-stream-mismatch-sse-parsed-as-json.md |
 | T44 | Fix Atria tool misbehaviour: empty-argument tool calls and reasoning-only loop | 2026-12-13 | tasks/done/T44-atria-tool-args-loss-and-reasoning-only-loop.md |

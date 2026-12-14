@@ -9,7 +9,7 @@ import type {LLMProviderCapabilities} from '../types/provider-types';
 import {DEEPSEEK_MODELS} from './deepseek/DeepSeekModels';
 import {applyProviderOverlay} from './ProviderCapabilityRegistry';
 
-export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'atria';
+export type ProviderId = 'mistral' | 'ollama' | 'deepseek' | 'free-deepseek' | '3dllm' | 'inception' | 'openai' | 'atria' | 'openrouter';
 
 /**
  * The transport-level part of `LLMProviderCapabilities` — everything the agent
@@ -761,6 +761,72 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       },
     },
   },
+  // OpenRouter — the OpenAI-compatible gateway behind Kilo's free tier
+  // ("Auto Free routes to the best available free models on OpenRouter",
+  // https://kilo.ai/docs/getting-started/using-kilo-for-free#free-agentic-usage).
+  // Custom-model pattern (https://kilo.ai/docs/code-with-ai/agents/custom-models):
+  // one endpoint, Bearer key, `vendor/model` ids with `:free` variants. The
+  // declarative definition lives in resources/providers/openrouter.yaml
+  // (`openAi: true`); the free models list is the picker seed — any other
+  // OpenRouter model can be added via `providers.openrouter.modelProfiles`.
+  // (`@doc:README.md#providers`)
+  openrouter: {
+    id: 'openrouter',
+    defaultModel: 'meta/muse-ember-1.1:free',
+    // Verified 2026-12-14 against GET https://openrouter.ai/api/v1/models:
+    // free (`:free`) variants whose `supported_parameters` include `tools`.
+    // Free ids rotate as providers change promotional periods — user-declared
+    // `modelProfiles` entries always win over this seed list.
+    models: [
+      'meta/muse-ember-1.1:free',
+      'google/gemma-4-31b-it:free',
+      'google/gemma-4-26b-a4b-it:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'recursive/flint-v1.1:free',
+      '~recursive/flint-latest:free',
+      'liquid/lfm-3-1.7b:free',
+      'scaledown/toolcall:free',
+    ],
+    // Smallest context among the seed models; the profile-level limit drives
+    // compaction, so it must not exceed what every seed model serves. (The
+    // default model itself advertises 1M, but a 256k seed must not overflow.)
+    maxContextLength: 256000,
+    baseUrl: 'https://openrouter.ai/api/v1',
+    transport: {
+      streaming: true,
+      structuredMessages: true,
+      sessionManagement: false,
+      contextCompaction: false,
+      authRequired: true,
+      chatEndpoint: '/chat/completions',
+      healthEndpoint: '/models',
+    },
+    // Seed models are the free (`:free`) tier — no per-token cost to cap.
+    // Paid models a user adds via modelProfiles are not metered either, so
+    // pricing stays null (same treatment as the other gateways).
+    pricing: null,
+    modelDefaults: { temperature: 0.7, maxTokens: 4096, topP: 1 },
+    supportsThinking: true,
+    // Native function channel: OpenRouter forwards `tools[]` and returns
+    // `tool_calls` for tool-capable models; the TEXT-JSON prompt contract
+    // (resources/provider-prompts/openrouter.yaml) covers models that don't.
+    // (`@anchor:tooling-descriptor`)
+    tooling: { functionChannel: 'native', wireToolShape: 'openai-functions' },
+    prompt: {},
+    sessionPolicy: { compactionThreshold: 0.9, resetOnProviderChange: RESET_SESSION },
+    capabilities: {
+      reasoning: {
+        supported: true,
+        defaultEffort: 'high',
+        allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      vision: { supported: false },
+      search: { executor: 'none' },
+    },
+  },
 };
 
 export function getProviderProfile(providerId: string): ProviderProfile {
@@ -784,7 +850,12 @@ export function splitProviderModelId(modelId: string): { baseProvider: string; m
   const raw = (modelId || '').trim();
   const idx = raw.indexOf(':');
   if (idx <= 0) return { baseProvider: '', model: raw };
-  const baseProvider = getProviderProfile(raw.slice(0, idx)).id;
+  // A bare gateway model id (`vendor/model:free`, OpenRouter) also contains a
+  // ':' — but its pre-colon segment carries a '/' (or '.'), which no provider
+  // id ever does. Only a prefix spelled like a provider id is a composite.
+  const prefix = raw.slice(0, idx);
+  if (prefix.includes('/') || prefix.includes('.')) return { baseProvider: '', model: raw };
+  const baseProvider = getProviderProfile(prefix).id;
   const model = raw.slice(idx + 1);
   return { baseProvider, model: model === 'default' ? '' : model };
 }

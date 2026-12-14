@@ -288,7 +288,8 @@ export class ProviderFactory {
       }
 
       case 'openai':
-      case 'atria': {
+      case 'atria':
+      case 'openrouter': {
         const registry = this.getProviderRegistry();
         const config = registry?.get(providerId);
         return this.createOpenAICompatibleProvider(model, providerId, config);

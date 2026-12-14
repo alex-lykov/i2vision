@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-14 — T47: Add OpenRouter as a first-class provider
+- Outcome: The extension gains a 9th provider — the OpenAI-compatible OpenRouter gateway behind Kilo's free tier. Users select `openrouter` in the agent tab and the picker offers 11 free (`:free`), tool-capable models verified live against `GET https://openrouter.ai/api/v1/models` (`meta/muse-ember-1.1:free` default). The key resolves from `providers.openrouter.authentication.apiKey` or `OPENROUTER_API_KEY`; definition lives in `resources/providers/openrouter.yaml` (`openAi: true`, schema-validated).
+- Key decision: Mirror `atria` exactly (registry YAML + profile + factory/shared transport + shim maps) instead of a new transport — `openAi: true` reuses bearer auth, `/chat/completions`, native tool calls and thinking-object normalization. Free model ids carry their own colon (`vendor/model:free`), so the composite-split seams (`bareModelId`, `splitProviderModelId`, generic `provider:model` fallback) now treat a `/`-or-`.`-bearing prefix as a bare id instead of stripping a provider prefix.
+- Commit: pending (implementation left uncommitted for owner review)
+- Task: tasks/done/T47-add-openrouter-provider.md
+
 ## 2026-12-13 — T46: Cap structured history tool-round replay (59-call mega round)
 - Outcome: Resumed prompts no longer replay a 59-call historical mega-batch (~120k chars of results) as 59 `tool` messages on every iteration. `assembleHistory` keeps the first 12 calls of a round structured (deduplicated by name+args) and renders the excess as assistant text excerpts (name + args + 240-char result excerpt).
 - Key decision: The block was protocol-valid — the defect was unbounded replay size (resumed compaction skipped, 512k token budget never trips). Cap at history assembly only; live fresh rounds stay full so the immediate next iteration keeps the grounding it just earned. (`@anchor:history-tool-round-cap`)

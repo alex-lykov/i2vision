@@ -35,6 +35,7 @@ const AGENT_TAB_PROVIDER_LABELS: Record<string, string> = {
   inception: 'Inception',
   openai: 'OpenAI',
   atria: 'Atria (Dawn)',
+  openrouter: 'OpenRouter',
 };
 
 /**

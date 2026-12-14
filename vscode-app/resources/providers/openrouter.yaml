@@ -1,0 +1,228 @@
+id: openrouter
+label: OpenRouter
+kind: openai-compatible
+openAi: true
+
+# OpenRouter (https://openrouter.ai/api/v1) — the gateway behind Kilo's free
+# tier: "Auto Free routes to the best available free models on OpenRouter".
+# Custom-model pattern (https://kilo.ai/docs/code-with-ai/agents/custom-models):
+# one OpenAI-compatible endpoint, Bearer key, models addressed as
+# `vendor/model`; free variants carry a `:free` suffix. The `models:` list
+# below is the curated free, tool-capable seed set (verified 2026-12-14
+# against GET /models); add any other OpenRouter model via
+# `providers.openrouter.modelProfiles` in the settings file.
+
+baseUrl: https://openrouter.ai/api/v1
+
+auth:
+  type: api-key-header
+  keySetting: providers.openrouter.authentication.apiKey
+  header: Authorization
+
+endpoints:
+  chat: /chat/completions
+  models: /models
+  health: /models
+
+capabilities:
+  streaming: true
+  structuredMessages: true
+  nativeToolCalls: true
+  sessionManagement: false
+  contextCompaction: false
+  reasoning: true
+  webSearch: false
+  vision: false
+  # Smallest context among the seed models (256k); the profile-level limit
+  # drives compaction, so it must not exceed what every seed model serves.
+  maxContextLength: 256000
+
+models:
+  - id: meta/muse-ember-1.1:free
+    default: true
+    wire:
+      model: meta/muse-ember-1.1:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: google/gemma-4-31b-it:free
+    wire:
+      model: google/gemma-4-31b-it:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: true
+  - id: google/gemma-4-26b-a4b-it:free
+    wire:
+      model: google/gemma-4-26b-a4b-it:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: true
+  - id: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    wire:
+      model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: true
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: true
+  - id: nvidia/nemotron-3.5-lightning:free
+    wire:
+      model: nvidia/nemotron-3.5-lightning:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: nvidia/nemotron-3.5-super-vl:free
+    wire:
+      model: nvidia/nemotron-3.5-super-vl:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: true
+  - id: nvidia/nemotron-3-ultra-550b-a55b:free
+    wire:
+      model: nvidia/nemotron-3-ultra-550b-a55b:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: recursive/flint-v1.1:free
+    wire:
+      model: recursive/flint-v1.1:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: "~recursive/flint-latest:free"
+    wire:
+      model: "~recursive/flint-latest:free"
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: liquid/lfm-3-1.7b:free
+    wire:
+      model: liquid/lfm-3-1.7b:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: false
+      webSearch: false
+      vision: false
+  - id: scaledown/toolcall:free
+    wire:
+      model: scaledown/toolcall:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: false
+      webSearch: false
+      vision: false
+
+legacyAliases: {}
+
+retry:
+  attempts: 3
+  backoff:
+    base: 1000
+    max: 10000
+
+stream:
+  reader: sse-keepalive
+  errorEvent: error
+  idleTimeoutMs: 60000
+  maxDurationMs: 600000
+
+tooling:
+  mode: native
+  extractors:
+    - tag-tool-call
+    - dsml
+    - fenced-json
+    - tool-call-prefix
+
+sanitize:
+  stripTags: []
+  stripFencedLangs: []
+
+quirks:
+  optionsBlock: false
+
+providerCapabilities:
+  search:
+    executor: none

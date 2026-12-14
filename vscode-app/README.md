@@ -222,6 +222,19 @@ selects a wire alias from the same toggles.
 | `3dllm` (proxy) | `deepseek-chat` | `proxy.baseUrl` (e.g. `http://localhost:9655`) | none |
 | `inception` (OpenAI-compatible) | `inception-default` | `vscodeAgent.models[].options.baseUrl` (required) | none |
 | `atria` (OpenAI-compatible) | `Atria-Dawn` | `https://discovery-api.intern-ai.org.cn/v1` (or settings) | `ATRIA_API_KEY` / settings |
+| `openrouter` (OpenAI-compatible gateway) | `meta/muse-ember-1.1:free` | `https://openrouter.ai/api/v1` (or settings) | `OPENROUTER_API_KEY` / settings |
+
+The `openrouter` provider (`T47`) is the gateway behind Kilo's free tier:
+"Auto Free routes to the best available free models on OpenRouter"
+(https://kilo.ai/docs/getting-started/using-kilo-for-free#free-agentic-usage).
+Following the custom-models pattern
+(https://kilo.ai/docs/code-with-ai/agents/custom-models), it is declared in
+`resources/providers/openrouter.yaml` (`kind: openai-compatible`, `openAi: true`)
+with Bearer auth and `vendor/model` ids; the picker seeds are the free
+(`:free`), tool-capable models verified against `GET /models`. Free ids rotate
+as providers change promotional periods — add any other OpenRouter model via
+`providers.openrouter.modelProfiles` in the settings file. Do not submit
+personal or confidential data: free endpoints may log prompts and outputs.
 
 > Provider definition schema (`resources/providers/_schema.json`): `openAi: boolean` (optional, default `false`) marks a provider that shares the OpenAI wire protocol — bearer auth + `/chat/completions` transport + thinking-as-object normalization. Atria sets `openAi: true` so shared OpenAI-compatible logic is reused instead of hardcoded `providerType === 'atria'` branches.
 

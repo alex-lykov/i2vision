@@ -11,7 +11,7 @@ docs:
 tags:
   - "@task:T47"
 created: 2026-12-14
-commits: []              # append SHAs at close (commit made by owner after review)
+commits: ["1bf7242"]
 closed: 2026-12-14
 ---
 
@@ -89,7 +89,7 @@ See `tasks/README.md#definition-of-done`.
 - [x] moved to `tasks/done/`
 - [x] journal.md updated
 - [x] progress.md updated
-- [ ] committed (owner commits after review — implementation left uncommitted)
+- [x] committed (`1bf7242` feat(T47))
 
 ## Acceptance criteria
 

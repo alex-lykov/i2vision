@@ -84,7 +84,7 @@
     .header-item{display:flex;align-items:center;gap:6px;font-size:0.85em;color:var(--vscode-foreground);white-space:nowrap}
     .header-item .codicon{font-size:1.1em;color:var(--vscode-descriptionForeground)}
     /* Auto-scroll toggle: circular, aligned with the right edge of the message cards */
-    .auto-scroll-toggle{padding:0;border-radius:50%;width:26px;height:26px;justify-content:center;align-items:center;flex:0 0 auto;transition:background .15s ease;box-sizing:border-box;align-self:center}
+    .auto-scroll-toggle{padding:0;border-radius:50%;width:26px;height:26px;justify-content:center;align-items:center;flex:0 0 auto;transition:background .15s ease;box-sizing:border-box;align-self:center;cursor:pointer}
     .auto-scroll-toggle .codicon{margin-right:0 !important}
     .auto-scroll-toggle .auto-scroll-label{display:none}
     .auto-scroll-toggle:hover{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.2))}
@@ -516,7 +516,7 @@
       </div>
       <!-- Auto-scroll toggle -->
       <div class="header-item auto-scroll-toggle enabled" id="autoScrollToggle" onclick="toggleAutoScroll()" title="Auto-scroll on new messages (click to toggle)">
-        <span class="codicon codicon-arrow-down" style="font-size:14px"></span>
+                <svg class="agent-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="4" x2="12" y2="16"/><polyline points="7 11 12 16 17 11"/><line x1="4" y1="20" x2="20" y2="20"/></svg>
         <span class="auto-scroll-label" style="font-size:0.85em">Auto-scroll</span>
       </div>
       <button class="btn-icon" onclick="newChat()" title="New Chat"><svg class="agent-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="11" x2="15" y2="11"/><line x1="12" y1="8" x2="12" y2="14"/></svg></button>
@@ -2731,20 +2731,74 @@ function toggleHistorySidebar() {
       });
     }
     
-    function scrollToBottom() {
-      timeline.scrollTo({ top: timeline.scrollHeight, behavior: 'smooth' });
+    // --- Auto-scroll state ---
+    // The scrollable output shell is `#discussion` (`.discussion{overflow-y:auto}`);
+    // `#timeline` is only the inner stacked column and never scrolls, so every
+    // scroll read/write below must target the discussion element.
+    const discussion = document.getElementById('discussion');
+    // userScrolled distinguishes manual scrolling from programmatic smooth scrolling.
+    let userScrolled = false;
+    // Suppresses the scroll listener while our own smooth scroll is animating,
+    // so intermediate frames are not misread as a manual "scrolled up" gesture.
+    let programmaticScrollUntil = 0;
+
+    function isOutputAtBottom() {
+      if (!discussion) return true;
+      return discussion.scrollHeight - discussion.scrollTop - discussion.clientHeight < 40;
+    }
+
+    function scrollToBottom(force) {
+      if (!discussion) return;
+      if (!autoScrollEnabled && !force) return;
+      userScrolled = false;
+      programmaticScrollUntil = Date.now() + 600;
+      discussion.scrollTo({ top: discussion.scrollHeight, behavior: 'smooth' });
     }
 
     function updateAutoScrollUI() {
       if (autoScrollToggle) {
         autoScrollToggle.classList.toggle('enabled', autoScrollEnabled);
         autoScrollToggle.classList.toggle('disabled', !autoScrollEnabled);
+        autoScrollToggle.title = autoScrollEnabled
+          ? 'Auto-scroll on new messages (click to disable)'
+          : 'Auto-scroll paused — scroll to bottom or click to resume';
       }
     }
 
     function toggleAutoScroll() {
       autoScrollEnabled = !autoScrollEnabled;
       updateAutoScrollUI();
+      // When re-enabled, jump the output shell back to the bottom.
+      if (autoScrollEnabled) scrollToBottom(true);
+    }
+
+    // Detect manual scrolling: scrolling up deactivates auto-scroll,
+    // scrolling back to the very bottom reactivates it.
+    if (discussion) {
+      ['wheel', 'touchmove'].forEach(function(evt) {
+        discussion.addEventListener(evt, function() { userScrolled = true; }, { passive: true });
+      });
+      discussion.addEventListener('scroll', function() {
+        // Ignore scroll events caused by scrollToBottom() (both the explicit
+        // userScrolled guard and the programmatic-scroll suppression window).
+        if (!userScrolled) return;
+        if (Date.now() < programmaticScrollUntil) return;
+        if (isOutputAtBottom()) {
+          if (!autoScrollEnabled) { autoScrollEnabled = true; updateAutoScrollUI(); }
+        } else {
+          if (autoScrollEnabled) { autoScrollEnabled = false; updateAutoScrollUI(); }
+        }
+      });
+      // Keep the floating scroll-to-bottom button (bootstrapped at the end of
+      // <body>) in sync with the header toggle: clicking it re-enables
+      // auto-scroll as well as jumping the shell down.
+      discussion.addEventListener('click', function(e) {
+        var t = e.target && e.target.closest ? e.target.closest('.auto-scroll-btn') : null;
+        if (t && !autoScrollEnabled) {
+          autoScrollEnabled = true;
+          updateAutoScrollUI();
+        }
+      });
     }
     
     function escapeHtml(text) {

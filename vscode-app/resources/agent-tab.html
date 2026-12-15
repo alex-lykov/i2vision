@@ -30,6 +30,7 @@
     .codicon-error { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='2'/><path d='M5.5 5.5l5 5M10.5 5.5l-5 5' stroke='black' stroke-width='2' stroke-linecap='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-debug-stop { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='3.5' y='3.5' width='9' height='9' rx='1' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-play { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2.5l9 5.5-9 5.5z' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon-send { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M14.7 1.3L10 14.7L7.3 8.7L1.3 6z' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-check { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2.5 8.5l3.5 3.5 7.5-8' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-question { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.6'/><path d='M6 6.2a2 2 0 114 0c0 1.2-2 1.4-2 3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><circle cx='8' cy='11.8' r='1' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     /* Generic fallback for dynamic codicon names (e.g. categoryInfo.icon): a dot,
@@ -43,7 +44,7 @@
     .codicon-go-to-file { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2 3h6v10H2z' fill='none' stroke='black' stroke-width='1.4'/><path d='M8 8h6M11 5l3 3-3 3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-stop-circle { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='none' stroke='black' stroke-width='1.4'/><rect x='5.5' y='5.5' width='5' height='5' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
     .codicon-debug-restart { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M3 8a5 5 0 115 5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/><path d='M3 13v-4h4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
-    .codicon:not([class*="codicon-"]) , .codicon[class*="codicon-"]:not(.codicon-folder):not(.codicon-reply):not(.codicon-loading):not(.codicon-error):not(.codicon-debug-stop):not(.codicon-play):not(.codicon-check):not(.codicon-question):not(.codicon-checklist):not(.codicon-refresh):not(.codicon-clear-all):not(.codicon-go-to-file):not(.codicon-stop-circle):not(.codicon-debug-restart) { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.2' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
+    .codicon:not([class*="codicon-"]) , .codicon[class*="codicon-"]:not(.codicon-folder):not(.codicon-reply):not(.codicon-loading):not(.codicon-error):not(.codicon-debug-stop):not(.codicon-play):not(.codicon-send):not(.codicon-check):not(.codicon-question):not(.codicon-checklist):not(.codicon-refresh):not(.codicon-clear-all):not(.codicon-go-to-file):not(.codicon-stop-circle):not(.codicon-debug-restart) { --m:url("data:image/svg+xml;charset=utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='2.2' fill='black'/></svg>"); -webkit-mask-image:var(--m); mask-image:var(--m); }
   </style>
   <style>
     /* ===== COMMON WEBVIEW STYLES (shared with Settings UI) ===== */
@@ -133,6 +134,18 @@
     /* Cleaner outline icons for the 4 header buttons (New Chat/Settings/Tasks/History). Higher specificity than `.btn-icon svg` so they render as strokes. */
     .btn-icon svg.agent-icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
     .btn-icon:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
+    /* @anchor:footer-action-buttons — Send/Clear in the composer footer are compact
+       icon-only buttons (26px hit area, standard 16px codicon), not wide text pills:
+       the generic `button{padding:6px 16px}` rule stretched a lone 16px glyph into a
+       wide rectangle. Send is the primary action (button colours), Stop is error-tinted,
+       Clear is a quiet icon button matching the header btn-icon look. */
+    .btn-action{width:26px;height:26px;padding:0;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:4px;cursor:pointer;color:var(--vscode-foreground);transition:background .15s ease,border-color .15s ease,color .15s ease;flex:0 0 auto}
+    .btn-action .codicon{margin-right:0;width:16px;height:16px}
+    .btn-action:hover{background:var(--vscode-toolbar-hoverBackground);border-color:var(--vscode-input-border)}
+    .btn-action.send{background:var(--vscode-button-background);color:var(--vscode-button-foreground);border-color:transparent}
+    .btn-action.send:hover{background:var(--vscode-button-hoverBackground)}
+    .btn-action.stop{color:var(--vscode-errorForeground);border-color:var(--vscode-errorForeground)}
+    .btn-action.stop:hover{background:var(--vscode-errorForeground);color:#fff}
     .center-panel{position:relative;flex:1 1 auto;overflow:hidden;display:flex;flex-direction:column;}
     .discussion{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;position:relative;}
     .timeline{max-width:900px;margin:0 auto;width:100%;display:flex;flex-direction:column;gap:12px;padding:0 16px}
@@ -616,9 +629,9 @@
         </div>
         <div class="button-row" style="margin-top:0;justify-content:flex-end;">
           <button class="btn-action send" id="actionBtn" title="Send" aria-label="Send">
-            <span class="codicon codicon-play" id="actionIcon"></span>
+            <span class="codicon codicon-send" id="actionIcon"></span>
           </button>
-          <button class="btn-secondary" id="clearBtn" title="Clear" aria-label="Clear">
+          <button class="btn-action" id="clearBtn" title="Clear" aria-label="Clear">
             <span class="codicon codicon-clear-all"></span>
           </button>
         </div>
@@ -2930,7 +2943,7 @@ function toggleHistorySidebar() {
       } else {
         actionBtn.classList.remove('stop');
         actionBtn.classList.add('send');
-        actionIcon.className = 'codicon codicon-play';
+        actionIcon.className = 'codicon codicon-send';
         if (actionText) actionText.textContent = 'Send';
         userInput.disabled = false;
         userInput.style.opacity = '1';

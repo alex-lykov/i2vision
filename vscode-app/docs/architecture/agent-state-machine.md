@@ -4,28 +4,36 @@
 
 The Agent State Machine provides robust flow control for the entire LLM task lifecycle, ensuring predictable behavior, safety constraints, and optimal tool execution.
 
-## Current States (VSLFC)
+## Current States (Active Flow)
 
 > Source of truth: `src/agent/AgentStateMachine.ts` (`AgentState`/`AgentEvent` enums).
-> Legacy states (`PLAN`, `CONSTRAINTS`, `SEQUENCE`, `EXECUTE`) remain for backward compatibility.
+> Legacy states (`PLAN`, `CONSTRAINTS`, `SEQUENCE`, `EXECUTE`) remain for backward compatibility but are deprecated in favor of the new streamlined flow.
 
 Active flow:
 
 ```
-IDLE -> INTENT -> REASONING -> PLANNING -> ACTION -> VERIFY -> BELIEF_REVISION -> COMPLETE
-                                      ^                          |
-                                      +------ adjust -----------+
+IDLE → INTENT → REASONING → PLANNING → ACTION → VERIFY → BELIEF_REVISION → COMPLETE
+                                        ^                         |
+                                        +------ adjust ----------+
 ```
 
-- REASONING - analyzing the problem, gathering context (max 2 turns)
-- PLANNING - formulating the solution plan (max 1 turn)
-- ACTION - MUST call tools to execute the plan
-- VERIFY - checking results of tool execution
-- BELIEF_REVISION - analyzing observations to update knowledge base and plan
+- **REASONING** - analyzing the problem, gathering context (max 2 turns)
+- **PLANNING** - formulating the solution plan (max 1 turn)
+- **ACTION** - MUST call tools to execute the plan
+- **VERIFY** - checking results of tool execution
+- **BELIEF_REVISION** - analyzing observations to update knowledge base and plan
 
 Terminal states: COMPLETE, FAILED, PAUSED (awaiting user confirmation for destructive ops).
 
-## Sequence Diagram (legacy)
+### Legacy Flow (Deprecated)
+
+The following legacy flow is maintained for backward compatibility but should not be used for new implementations:
+
+```
+IDLE → INTENT → PLAN → CONSTRAINTS → SEQUENCE → EXECUTE → VERIFY → COMPLETE/FAILED
+```
+
+## Sequence Diagram
 
 ```seqd
 participant User
@@ -41,7 +49,7 @@ StateMachine->StateMachine: IDLE → INTENT
 AgentBridge->StateMachine: classifyIntent(userInput)
 StateMachine->StateMachine: intentType = 'debug/create/explore/etc'
 AgentBridge->StateMachine: dispatch(INTENT_CLASSIFIED)
-StateMachine->StateMachine: INTENT → PLAN
+StateMachine->StateMachine: INTENT → REASONING (or EXPLORING)
 
 loop Task Processing
     AgentBridge->LLM: Call with context + tools
@@ -49,75 +57,57 @@ loop Task Processing
     
     alt Has Tool Calls
         AgentBridge->StateMachine: dispatch(TOOL_CALLS_RECEIVED)
-        StateMachine->StateMachine: PLAN → CONSTRAINTS
-        AgentBridge->StateMachine: validateConstraints(toolCalls)
-        StateMachine->StateMachine: Check safety limits
+        StateMachine->StateMachine: REASONING/PLANNING → ACTION
+        AgentBridge->Tools: Execute tool calls
+        Tools->AgentBridge: Results
+        AgentBridge->StateMachine: dispatch(TOOLS_EXECUTED)
+        StateMachine->StateMachine: ACTION → VERIFY
         
-        alt Constraints Pass
-            AgentBridge->StateMachine: dispatch(PLAN_VALIDATED)
-            StateMachine->StateMachine: CONSTRAINTS → SEQUENCE
-            AgentBridge->StateMachine: optimizeSequence(toolCalls)
-            StateMachine->StateMachine: Order: read → edit → build → run
-            AgentBridge->StateMachine: dispatch(SEQUENCE_READY)
-            StateMachine->StateMachine: SEQUENCE → EXECUTE
-            
-            loop Execute Tools
-                AgentBridge->Tools: Execute tool (read_file/apply_edits/etc)
-                Tools->AgentBridge: Result + duration
-                AgentBridge->StateMachine: recordToolCall(...)
-            end
-            
-            AgentBridge->StateMachine: dispatch(TOOLS_EXECUTED)
-            StateMachine->StateMachine: EXECUTE → VERIFY
-            
-            alt Build Result
-                AgentBridge->BuildSystem: run_build
-                BuildSystem->AgentBridge: BUILD SUCCESSFUL
-                AgentBridge->StateMachine: dispatch(BUILD_SUCCESS)
-                StateMachine->StateMachine: VERIFY → COMPLETE
-            else Build Failed
-                BuildSystem->AgentBridge: BUILD FAILED + errors
-                AgentBridge->StateMachine: dispatch(BUILD_FAILURE)
-                StateMachine->StateMachine: VERIFY → PLAN
-                StateMachine->StateMachine: buildFailures++
-            else Server Started
-                BuildSystem->AgentBridge: Server running on port 8080
-                AgentBridge->StateMachine: dispatch(SERVER_STARTED)
-                StateMachine->StateMachine: VERIFY → COMPLETE
-            else Edit Success
-                Tools->AgentBridge: ✅ Applied 3 edits
-                AgentBridge->StateMachine: dispatch(EDIT_SUCCESS)
-                StateMachine->StateMachine: VERIFY → PLAN
-                StateMachine->StateMachine: consecutiveEdits++
-            else Edit Failed
-                Tools->AgentBridge: ❌ Search text not found
-                AgentBridge->StateMachine: dispatch(EDIT_FAILURE)
-                StateMachine->StateMachine: VERIFY → PLAN
-                StateMachine->StateMachine: failedEditAttempts++
-            end
-        else Constraints Fail
-            AgentBridge->StateMachine: dispatch(PLAN_INVALID)
-            StateMachine->StateMachine: CONSTRAINTS → PLAN
-            
-            alt Requires Confirmation
-                StateMachine->StateMachine: → PAUSED
-                AgentBridge->User: Confirm destructive action?
-                User->AgentBridge: Confirmed/Rejected
-                AgentBridge->StateMachine: dispatch(USER_CONFIRMED/USER_REJECTED)
-            end
+        alt Build Result
+            AgentBridge->BuildSystem: run_build
+            BuildSystem->AgentBridge: BUILD SUCCESSFUL
+            AgentBridge->StateMachine: dispatch(BUILD_SUCCESS)
+            StateMachine->StateMachine: VERIFY → BELIEF_REVISION
+        else Build Failed
+            BuildSystem->AgentBridge: BUILD FAILED + errors
+            AgentBridge->StateMachine: dispatch(BUILD_FAILURE)
+            StateMachine->StateMachine: VERIFY → PLANNING (buildFailures++)
+        else Server Started
+            BuildSystem->AgentBridge: Server running on port 8080
+            AgentBridge->StateMachine: dispatch(SERVER_STARTED)
+            StateMachine->StateMachine: VERIFY → BELIEF_REVISION
+        else Edit Success
+            Tools->AgentBridge: ✅ Applied 3 edits
+            AgentBridge->StateMachine: dispatch(EDIT_SUCCESS)
+            StateMachine->StateMachine: VERIFY → PLANNING (consecutiveEdits++)
+        else Edit Failed
+            Tools->AgentBridge: ❌ Search text not found
+            AgentBridge->StateMachine: dispatch(EDIT_FAILURE)
+            StateMachine->StateMachine: VERIFY → PLANNING (failedEditAttempts++)
+        end
+        
+        alt BELIEF_REVISION Completion
+            AgentBridge->LLM: Call for belief revision (force-action mode)
+            LLM->AgentBridge: TEXT_ONLY with FINAL ANSWER
+            AgentBridge->StateMachine: dispatch(TEXT_ONLY)
+            StateMachine->StateMachine: BELIEF_REVISION → COMPLETE
+        else BELIEF_REVISION Hold (no FINAL ANSWER)
+            AgentBridge->StateMachine: dispatch(TEXT_ONLY)
+            StateMachine->StateMachine: BELIEF_REVISION → BELIEF_REVISION (self-loop)
+            AgentBridge->LLM: Nudge for action
         end
     else Text Only (No Tools)
         AgentBridge->StateMachine: dispatch(TEXT_ONLY)
-        StateMachine->StateMachine: PLAN → COMPLETE
+        StateMachine->StateMachine: REASONING → COMPLETE (natural answer)
     else Plan Only (Describing, not doing)
         AgentBridge->StateMachine: dispatch(PLAN_ONLY)
-        StateMachine->StateMachine: PLAN → PLAN
-        StateMachine->StateMachine: consecutivePlans++
+        StateMachine->StateMachine: REASONING → PLANNING
+        StateMachine->StateMachine: consecutivePlanning++
         
         alt Stuck in Plan Loop
-            StateMachine->StateMachine: consecutivePlans >= 3
+            StateMachine->StateMachine: consecutivePlanning >= 3
             AgentBridge->StateMachine: dispatch(LOOP_DETECTED)
-            StateMachine->StateMachine: PLAN → FAILED
+            StateMachine->StateMachine: → FAILED
         end
     end
     
@@ -148,20 +138,67 @@ AgentBridge->User: Response + state summary
 │                    AGENT STATE MACHINE FLOW                                  │
 └─────────────────────────────────────────────────────────────────────────────┘
 
+IDLE
+  │
+  ╰── USER_INPUT ──→ INTENT ──→ INTENT_CLASSIFIED ──→ REASONING
+                                                          │
+                                                          ├── TOOL_CALLS_RECEIVED ──→ ACTION ──→ TOOLS_EXECUTED ──→ VERIFY
+                                                          │                                                     │
+                                                          │                                                     ├── BUILD_SUCCESS ──→ BELIEF_REVISION
+                                                          │                                                     │                            │
+                                                          │                                                     │                            ├── TEXT_ONLY (FINAL ANSWER) ──→ COMPLETE
+                                                          │                                                     │                            ╰── TEXT_ONLY (no FINAL ANSWER, forceActionMode) ──→ BELIEF_REVISION (self-loop)
+                                                          │                                                     ├── BUILD_FAILURE ──→ PLANNING
+                                                          │                                                     ├── SERVER_STARTED ──→ BELIEF_REVISION
+                                                          │                                                     ├── SERVER_FAILURE ──→ PLANNING
+                                                          │                                                     ├── EDIT_SUCCESS ──→ PLANNING
+                                                          │                                                     ╰── EDIT_FAILURE ──→ PLANNING
+                                                          ├── PLAN_ONLY ──→ PLANNING ──→ ACTION
+                                                          │                      (consecutivePlanning++)
+                                                          │                      (stuck loop → FAILED)
+                                                          ╰── TEXT_ONLY ──→ COMPLETE (natural answer)
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+                                                                         
+```
+
+### Legacy Flow (Deprecated - for reference only)
+
+```
 IDLE 
   │
   ╰── USER_INPUT ──→ INTENT ──→ INTENT_CLASSIFIED ──→ PLAN
-                                                         │
-                                                         ├── TOOL_CALLS_RECEIVED ──→ CONSTRAINTS
-                                                         │                              │
-                                                         │                              ├── PLAN_VALIDATED ──→ SEQUENCE ──→ SEQUENCE_READY ──→ EXECUTE
-                                                         │                              │                                                       │
-                                                         │                              ╰── PLAN_INVALID ──→ PLAN                                ╰── TOOLS_EXECUTED ──→ VERIFY
-                                                         │                                                                                              │
-                                                         ├── TEXT_ONLY ──→ COMPLETE ←─────────────────────────────────────────────────────────────────┤
-                                                         │                              │                                                               ├── BUILD_SUCCESS ──→ COMPLETE
-                                                         │                              │                                                               ├── BUILD_FAILURE ──→ PLAN
-                                                         ╰── PLAN_ONLY ──→ PLAN         │                                                               ├── SERVER_FAILURE ──→ PLAN
+                                                       │
+                                                       ├── TOOL_CALLS_RECEIVED ──→ CONSTRAINTS
+                                                       │                              │
+                                                       │                              ├── PLAN_VALIDATED ──→ SEQUENCE ──→ SEQUENCE_READY ──→ EXECUTE
+                                                       │                              │                                                       │
+                                                       │                              ╰── PLAN_INVALID ──→ PLAN                                ╰── TOOLS_EXECUTED ──→ VERIFY
+                                                       │                                                                                              │
+                                                       ├── TEXT_ONLY ──→ COMPLETE ←─────────────────────────────────────────────────────────────────┤
+                                                       │                              │                                                               ├── BUILD_SUCCESS ──→ COMPLETE
+                                                       │                              │                                                               ├── BUILD_FAILURE ──→ PLAN
+                                                       ╰── PLAN_ONLY ──→ PLAN         │                                                               ├── SERVER_FAILURE ──→ PLAN
                                                                                         │                                                               ├── SERVER_STARTED ──→ COMPLETE
                                                                                         │                                                               ├── EDIT_SUCCESS ──→ PLAN
                                                                                         │                                                               ├── EDIT_FAILURE ──→ PLAN
@@ -172,6 +209,8 @@ IDLE
 ```
 
 ## States
+
+### Active States (Current Flow)
 
 ### 1. **IDLE**
 Initial state, waiting for user input.
@@ -196,97 +235,68 @@ Understanding user intent, classifying task type, gathering initial context.
 - Store task description
 
 **Exit Transitions:**
-- `INTENT_CLASSIFIED` → PLAN
+- `INTENT_CLASSIFIED` → REASONING (or EXPLORING for explore/analyze tasks)
 
 ---
 
-### 3. **PLAN**
-LLM is formulating a plan (analyzing task, selecting tools).
+### 3. **REASONING**
+LLM is analyzing the problem, gathering context, and formulating a solution approach.
 
 **Entry Conditions:**
-- Intent classified
+- Intent classified (non-exploration tasks)
 - Context loaded
 
 **Actions:**
-- Call LLM with appropriate tools
+- Call LLM with appropriate tools (read-only filter)
+- Parse response for tool calls or text
+
+**Exit Transitions:**
+- `TOOL_CALLS_RECEIVED` → ACTION
+- `TEXT_ONLY` → COMPLETE (natural language answer)
+- `PLAN_ONLY` → PLANNING (nudge to use tools)
+- `REASONING` → REASONING (self-loop, max 2 turns)
+
+---
+
+### 4. **PLANNING**
+LLM has formulated a plan and is ready to execute it via tool calls.
+
+**Entry Conditions:**
+- LLM returned plan-only response (PLAN_ONLY event)
+- Or transitioned from VERIFY after edit/build results
+
+**Actions:**
+- Call LLM with action tools available
 - Parse response for tool calls
 
 **Exit Transitions:**
-- `TOOL_CALLS_RECEIVED` → CONSTRAINTS
-- `TEXT_ONLY` → COMPLETE (natural answer)
-- `PLAN_ONLY` → PLAN (nudge to use tools)
+- `TOOL_CALLS_RECEIVED` → ACTION
+- `PLAN_ONLY` → PLANNING (consecutivePlanning++, stuck loop → FAILED after 3)
 
 ---
 
-### 4. **CONSTRAINTS**
-Validating plan against safety, resource limits, and policies.
+### 5. **ACTION**
+Executing tool calls from the LLM. This is the mandatory execution phase.
 
 **Entry Conditions:**
-- Tool calls received from LLM
-
-**Validations:**
-- ✅ Destructive command detection
-- ✅ Edit count limits (max 50 per apply_edits)
-- ✅ Search loop detection
-- ✅ Privilege escalation attempts
-- ✅ Blocked command patterns
-
-**Exit Transitions:**
-- `PLAN_VALIDATED` → SEQUENCE
-- `PLAN_INVALID` → PLAN (with violations)
-- `PLAN_INVALID` + requiresConfirmation → PAUSED
-
----
-
-### 5. **SEQUENCE**
-Ordering tool calls into optimal execution sequence.
-
-**Entry Conditions:**
-- Constraints validated
-
-**Optimization Rules:**
-1. Read operations first (read_file, list_directory, search_files)
-2. Write operations second (apply_edits, write_file)
-3. Build/test third (run_build)
-4. Run/deploy last (run_terminal for servers)
-
-**Exit Transitions:**
-- `SEQUENCE_READY` → EXECUTE
-
----
-
-### 6. **EXECUTE**
-Executing tool calls from the LLM.
-
-**Entry Conditions:**
-- Sequence optimized
-- All constraints passed
+- Tool calls received from LLM (from REASONING or PLANNING)
+- Constraints validated (inline validation in AgentBridge)
 
 **Actions:**
-- Execute tools in order
+- Execute tools in optimized order (read → edit → build → run)
 - Record results and durations
 - Track for loop detection
 - Update metrics
 
 **Exit Transitions:**
 - `TOOLS_EXECUTED` → VERIFY
-- `TOOL_FAILED` → PLAN (retry)
+- `TOOL_FAILED` → PLANNING (retry with error context)
 - `TIMEOUT` → FAILED
 
 ---
 
-### 7.1 Phase Enforcement Implementation
-
-The agent enforces phase constraints through two complementary mechanisms:
-
-- **Prompt‑time phase guidance** – The `stateGuidancePart` in `src/agent/prompt/PromptAssembler.ts` injects a concise system message (e.g., “## CURRENT PHASE: REASONING …”) based on the current `AgentState`. This ensures the LLM only receives tool suggestions appropriate for the current phase.
-
-- **Runtime tool filter** – `AgentBridge.getToolFilterForState(state)` returns a filter (`'read_only'` for REASONING/PLANNING/PLAN) that limits the visible tool set. `ToolPipeline.executeTool()` enforces a hard whitelist when `_forceActionMode` is set, rejecting out‑of‑phase tool calls with a clear error.
-
-These mechanisms replace the older `PHASE_TOOLS` map described in the PROGRESS.md plan, providing both a soft filter for the LLM and a hard runtime block for safety.
-
-### 7. **VERIFY**
-Verifying build/test/server results.
+### 6. **VERIFY**
+Verifying build/test/server results after tool execution.
 
 **Entry Conditions:**
 - Tools executed
@@ -299,15 +309,32 @@ Verifying build/test/server results.
 - Evaluate edit success/failure
 
 **Exit Transitions:**
-- `BUILD_SUCCESS` → COMPLETE
-- `BUILD_FAILURE` → PLAN (with errors)
-- `SERVER_STARTED` → COMPLETE
-- `SERVER_FAILURE` → PLAN
-- `EDIT_SUCCESS` → PLAN (continue)
-- `EDIT_FAILURE` → PLAN (retry)
-- `WRITE_SUCCESS` → PLAN (continue)
-- `WRITE_FAILURE` → PLAN (retry)
-- `MAX_FAILURES` → FAILED
+- `BUILD_SUCCESS` → BELIEF_REVISION
+- `BUILD_FAILURE` → PLANNING (with errors, buildFailures++)
+- `SERVER_STARTED` → BELIEF_REVISION
+- `SERVER_FAILURE` → PLANNING
+- `EDIT_SUCCESS` → PLANNING (continue, consecutiveEdits++)
+- `EDIT_FAILURE` → PLANNING (retry, failedEditAttempts++)
+- `MAX_FAILURES` → FAILED (buildFailures >= 3)
+
+---
+
+### 7. **BELIEF_REVISION**
+Analyzing observations to update knowledge base and determine if task is complete.
+
+**Entry Conditions:**
+- Build passed OR server started successfully (from VERIFY)
+- Force-action mode active (triggered by consecutive text-only responses)
+
+**Actions:**
+- Call LLM in force-action mode (action_only tool filter)
+- Check for FINAL ANSWER marker in response
+
+**Exit Transitions:**
+- `TEXT_ONLY` with `FINAL ANSWER` marker → COMPLETE
+- `TEXT_ONLY` without marker + forceActionMode → BELIEF_REVISION (self-loop, nudge for action)
+- `TEXT_ONLY` without marker + !forceActionMode → COMPLETE (normal summarization)
+- `TOOL_CALLS_RECEIVED` → ACTION (corrective action)
 
 ---
 
@@ -315,9 +342,9 @@ Verifying build/test/server results.
 Task completed successfully.
 
 **Entry Conditions:**
-- Build passed OR
-- Natural language answer provided OR
-- Server started successfully
+- Build passed OR server started successfully (with FINAL ANSWER in belief revision)
+- Natural language answer provided (from REASONING)
+- Server started successfully (with FINAL ANSWER in belief revision)
 
 **Actions:**
 - Emit final response
@@ -355,8 +382,37 @@ Waiting for user confirmation (for destructive operations).
 - Constraints validation flagged requiresConfirmation
 
 **Exit Transitions:**
-- `USER_CONFIRMED` → EXECUTE
-- `USER_REJECTED` → PLAN
+- `USER_CONFIRMED` → ACTION
+- `USER_REJECTED` → PLANNING
+
+---
+
+### 11. **EXPLORING**
+Exploration/analysis phase for explore/analyze intents.
+
+**Entry Conditions:**
+- Intent classified as 'explore' or 'analyze'
+
+**Actions:**
+- Read-only tool exploration
+- Gather context
+
+**Exit Transitions:**
+- `TOOLS_EXECUTED` → VERIFY
+- `TEXT_ONLY` → COMPLETE
+
+---
+
+### Legacy States (Deprecated - Backward Compatibility Only)
+
+The following states exist in the code for backward compatibility but are not part of the active flow:
+
+| State | Replaced By | Notes |
+|-------|-------------|-------|
+| `PLAN` | `REASONING` / `PLANNING` | Legacy planning phase |
+| `CONSTRAINTS` | Inline validation in AgentBridge | Validation now happens inline |
+| `SEQUENCE` | Optimized ordering in ACTION | Tool ordering done in ACTION |
+| `EXECUTE` | `ACTION` | Renamed for clarity |
 
 ---
 
@@ -377,17 +433,11 @@ Waiting for user confirmation (for destructive operations).
 | `TOOL_CALLS_RECEIVED` | LLM returned tool calls |
 | `TEXT_ONLY` | LLM returned text only (no tool calls) |
 | `PLAN_ONLY` | LLM described plans without calling tools |
-
-### Validation Events
-| Event | Description |
-|-------|-------------|
-| `PLAN_VALIDATED` | Plan passed constraint validation |
-| `PLAN_INVALID` | Plan failed constraint validation |
+| `REASONING` | LLM reasoning continues (self-loop in REASONING state) |
 
 ### Execution Events
 | Event | Description |
 |-------|-------------|
-| `SEQUENCE_READY` | Sequence optimized and ready |
 | `TOOLS_EXECUTED` | All tools in iteration completed |
 | `TOOL_COMPLETED` | Individual tool completed |
 | `TOOL_FAILED` | Individual tool failed |
@@ -414,6 +464,13 @@ Waiting for user confirmation (for destructive operations).
 | `TIMEOUT` | Tool execution timeout |
 | `RETRY` | Retry requested (from FAILED state) |
 
+### Legacy Events (Deprecated - Backward Compatibility Only)
+| Event | Replaced By | Notes |
+|-------|-------------|-------|
+| `PLAN_VALIDATED` | Inline validation | Validation now inline in AgentBridge |
+| `PLAN_INVALID` | Inline validation | Validation now inline in AgentBridge |
+| `SEQUENCE_READY` | Optimized ordering in ACTION | Tool ordering done in ACTION phase |
+
 ---
 
 ## Context Tracking
@@ -427,9 +484,15 @@ interface StateContext {
   
   // Success/failure counters
   consecutiveEdits: number;
-  consecutivePlans: number;
+  consecutivePlanning: number;  // Replaces consecutivePlans
   buildFailures: number;
   failedEditAttempts: number;
+  
+  // Belief revision / force-action state
+  forceActionMode: boolean;
+  inBeliefRevision: boolean;
+  consecutiveTextOnly: number;
+  lastResponseText: string;
   
   // Build-fix cycle state
   pendingFixes: string[];
@@ -441,23 +504,20 @@ interface StateContext {
   lastSearchFiles: string[];
   inSearchLoop: boolean;
   
-  // Plan loop detection
-  inPlanLoop: boolean;
-  
   // Task metadata
   intentType: string;
   taskDescription: string;
   
-  // Validated tool calls
+  // Validated tool calls (legacy, used in legacy flow)
   validatedToolCalls: Array<{ toolName: string; args: Record<string, any>; toolCallId: string }>;
   
-  // Execution sequence
+  // Execution sequence (legacy, used in legacy flow)
   executionSequence: Array<{ toolName: string; args: Record<string, any>; toolCallId: string; dependencies?: string[] }>;
   
   // Tool call history for loop detection
   toolCallHistory: ToolCallRecord[];
   
-  // Constraints validation results
+  // Constraints validation results (legacy)
   constraintsValidation: {
     passed: boolean;
     violations: string[];
@@ -480,6 +540,13 @@ interface StateContext {
     averageToolDurationMs: number;
     totalIterations: number;
   };
+  
+  // Reasoning tracking
+  consecutiveReasoning: number;
+  
+  // Exploration tracking
+  consecutiveExplorations: number;
+  explorationCapNudged: boolean;
 }
 ```
 
@@ -487,7 +554,38 @@ interface StateContext {
 
 ## Usage Examples
 
-### Basic Usage
+### Basic Usage (New Flow)
+
+```typescript
+const stateMachine = new AgentStateMachine();
+
+// Start with user input
+stateMachine.dispatch(AgentEvent.USER_INPUT);
+stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, {
+  intentType: 'debug',
+  taskDescription: 'Fix compilation error in UserService.kt',
+});
+
+// LLM returns tool calls during REASONING
+stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+
+// Execute tools (ACTION state)
+stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+
+// Verify results (VERIFY state)
+stateMachine.dispatch(AgentEvent.BUILD_SUCCESS);
+
+// Belief revision (BELIEF_REVISION state) - LLM provides FINAL ANSWER
+stateMachine.dispatch(AgentEvent.TEXT_ONLY, {
+  lastResponseText: 'FINAL ANSWER: Fixed the compilation error',
+  forceActionMode: true,
+});
+
+// Complete
+console.log(`Final state: ${stateMachine.state}`); // COMPLETE
+```
+
+### Basic Usage (Legacy Flow - Deprecated)
 
 ```typescript
 const stateMachine = new AgentStateMachine();
@@ -502,12 +600,12 @@ stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, {
 // LLM returns tool calls
 stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
 
-// Validate constraints
+// Validate constraints (legacy)
 const validation = stateMachine.validateConstraints(toolCalls);
 if (validation.passed) {
   stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
   
-  // Optimize sequence
+  // Optimize sequence (legacy)
   const sequence = stateMachine.optimizeSequence(toolCalls);
   stateMachine.dispatch(AgentEvent.SEQUENCE_READY, {
     executionSequence: sequence,
@@ -541,7 +639,7 @@ if (isLoop) {
 }
 ```
 
-### Constraint Validation
+### Constraint Validation (Legacy)
 
 ```typescript
 const stateMachine = new AgentStateMachine();
@@ -561,6 +659,33 @@ if (!validation.passed) {
     constraintsValidation: validation,
   });
 }
+```
+
+### Belief Revision / Force Action Mode
+
+```typescript
+const stateMachine = new AgentStateMachine();
+
+// ... reach BELIEF_REVISION state via BUILD_SUCCESS
+stateMachine.dispatch(AgentEvent.USER_INPUT);
+stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'debug', taskDescription: 'test' });
+stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+stateMachine.dispatch(AgentEvent.BUILD_SUCCESS); // Now in BELIEF_REVISION
+
+// LLM provides text without FINAL ANSWER (force-action mode active)
+stateMachine.dispatch(AgentEvent.TEXT_ONLY, {
+  forceActionMode: true,
+  lastResponseText: 'Let me check the build output...',
+});
+// State: BELIEF_REVISION (self-loop, nudges for action)
+
+// LLM provides FINAL ANSWER
+stateMachine.dispatch(AgentEvent.TEXT_ONLY, {
+  forceActionMode: true,
+  lastResponseText: 'FINAL ANSWER: Build passed, task complete',
+});
+// State: COMPLETE
 ```
 
 ### Monitoring State Changes

@@ -690,11 +690,8 @@ suite('T50: BELIEF_REVISION text-only guard', () => {
     sm.dispatch(AgentEvent.USER_INPUT);
     sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'default' });
     sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED); // REASONING → ACTION
-    sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED); // ACTION → CONSTRAINTS
-    sm.dispatch(AgentEvent.PLAN_VALIDATED); // CONSTRAINTS → SEQUENCE
-    sm.dispatch(AgentEvent.SEQUENCE_READY); // SEQUENCE → EXECUTE
-    assert.strictEqual(sm.state, AgentState.EXECUTE);
-    sm.dispatch(AgentEvent.OBSERVATION_ANALYZED); // EXECUTE → BELIEF_REVISION
+    sm.dispatch(AgentEvent.TOOLS_EXECUTED); // ACTION → VERIFY
+    sm.dispatch(AgentEvent.BUILD_SUCCESS); // VERIFY → BELIEF_REVISION
     assert.strictEqual(sm.state, AgentState.BELIEF_REVISION);
   };
 

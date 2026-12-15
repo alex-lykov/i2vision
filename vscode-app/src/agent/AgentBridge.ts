@@ -1163,7 +1163,8 @@ export class AgentBridge {
         return undefined; // WORKAROUND: was 'read_only'
       // VERIFY: all tools — model may need to fix issues found during validation.
       // The state machine transitions VERIFY→ACTION on TOOL_CALLS_RECEIVED.
-      // ACTION, CONSTRAINTS, SEQUENCE, EXECUTE, BELIEF_REVISION: all tools
+      // ACTION, BELIEF_REVISION: all tools
+      // LEGACY: CONSTRAINTS, SEQUENCE, EXECUTE, PLAN: all tools (backward compatibility)
       // INTENT, IDLE, COMPLETE, FAILED, PAUSED: all tools (transitional)
       default:
         return undefined;
@@ -2918,7 +2919,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // Reset empty-response counter on any valid (non-empty) response
       this._consecutiveEmptyResponses = 0;
 
-      // STATE: PLAN → CONSTRAINTS/COMPLETE
+      // STATE: REASONING/PLANNING → ACTION/COMPLETE (or legacy PLAN → CONSTRAINTS/COMPLETE)
       // Classify LLM response and transition state machine
       const hasToolCalls = streamingToolCalls.length > 0;
       
@@ -4389,10 +4390,10 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         this.log('Force action mode nudge added - explicit tool restrictions');
       }
 
-      // STATE: VERIFY vs PLAN - Transition based on tool execution outcome.
+      // STATE: VERIFY vs PLANNING - Transition based on tool execution outcome.
       // Any tool failure (error, or read_file on a missing path) routes
-      // EXECUTE → PLAN so the model replans from the feedback it just got.
-      // Only a clean batch proceeds EXECUTE → VERIFY. (`@anchor:tool-fail-replan`)
+      // ACTION → PLANNING so the model replans from the feedback it just got.
+      // Only a clean batch proceeds ACTION → VERIFY. (`@anchor:tool-fail-replan`)
       if (hadToolFailure) {
         const preFailState = this.stateMachine.state;
         this.stateMachine.dispatch(AgentEvent.TOOL_FAILED);

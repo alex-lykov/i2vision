@@ -8,12 +8,12 @@
 /**
  * AgentStateMachine - Robust state machine for LLM task lifecycle
  * 
- * Comprehensive Flow: Intent → Plan → Constraints → Sequence → Output
+ * Active Flow: IDLE → INTENT → REASONING → PLANNING → ACTION → VERIFY → BELIEF_REVISION → COMPLETE
+ *                                       ^                         |
+ *                                       +------ adjust ----------+
  * 
- * States:
- *   IDLE → INTENT → PLAN → CONSTRAINTS → SEQUENCE → EXECUTE → BELIEF_REVISION → VERIFY → COMPLETE
- *                    ↓          ↓            ↓          ↓         ↓                ↓
- *                  REFINE    VALIDATE     ADJUST     RETRY    FAILED         CONTRADICTIONS
+ * Legacy Flow (deprecated, backward compatibility):
+ *   IDLE → INTENT → PLAN → CONSTRAINTS → SEQUENCE → EXECUTE → VERIFY → COMPLETE/FAILED
  * 
  * Each state has:
  *   - Entry conditions (guards)
@@ -545,7 +545,33 @@ function optimizeSequence(toolCalls: Array<{ toolName: string; args: Record<stri
 /**
  * State machine definition
  * 
- * Comprehensive flow:
+ * Active Flow:
+ *   IDLE ──USER_INPUT──→ INTENT
+ *   INTENT ──INTENT_CLASSIFIED──→ REASONING (or EXPLORING)
+ *   REASONING ──TOOL_CALLS_RECEIVED──→ ACTION
+ *   REASONING ──TEXT_ONLY──→ COMPLETE (natural answer)
+ *   REASONING ──PLAN_ONLY──→ PLANNING
+ *   REASONING ──REASONING──→ REASONING (self-loop, max 2 turns)
+ *   PLANNING ──TOOL_CALLS_RECEIVED──→ ACTION
+ *   PLANNING ──PLAN_ONLY──→ PLANNING (stuck loop → FAILED after 3)
+ *   ACTION ──TOOLS_EXECUTED──→ VERIFY
+ *   ACTION ──TOOL_FAILED──→ PLANNING (replan)
+ *   VERIFY ──BUILD_SUCCESS──→ BELIEF_REVISION
+ *   VERIFY ──BUILD_FAILURE──→ PLANNING (with errors, buildFailures++)
+ *   VERIFY ──SERVER_STARTED──→ BELIEF_REVISION
+ *   VERIFY ──SERVER_FAILURE──→ PLANNING
+ *   VERIFY ──EDIT_SUCCESS──→ PLANNING (consecutiveEdits++)
+ *   VERIFY ──EDIT_FAILURE──→ PLANNING (failedEditAttempts++)
+ *   BELIEF_REVISION ──TEXT_ONLY (FINAL ANSWER)──→ COMPLETE
+ *   BELIEF_REVISION ──TEXT_ONLY (no marker, forceActionMode)──→ BELIEF_REVISION (self-loop)
+ *   BELIEF_REVISION ──TEXT_ONLY (no marker, !forceActionMode)──→ COMPLETE
+ *   BELIEF_REVISION ──TOOL_CALLS_RECEIVED──→ ACTION
+ *   Any ──LOOP_DETECTED──→ FAILED
+ *   Any ──MAX_ITERATIONS──→ FAILED
+ *   Any ──MAX_FAILURES──→ FAILED (buildFailures >= 3)
+ *   Any ──CANCELLED──→ FAILED
+ * 
+ * Legacy Flow (deprecated, backward compatibility):
  *   IDLE ──USER_INPUT──→ INTENT
  *   INTENT ──INTENT_CLASSIFIED──→ PLAN
  *   PLAN ──TOOL_CALLS──→ CONSTRAINTS
@@ -561,9 +587,6 @@ function optimizeSequence(toolCalls: Array<{ toolName: string; args: Record<stri
  *   VERIFY ──SERVER_STARTED──→ COMPLETE (server running)
  *   VERIFY ──EDIT_SUCCESS──→ PLAN (continue editing)
  *   VERIFY ──EDIT_FAILURE──→ PLAN (retry with correct text)
- *   Any ──LOOP_DETECTED──→ FAILED
- *   Any ──MAX_ITERATIONS──→ FAILED
- *   Any ──CANCELLED──→ FAILED
  */
 export const TRANSITIONS: StateTransition[] = [
   // IDLE → INTENT
@@ -2078,17 +2101,39 @@ export class AgentStateMachine {
   /** Get state diagram as text */
   getStateDiagram(): string {
     return `
-Agent State Machine Flow:
+Agent State Machine Flow (Active):
 
+IDLE ──USER_INPUT──→ INTENT ──INTENT_CLASSIFIED──→ REASONING
+                                                         │
+                                                         ├──TOOL_CALLS_RECEIVED──→ ACTION ──TOOLS_EXECUTED──→ VERIFY
+                                                         │                           │                      │
+                                                         │                           │                      ├──BUILD_SUCCESS──→ BELIEF_REVISION
+                                                         │                           │                      ├──BUILD_FAILURE──→ PLANNING
+                                                         │                           │                      ├──SERVER_STARTED──→ BELIEF_REVISION
+                                                         │                           │                      ├──SERVER_FAILURE──→ PLANNING
+                                                         │                           │                      ├──EDIT_SUCCESS──→ PLANNING
+                                                         │                           │                      └──EDIT_FAILURE──→ PLANNING
+                                                         ├──PLAN_ONLY──→ PLANNING ──→ ACTION
+                                                         │                      (stuck → FAILED)
+                                                         ├──TEXT_ONLY──→ COMPLETE (natural answer)
+                                                         └──REASONING──→ REASONING (self-loop, max 2)
+
+BELIEF_REVISION ──TEXT_ONLY (FINAL ANSWER)──→ COMPLETE
+               │
+               ├──TEXT_ONLY (no marker, forceAction)──→ BELIEF_REVISION (self-loop)
+               ├──TEXT_ONLY (no marker, !forceAction)──→ COMPLETE
+               └──TOOL_CALLS_RECEIVED──→ ACTION
+
+Legacy Flow (deprecated):
 IDLE ──USER_INPUT──→ INTENT ──INTENT_CLASSIFIED──→ PLAN
-                                              │
-                                              ├──TOOL_CALLS──→ CONSTRAINTS ──VALIDATED──→ SEQUENCE ──READY──→ EXECUTE ──TOOLS_EXECUTED──→ VERIFY
-                                              │                                            │                                              │
-                                              ├──TEXT_ONLY──→ COMPLETE                     ├──INVALID──→ PLAN                               ├──BUILD_SUCCESS──→ COMPLETE
-                                              │                                                                                             ├──BUILD_FAILURE──→ PLAN
-                                              └──PLAN_ONLY──→ PLAN                                                                                          ├──SERVER_FAILURE──→ PLAN
-                                                                                                                                                            ├──EDIT_SUCCESS──→ PLAN
-                                                                                                                                                            └──EDIT_FAILURE──→ PLAN
+                                               │
+                                               ├──TOOL_CALLS──→ CONSTRAINTS ──VALIDATED──→ SEQUENCE ──READY──→ EXECUTE ──TOOLS_EXECUTED──→ VERIFY
+                                               │                                            │                                              │
+                                               ├──TEXT_ONLY──→ COMPLETE                     ├──INVALID──→ PLAN                               ├──BUILD_SUCCESS──→ COMPLETE
+                                               │                                                                                             ├──BUILD_FAILURE──→ PLAN
+                                               └──PLAN_ONLY──→ PLAN                                                                                          ├──SERVER_FAILURE──→ PLAN
+                                                                                                                                                             ├──EDIT_SUCCESS──→ PLAN
+                                                                                                                                                             └──EDIT_FAILURE──→ PLAN
     `;
   }
 }

@@ -600,7 +600,8 @@
           <span id="experimentalToolsList" style="display:inline-flex; flex-wrap:wrap; gap:4px;"></span>
         </div>
       </div>
-      <div class="context-meter-row" id="contextMeterRow">
+      <textarea class="input-box" id="userInput" placeholder="Ask me anything about your code..." rows="3"></textarea>
+      <div class="context-meter-row" id="contextMeterRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <div class="token-meter" id="tokenMeter">
           <div class="token-circle" id="tokenCircle" title="Token usage">
             <div class="token-circle-inner" id="tokenCircleInner"></div>
@@ -613,16 +614,14 @@
           <span class="meter-status" id="meterStatus"></span>
           <span class="meter-warn" id="meterWarn"></span>
         </div>
-      </div>
-      <textarea class="input-box" id="userInput" placeholder="Ask me anything about your code..." rows="3"></textarea>
-      <div class="button-row">
-        <button class="btn-action send" id="actionBtn">
-          <span class="codicon codicon-play" id="actionIcon"></span>
-          <span id="actionText">Send</span>
-        </button>
-        <button class="btn-secondary" id="clearBtn">
-          <span class="codicon codicon-clear-all"></span>Clear
-        </button>
+        <div class="button-row" style="margin-top:0;justify-content:flex-end;">
+          <button class="btn-action send" id="actionBtn" title="Send" aria-label="Send">
+            <span class="codicon codicon-play" id="actionIcon"></span>
+          </button>
+          <button class="btn-secondary" id="clearBtn" title="Clear" aria-label="Clear">
+            <span class="codicon codicon-clear-all"></span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -2925,14 +2924,14 @@ function toggleHistorySidebar() {
         actionBtn.classList.remove('send');
         actionBtn.classList.add('stop');
         actionIcon.className = 'codicon codicon-debug-stop';
-        actionText.textContent = 'Stop';
+        if (actionText) actionText.textContent = 'Stop';
         userInput.disabled = true;
         userInput.style.opacity = '0.5';
       } else {
         actionBtn.classList.remove('stop');
         actionBtn.classList.add('send');
         actionIcon.className = 'codicon codicon-play';
-        actionText.textContent = 'Send';
+        if (actionText) actionText.textContent = 'Send';
         userInput.disabled = false;
         userInput.style.opacity = '1';
       }

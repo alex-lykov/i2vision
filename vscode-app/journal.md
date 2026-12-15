@@ -17,6 +17,12 @@ Format:
 
 <!-- new entries below this line, newest first -->
 
+## 2026-12-14 — T50: Guard BELIEF_REVISION text-only completion (nudge instead of silent COMPLETE)
+- Outcome: A markerless text-only reply in BELIEF_REVISION while force-action is active no longer ends the turn as COMPLETE. The transition now requires a `FINAL ANSWER` marker (or inactive force-action, preserving normal summarization); otherwise a new self-loop holds BELIEF_REVISION, increments `consecutiveTextOnly`, and the bridge's existing default text-only nudge fires — repeats escalate through the global hard-stop at 4.
+- Key decision: Marker, not length, gates completion (the triggering off-task prose was 630 chars). Bounded side-effect accepted: acted-then-summarized without marker under force-action costs one corrective nudge turn. No bridge change needed — the fallthrough to the line-3530 nudge already existed; the state machine was short-circuiting it.
+- Commit: pending (implementation left uncommitted for owner review)
+- Task: tasks/done/T50-belief-revision-textonly-guard.md
+
 ## 2026-12-14 — T49: Add Kilo Gateway as a keyless-capable free provider (Auto Free route)
 - Outcome: The extension gains a 10th provider — the Kilo Gateway itself. Unlike direct OpenRouter (T47), which 401s keyless chat calls, the gateway accepts keyless calls for free models (auth docs: `Authorization` required "unless free model"; verified live 2026-12-14 — keyless `kilo-auto/free` is served by `meta/muse-ember-1.1:free` at cost 0). Selecting `kilo` + `kilo-auto/free` reproduces the Kilo Auto Free experience with no key at all; a Kilo API key (settings or `KILO_API_KEY`) is sent only when configured, for paid models.
 - Key decision: Same data-driven wiring as T47/T48 (`bearer-optional` in `resources/providers/kilo.yaml`, registry-resolved in both transports) — the only difference between the two providers is the endpoint and the gateway's keyless policy. The T48 401 hint was generalized (dropped the hardcoded openrouter.ai URL) so it stays correct for both.

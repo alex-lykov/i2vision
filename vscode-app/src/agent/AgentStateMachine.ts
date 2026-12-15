@@ -1042,11 +1042,29 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
 
-  // BELIEF_REVISION → COMPLETE (model provided final answer after belief revision)
+  // BELIEF_REVISION → BELIEF_REVISION (text-only mid-task while force-action
+  // is active and the reply carries no FINAL ANSWER marker — hold the state
+  // so the bridge's default text-only nudge fires instead of silently
+  // completing on off-task prose; repeats escalate via the bridge's global
+  // text-only hard-stop. Length alone is NOT a completion signal here.
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.BELIEF_REVISION,
+    event: AgentEvent.TEXT_ONLY,
+    guard: (ctx) => ctx.forceActionMode && !/\bFINAL\s+ANSWER\b/i.test(ctx.lastResponseText || ''),
+    description: 'Text-only without final answer while force-action active, holding belief revision for corrective nudge',
+    action: (ctx) => ({
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // BELIEF_REVISION → COMPLETE (model provided final answer after belief revision,
+  // or force-action is not active — normal summarization unchanged)
   {
     from: AgentState.BELIEF_REVISION,
     to: AgentState.COMPLETE,
     event: AgentEvent.TEXT_ONLY,
+    guard: (ctx) => !ctx.forceActionMode || /\bFINAL\s+ANSWER\b/i.test(ctx.lastResponseText || ''),
     description: 'Final answer after belief revision',
     action: (ctx) => ({
       inBeliefRevision: false,

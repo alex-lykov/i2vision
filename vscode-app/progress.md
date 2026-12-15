@@ -24,6 +24,7 @@ close (see `tasks/README.md#definition-of-done`).
 
 | ID | Title | Closed | Task file |
 |----|-------|--------|-----------|
+| T50 | Guard BELIEF_REVISION text-only completion (nudge instead of silent COMPLETE) | 2026-12-14 | tasks/done/T50-belief-revision-textonly-guard.md |
 | T49 | Add Kilo Gateway as a keyless-capable free provider (Auto Free route) | 2026-12-14 | tasks/done/T49-add-kilo-gateway-provider.md |
 | T48 | OpenRouter: make the API key optional (keyless free models) | 2026-12-14 | tasks/done/T48-openrouter-keyless-auth.md |
 | T47 | Add OpenRouter as a first-class OpenAI-compatible provider (Kilo free-tier gateway) | 2026-12-14 | tasks/done/T47-add-openrouter-provider.md |

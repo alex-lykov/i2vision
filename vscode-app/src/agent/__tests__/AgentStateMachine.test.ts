@@ -682,6 +682,53 @@ suite('T40: Exploration cap', () => {
   });
 });
 
+// BELIEF_REVISION text-only must not silently COMPLETE a mid-task turn while
+// force-action is active and no FINAL ANSWER marker is present (T50): the
+// self-loop holds the state so the bridge's default text-only nudge fires.
+suite('T50: BELIEF_REVISION text-only guard', () => {
+  const reachBeliefRevision = (sm: AgentStateMachine) => {
+    sm.dispatch(AgentEvent.USER_INPUT);
+    sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'default' });
+    sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED); // REASONING → ACTION
+    sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED); // ACTION → CONSTRAINTS
+    sm.dispatch(AgentEvent.PLAN_VALIDATED); // CONSTRAINTS → SEQUENCE
+    sm.dispatch(AgentEvent.SEQUENCE_READY); // SEQUENCE → EXECUTE
+    assert.strictEqual(sm.state, AgentState.EXECUTE);
+    sm.dispatch(AgentEvent.OBSERVATION_ANALYZED); // EXECUTE → BELIEF_REVISION
+    assert.strictEqual(sm.state, AgentState.BELIEF_REVISION);
+  };
+
+  test('forceActionMode off: markerless text-only still completes (unchanged)', () => {
+    const sm = new AgentStateMachine();
+    reachBeliefRevision(sm);
+    sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Summary of the work done.' });
+    assert.strictEqual(sm.state, AgentState.COMPLETE);
+  });
+
+  test('forceActionMode on + no marker: holds BELIEF_REVISION and counts the streak', () => {
+    const sm = new AgentStateMachine();
+    reachBeliefRevision(sm);
+    const longProse = 'I am a friendly AI assistant. ' + 'Analysis without acting. '.repeat(30);
+    sm.dispatch(AgentEvent.TEXT_ONLY, { forceActionMode: true, lastResponseText: longProse });
+    assert.strictEqual(sm.state, AgentState.BELIEF_REVISION);
+    assert.strictEqual(sm.context.consecutiveTextOnly, 1);
+    assert.strictEqual(sm.context.inBeliefRevision, true);
+    // A second markerless reply keeps holding (bridge nudges in between;
+    // the global hard-stop at MAX_CONSECUTIVE_TEXT_ONLY bounds the loop).
+    sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: longProse });
+    assert.strictEqual(sm.state, AgentState.BELIEF_REVISION);
+    assert.strictEqual(sm.context.consecutiveTextOnly, 2);
+  });
+
+  test('forceActionMode on + FINAL ANSWER marker: completes', () => {
+    const sm = new AgentStateMachine();
+    reachBeliefRevision(sm);
+    sm.dispatch(AgentEvent.TEXT_ONLY, { forceActionMode: true, lastResponseText: 'FINAL ANSWER: task done' });
+    assert.strictEqual(sm.state, AgentState.COMPLETE);
+    assert.strictEqual(sm.context.inBeliefRevision, false);
+  });
+});
+
 suite('StateMachineObserver', () => {
   // Tests for the observer would go here
   // This is a placeholder for future implementation

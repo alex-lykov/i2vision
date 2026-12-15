@@ -575,6 +575,10 @@ export const TRANSITIONS: StateTransition[] = [
     action: (ctx) => ({ 
       iteration: ctx.iteration + 1,
       metrics: { ...ctx.metrics, totalIterations: ctx.metrics.totalIterations + 1 },
+      lastResponseText: '',
+      forceActionMode: false,
+      inBeliefRevision: false,
+      consecutiveTextOnly: 0,
     }),
   },
   

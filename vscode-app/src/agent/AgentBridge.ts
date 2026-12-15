@@ -1533,6 +1533,18 @@ export class AgentBridge {
       this.llmAdapter.resetPromptInjectionFlags();
     }
 
+    // NEW TASK FRAMING: On resumed conversations, inject a lightweight system
+    // message to signal that this is a fresh user turn, not a continuation of
+    // the previous task. This prevents the LLM from anchoring on prior
+    // FINAL ANSWER markers in the history.
+    if (!isFreshConversation && history && history.length > 0) {
+      messages.unshift({
+        role: 'system',
+        content: 'NEW TASK: User has provided fresh input. Treat this as a new request. Do not reference or continue previous task completions.'
+      });
+      this.log('Injected NEW TASK framing for resumed conversation');
+    }
+
     // Store original user input for potential misbehavior rebuild.
     // `_sessionTask` keeps the first substantive instruction of the turn: a
     // follow-up ping ("go on") must not become the rebuilt "original task".

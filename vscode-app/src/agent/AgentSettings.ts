@@ -58,6 +58,8 @@ export interface AgentSettings {
     // NEW: configurable timeouts for long-running command output capture
     serverStartupTimeoutMs: number; // Timeout for server startup output capture (e.g., gradle :app:server:run)
     buildOutputCaptureTimeoutMs: number; // Timeout for build output capture (e.g., gradle build)
+    debounceMs: number; // Debounce for file watcher auto-restart
+    maxManagedTerminals: number; // Maximum number of agent-managed terminals
   };
   
   // ===== BUILD SETTINGS =====
@@ -261,7 +263,9 @@ export const DEFAULT_SETTINGS: AgentSettings = {
     maxTerminalHistory: 1000,
     mode: 'hybrid', // Default: use both managed and VS Code terminals
     serverStartupTimeoutMs: 60000, // Server startup can take 30-60s for Gradle
-    buildOutputCaptureTimeoutMs: 30000 // Build output capture: 30s
+    buildOutputCaptureTimeoutMs: 30000, // Build output capture: 30s
+    debounceMs: 1000, // File watcher debounce: 1s
+    maxManagedTerminals: 5 // Max managed terminals
   },
   
   build: {

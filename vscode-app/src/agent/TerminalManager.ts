@@ -46,14 +46,10 @@ interface ManagedTerminal {
 export class TerminalManager {
     private terminals: Map<string, ManagedTerminal> = new Map();
     private outputChannel?: vscode.OutputChannel;
-    private debounceMs: number = 1000; // Default 1 second debounce for Gradle projects
     private settings?: AgentSettings['terminal'];
 
     constructor(outputChannel?: vscode.OutputChannel, debounceMs?: number, terminalSettings?: AgentSettings['terminal']) {
         this.outputChannel = outputChannel;
-        if (debounceMs) {
-            this.debounceMs = debounceMs;
-        }
         this.settings = terminalSettings;
     }
 
@@ -62,6 +58,14 @@ export class TerminalManager {
      */
     setTerminalSettings(settings: AgentSettings['terminal']): void {
         this.settings = settings;
+    }
+
+    private getDebounceMs(): number {
+        return this.settings?.debounceMs ?? 1000;
+    }
+
+    private getMaxManagedTerminals(): number {
+        return this.settings?.maxManagedTerminals ?? 5;
     }
 
     /**
@@ -107,7 +111,7 @@ export class TerminalManager {
         
         // Create new terminal
         // Prevent terminal sprawl: if we already have too many managed terminals, kill the oldest
-        const MAX_MANAGED_TERMINALS = 5;
+        const MAX_MANAGED_TERMINALS = this.getMaxManagedTerminals();
         if (this.terminals.size >= MAX_MANAGED_TERMINALS) {
             const oldest = [...this.terminals.entries()]
                 .sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0))[0];
@@ -390,7 +394,7 @@ export class TerminalManager {
             managed.restartTimeout = setTimeout(() => {
                 this.log(`Debounced restart triggered for "${managed.name}"`);
                 this.restartTerminal(managed.name);
-            }, this.debounceMs);
+            }, this.getDebounceMs());
         });
         
         // Also watch for file creation (new source files)
@@ -403,7 +407,7 @@ export class TerminalManager {
             
             managed.restartTimeout = setTimeout(() => {
                 this.restartTerminal(managed.name);
-            }, this.debounceMs);
+            }, this.getDebounceMs());
         });
         
         managed.watcher = watcher;

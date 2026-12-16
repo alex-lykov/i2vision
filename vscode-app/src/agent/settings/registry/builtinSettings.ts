@@ -348,6 +348,28 @@ export const BUILTIN_SETTING_DESCRIPTORS: SettingDescriptor[] = [
     max: 120000,
     ui: { order: 7 }
   },
+  {
+    key: 'terminal.debounceMs',
+    section: 'Agent/Terminal',
+    label: 'File Watcher Debounce',
+    description: 'Debounce time for file watcher auto-restart (ms)',
+    type: 'number',
+    defaultValue: 1000,
+    min: 100,
+    max: 10000,
+    ui: { order: 8 }
+  },
+  {
+    key: 'terminal.maxManagedTerminals',
+    section: 'Agent/Terminal',
+    label: 'Max Managed Terminals',
+    description: 'Maximum number of agent-managed terminals',
+    type: 'number',
+    defaultValue: 5,
+    min: 1,
+    max: 20,
+    ui: { order: 9 }
+  },
 
   // ===== BUILD =====
   {

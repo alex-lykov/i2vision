@@ -598,7 +598,7 @@ export class AgentBridge {
     // CostCapPolicy self-disables for free providers; TokenBudgetPolicy reads maxContextLength.
     this.stateMachine.attachBudgetPolicies(getProviderProfile(provider), 5);
 
-    this.terminalManager = new TerminalManager(outputChannel, settings.terminal.autoCloseDelayMs, settings.terminal);
+    this.terminalManager = new TerminalManager(outputChannel, settings.terminal.debounceMs, settings.terminal);
     this.diag.setTerminalManager(this.terminalManager);
     
     // Load custom long-running patterns from config before creating CommandExecutor

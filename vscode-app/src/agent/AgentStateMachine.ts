@@ -307,6 +307,9 @@ export interface StateContext {
   /** Iteration of the last successful mutation (for loop detection) */
   lastSuccessfulMutationIteration: number;
   
+  /** Last run_terminal command (for loop detection on repeated builds) */
+  lastRunTerminalCommand: string | null;
+  
   /** Last response text (for completion checks) */
   lastResponseText: string;
   
@@ -387,6 +390,7 @@ export function   createInitialContext(): StateContext {
     intentType: 'default',
     explorationTurns: 0,
     lastSuccessfulMutationIteration: 0,
+    lastRunTerminalCommand: null,
     lastResponseText: '',
     taskDescription: '',
     forceActionMode: false,
@@ -2031,9 +2035,6 @@ export class AgentStateMachine {
       'get_build_status',
       'check_server',
       'get_server_status',
-      // run_terminal: running different commands in sequence is a normal workflow
-      // (e.g. cat file1, then cat file2). Flagging as loops causes false positives.
-      'run_terminal',
       // Git tools: calling git_diff/git_status repeatedly to check workspace
       // state after edits is a normal workflow, not a loop.
       'git_diff',
@@ -2045,6 +2046,22 @@ export class AgentStateMachine {
     const normalizedToolName = toolName.toLowerCase().replace(/[_-]/g, '');
     if (pollingTools.some(t => t.toLowerCase().replace(/[_-]/g, '') === normalizedToolName)) {
       return false; // Don't flag polling as loops
+    }
+
+    // SPECIAL HANDLING for run_terminal:
+    // Instead of excluding entirely, detect when the SAME command is repeated.
+    // Different commands in sequence (e.g. cat file1, then cat file2) are normal workflow.
+    if (normalizedToolName === 'runterminal') {
+      const command = args?.command;
+      if (!command) {
+        return false; // No command to check
+      }
+      // If this is a different command, update tracking and allow
+      if (this._context.lastRunTerminalCommand !== command) {
+        this._context.lastRunTerminalCommand = command;
+        return false;
+      }
+      // Same command repeated - fall through to standard loop detection
     }
 
     const argsSignature = JSON.stringify(args);

@@ -468,12 +468,12 @@ function generateTerminalName(command: string): string {
     return `i2-Vision: ${match[1].replace(/:/g, '-')}`;
   }
   
-  // For build commands, include a timestamp to prevent name collisions.
-  // Each run_terminal call should start a fresh build, not kill the previous
-  // one that hasn't finished yet.
+  // For build commands, use a STABLE name based on the command itself
+  // (not timestamp) so repeated builds reuse the same terminal.
+  // This prevents terminal churn and enables loop detection.
   if (isBuildCommand(command)) {
     const simple = command.split(/\s+/)[0];
-    return `i2-Vision: ${simple.substring(0, 10)}-build-${Date.now().toString(36)}`;
+    return `i2-Vision: ${simple.substring(0, 10)}-build`;
   }
   
   const simple = command.split(/\s+/)[0];

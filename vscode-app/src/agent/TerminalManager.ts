@@ -107,7 +107,7 @@ export class TerminalManager {
         
         // Create new terminal
         // Prevent terminal sprawl: if we already have too many managed terminals, kill the oldest
-        const MAX_MANAGED_TERMINALS = 3;
+        const MAX_MANAGED_TERMINALS = 5;
         if (this.terminals.size >= MAX_MANAGED_TERMINALS) {
             const oldest = [...this.terminals.entries()]
                 .sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0))[0];

@@ -980,6 +980,15 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
+  // CONSTRAINTS → PAUSED (requires confirmation - guarded, must come before PLAN)
+  { 
+    from: AgentState.CONSTRAINTS, 
+    to: AgentState.PAUSED, 
+    event: AgentEvent.PLAN_INVALID,
+    guard: (ctx) => ctx.constraintsValidation.safetyFlags?.requiresConfirmation ?? false,
+    description: 'Action requires user confirmation',
+  },
+  
   // CONSTRAINTS → PLAN (plan failed validation)
   { 
     from: AgentState.CONSTRAINTS, 
@@ -1354,15 +1363,6 @@ export const TRANSITIONS: StateTransition[] = [
     to: AgentState.COMPLETE,
     event: AgentEvent.TEXT_ONLY,
     description: 'Final answer from plan state',
-  },
-  
-  // Any → PAUSED (requires confirmation)
-  { 
-    from: AgentState.CONSTRAINTS, 
-    to: AgentState.PAUSED, 
-    event: AgentEvent.PLAN_INVALID,
-    guard: (ctx) => ctx.constraintsValidation.safetyFlags?.requiresConfirmation ?? false,
-    description: 'Action requires user confirmation',
   },
   
   // PAUSED → EXECUTE (user confirmed)

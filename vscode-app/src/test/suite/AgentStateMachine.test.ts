@@ -18,6 +18,25 @@ import {
   AgentState,
   AgentEvent,
 } from '../../agent/AgentStateMachine';
+import { TRANSITIONS } from '../../agent/AgentStateMachine';
+import { validateTransitions } from '../../agent/AgentStateMachine.validation';
+
+/** Every non-terminal state the bridge can be in. */
+const NON_TERMINAL_STATES: AgentState[] = [
+  AgentState.IDLE,
+  AgentState.INTENT,
+  AgentState.EXPLORING,
+  AgentState.REASONING,
+  AgentState.PLANNING,
+  AgentState.ACTION,
+  AgentState.PLAN,
+  AgentState.CONSTRAINTS,
+  AgentState.SEQUENCE,
+  AgentState.EXECUTE,
+  AgentState.VERIFY,
+  AgentState.BELIEF_REVISION,
+  AgentState.PAUSED,
+];
 
 suite('AgentStateMachine', () => {
   let stateMachine: AgentStateMachine;
@@ -175,20 +194,24 @@ suite('AgentStateMachine', () => {
   });
 
   suite('State Transitions - Happy Path', () => {
-    test('should transition through complete workflow', () => {
+    test('should transition through complete active flow', () => {
       // IDLE → INTENT
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       assert.strictEqual(stateMachine.state, AgentState.INTENT);
 
-      // INTENT → PLAN
+      // INTENT → REASONING (default intent, not explore)
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      assert.strictEqual(stateMachine.state, AgentState.PLAN);
+      assert.strictEqual(stateMachine.state, AgentState.REASONING);
 
-      // PLAN → CONSTRAINTS
+      // REASONING → ACTION (tool calls received)
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
+
+      // ACTION → CONSTRAINTS (tool calls received again, validate constraints)
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       assert.strictEqual(stateMachine.state, AgentState.CONSTRAINTS);
 
-      // CONSTRAINTS → SEQUENCE
+      // CONSTRAINTS → SEQUENCE (plan validated)
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       assert.strictEqual(stateMachine.state, AgentState.SEQUENCE);
 
@@ -196,34 +219,50 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(stateMachine.state, AgentState.EXECUTE);
 
-      // EXECUTE → VERIFY
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
-      assert.strictEqual(stateMachine.state, AgentState.VERIFY);
+      // EXECUTE → BELIEF_REVISION (observations analyzed)
+      stateMachine.dispatch(AgentEvent.OBSERVATION_ANALYZED);
+      assert.strictEqual(stateMachine.state, AgentState.BELIEF_REVISION);
 
-      // VERIFY → COMPLETE
-      stateMachine.dispatch(AgentEvent.BUILD_SUCCESS);
+      // BELIEF_REVISION → COMPLETE (final answer)
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER: Task complete.' });
       assert.strictEqual(stateMachine.state, AgentState.COMPLETE);
     });
 
-    test('should complete naturally without tools', () => {
+    test('should transition INTENT → EXPLORING for explore intent', () => {
+      stateMachine.dispatch(AgentEvent.USER_INPUT);
+      stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'explore' });
+      assert.strictEqual(stateMachine.state, AgentState.EXPLORING);
+    });
+
+    test('should stay in REASONING on text-only (not complete immediately)', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.TEXT_ONLY);
-      assert.strictEqual(stateMachine.state, AgentState.COMPLETE);
+      assert.strictEqual(stateMachine.state, AgentState.REASONING);
     });
   });
 
   suite('State Transitions - Error Handling', () => {
     test('should handle build failure and return to PLAN', () => {
-      // Setup: reach VERIFY state
+      // Setup: reach VERIFY state via active + legacy hybrid flow
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
-      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
-      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
 
-      // Build fails
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(stateMachine.state, AgentState.CONSTRAINTS);
+
+      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(stateMachine.state, AgentState.SEQUENCE);
+
+      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(stateMachine.state, AgentState.EXECUTE);
+
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(stateMachine.state, AgentState.VERIFY);
+
+      // Build fails → PLAN
       stateMachine.dispatch(AgentEvent.BUILD_FAILURE);
       assert.strictEqual(stateMachine.state, AgentState.PLAN);
       assert.strictEqual(stateMachine.context.buildFailures, 1);
@@ -235,50 +274,83 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
 
-      // Edit fails
+      // Edit fails → PLAN
       stateMachine.dispatch(AgentEvent.EDIT_FAILURE);
       assert.strictEqual(stateMachine.state, AgentState.PLAN);
       assert.strictEqual(stateMachine.context.failedEditAttempts, 1);
     });
 
-    test('should fail on loop detection', () => {
-      stateMachine.dispatch(AgentEvent.USER_INPUT);
-      stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
-      assert.strictEqual(stateMachine.state, AgentState.FAILED);
-    });
-
-    test('should fail on max iterations', () => {
-      stateMachine.dispatch(AgentEvent.USER_INPUT);
-      stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
-      assert.strictEqual(stateMachine.state, AgentState.FAILED);
-    });
-
-    test('should fail on max failures', () => {
-      // Setup: reach VERIFY state with build failures
+    test('should fail on loop detection from PLAN state', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
-      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
-      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
-      stateMachine.dispatch(AgentEvent.BUILD_FAILURE);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
-      stateMachine.dispatch(AgentEvent.BUILD_FAILURE);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
-      stateMachine.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(stateMachine.state, AgentState.CONSTRAINTS);
 
-      // Should be in PLAN state with 3 build failures
-      assert.strictEqual(stateMachine.context.buildFailures, 3);
+      // Loop detected from PLAN (not from ACTION/CONSTRAINTS)
+      // Need to get to PLAN state first
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.state, AgentState.PLAN);
 
-      // Next failure should trigger MAX_FAILURES
-      stateMachine.dispatch(AgentEvent.MAX_FAILURES);
-      assert.strictEqual(stateMachine.state, AgentState.FAILED);
+      sm.dispatch(AgentEvent.LOOP_DETECTED);
+      assert.strictEqual(sm.state, AgentState.FAILED);
+    });
+
+    test('should fail on max iterations from PLAN state', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+
+      sm.dispatch(AgentEvent.MAX_ITERATIONS);
+      assert.strictEqual(sm.state, AgentState.FAILED);
+    });
+
+    test('should fail on max failures', () => {
+      // Setup: reach PLAN state with build failures
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+
+      // 3 build failures
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+      assert.strictEqual(sm.context.buildFailures, 1);
+
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.context.buildFailures, 2);
+
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.context.buildFailures, 3);
+
+      // Next failure should trigger MAX_FAILURES → FAILED
+      sm.dispatch(AgentEvent.MAX_FAILURES);
+      assert.strictEqual(sm.state, AgentState.FAILED);
     });
   });
 
@@ -287,55 +359,61 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
 
-      // First plan-only
+      // First plan-only: REASONING → PLANNING
       stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      assert.strictEqual(stateMachine.context.consecutivePlans, 1);
+      assert.strictEqual(stateMachine.state, AgentState.PLANNING);
+      assert.strictEqual(stateMachine.context.consecutivePlanning, 1);
 
-      // Second plan-only
+      // Second plan-only: PLANNING → PLANNING (guard consecutivePlanning < 1 fails, so no transition)
+      // But consecutivePlans tracking happens in ACTION state self-loop, not PLANNING
+      // After PLANNING, PLAN_ONLY has no matching transition (guard fails), state stays PLANNING
       stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      assert.strictEqual(stateMachine.context.consecutivePlans, 2);
-      assert.strictEqual(stateMachine.context.inPlanLoop, true);
+      assert.strictEqual(stateMachine.state, AgentState.PLANNING);
     });
 
     test('should reset consecutive plans on tool calls', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      
-      assert.strictEqual(stateMachine.context.consecutivePlans, 2);
+      assert.strictEqual(stateMachine.state, AgentState.PLANNING);
 
-      // Now use tools
+      // Now use tools: PLANNING → ACTION
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
-      assert.strictEqual(stateMachine.context.consecutivePlans, 0);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
+      assert.strictEqual(stateMachine.context.consecutivePlanning, 0);
     });
 
-    test('should detect stuck plan loop', () => {
+    test('should detect stuck plan loop via inPlanLoop flag', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      
-      // Three plan-only responses
-      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
 
-      assert.strictEqual(stateMachine.isPlanLoopStuck(), true);
+      // PLAN_ONLY in ACTION counts as violation, sets inPlanLoop after 2
+      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+      stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+      assert.strictEqual(stateMachine.context.inPlanLoop, true);
     });
   });
 
   suite('Build-Fix Cycle', () => {
     test('should track consecutive successful edits', () => {
+      // Reach VERIFY via hybrid flow
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
-      stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
+      assert.strictEqual(stateMachine.state, AgentState.VERIFY);
 
+      // Edit success → PLAN
+      stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
+      assert.strictEqual(stateMachine.state, AgentState.PLAN);
       assert.strictEqual(stateMachine.context.consecutiveEdits, 1);
 
-      // Another successful edit
+      // Another successful edit in PLAN state
       stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
       assert.strictEqual(stateMachine.context.consecutiveEdits, 2);
     });
@@ -344,9 +422,11 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+
       stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
       stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
 
@@ -354,10 +434,11 @@ suite('AgentStateMachine', () => {
     });
 
     test('should detect stuck build-fix cycle', () => {
-      // Simulate 3 build failures
+      // Simulate 3 build failures from PLAN state without resetting (reset clears inBuildFixCycle)
       for (let i = 0; i < 3; i++) {
         stateMachine.dispatch(AgentEvent.USER_INPUT);
         stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
+        stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
         stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
         stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
         stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
@@ -373,6 +454,7 @@ suite('AgentStateMachine', () => {
     test('should detect repeated tool calls', () => {
       stateMachine.recordToolCall('search_files', { pattern: 'UserService' }, 'Found 5 files', undefined, 150);
       stateMachine.recordToolCall('search_files', { pattern: 'UserService' }, 'Found 5 files', undefined, 145);
+      stateMachine.recordToolCall('search_files', { pattern: 'UserService' }, 'Found 5 files', undefined, 140);
 
       const isLoop = stateMachine.detectLoop('search_files', { pattern: 'UserService' }, 3);
       assert.strictEqual(isLoop, true);
@@ -499,28 +581,73 @@ suite('AgentStateMachine', () => {
 
     test('should return read_only in COMPLETE state', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
-      stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      stateMachine.dispatch(AgentEvent.TEXT_ONLY);
-      
+      stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'debug' });
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
+      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(stateMachine.state, AgentState.VERIFY);
+
+      // TEXT_ONLY in VERIFY: first two go to VERIFY (self-loop), third goes to COMPLETE
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
+      assert.strictEqual(stateMachine.state, AgentState.COMPLETE);
+
       const filter = stateMachine.getToolFilter();
       assert.strictEqual(filter, 'read_only');
     });
 
-    test('should return read_only in FAILED state', () => {
+    test('should return all in COMPLETE state for explore/default intent', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      stateMachine.dispatch(AgentEvent.LOOP_DETECTED);
-      
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
+      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(stateMachine.state, AgentState.VERIFY);
+
+      // Reach COMPLETE via TEXT_ONLY limit
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
+      assert.strictEqual(stateMachine.state, AgentState.COMPLETE);
+
       const filter = stateMachine.getToolFilter();
+      assert.strictEqual(filter, 'all');
+    });
+
+    test('should return read_only in FAILED state', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'debug' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      sm.dispatch(AgentEvent.MAX_ITERATIONS);
+      assert.strictEqual(sm.state, AgentState.FAILED);
+
+      const filter = sm.getToolFilter();
       assert.strictEqual(filter, 'read_only');
     });
 
     test('should return fix_only when stuck in plan loop', () => {
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(stateMachine.state, AgentState.ACTION);
+
+      // PLAN_ONLY in ACTION counts as violation, sets inPlanLoop after 2
       stateMachine.dispatch(AgentEvent.PLAN_ONLY);
       stateMachine.dispatch(AgentEvent.PLAN_ONLY);
-      
+      assert.strictEqual(stateMachine.context.inPlanLoop, true);
+      assert.strictEqual(stateMachine.context.consecutivePlans, 2);
+
       const filter = stateMachine.getToolFilter();
       assert.strictEqual(filter, 'fix_only');
     });
@@ -536,8 +663,8 @@ suite('AgentStateMachine', () => {
       assert.strictEqual(history.length, 3);
       assert.strictEqual(history[0].from, AgentState.IDLE);
       assert.strictEqual(history[0].to, AgentState.INTENT);
-      assert.strictEqual(history[1].to, AgentState.PLAN);
-      assert.strictEqual(history[2].to, AgentState.CONSTRAINTS);
+      assert.strictEqual(history[1].to, AgentState.REASONING);
+      assert.strictEqual(history[2].to, AgentState.ACTION);
     });
 
     test('should provide last event', () => {
@@ -551,11 +678,11 @@ suite('AgentStateMachine', () => {
     });
 
     test('should count transitions to specific state', () => {
-      // Cycle through PLAN state multiple times
+      // Cycle through ACTION state multiple times
       for (let i = 0; i < 3; i++) {
         stateMachine.dispatch(AgentEvent.USER_INPUT);
         stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-        stateMachine.dispatch(AgentEvent.PLAN_ONLY);
+        stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
         stateMachine.reset();
       }
 
@@ -608,7 +735,14 @@ suite('AgentStateMachine', () => {
 
       stateMachine.dispatch(AgentEvent.USER_INPUT);
       stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED);
-      stateMachine.dispatch(AgentEvent.TEXT_ONLY);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
+      stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
+      stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
       
       assert.strictEqual(stateMachine.isTerminal(), true);
     });
@@ -634,6 +768,304 @@ suite('AgentStateMachine', () => {
 
       assert.strictEqual(stateMachine.context.iteration, 1); // Preserved
       assert.strictEqual(stateMachine.context.intentType, 'debug'); // Updated
+    });
+  });
+
+  suite('Phase 1: Table-Driven Transition Coverage', () => {
+    const BRIDGE_EVENTS: AgentEvent[] = [
+      AgentEvent.USER_INPUT,
+      AgentEvent.INTENT_CLASSIFIED,
+      AgentEvent.TOOL_CALLS_RECEIVED,
+      AgentEvent.TEXT_ONLY,
+      AgentEvent.REASONING,
+      AgentEvent.PLAN_ONLY,
+      AgentEvent.PLAN_VALIDATED,
+      AgentEvent.PLAN_INVALID,
+      AgentEvent.SEQUENCE_READY,
+      AgentEvent.TOOLS_EXECUTED,
+      AgentEvent.OBSERVATION_ANALYZED,
+      AgentEvent.CONTRADICTIONS_DETECTED,
+      AgentEvent.TOOL_FAILED,
+      AgentEvent.BUILD_SUCCESS,
+      AgentEvent.BUILD_FAILURE,
+      AgentEvent.EDIT_SUCCESS,
+      AgentEvent.EDIT_FAILURE,
+      AgentEvent.WRITE_SUCCESS,
+      AgentEvent.LOOP_DETECTED,
+      AgentEvent.MAX_ITERATIONS,
+      AgentEvent.CANCELLED,
+      AgentEvent.TIMEOUT,
+      AgentEvent.MAX_FAILURES,
+      AgentEvent.RETRY,
+      AgentEvent.USER_CONFIRMED,
+      AgentEvent.USER_REJECTED,
+      AgentEvent.SERVER_STARTED,
+      AgentEvent.SERVER_FAILURE,
+      AgentEvent.WRITE_FAILURE,
+    ];
+
+    test('every non-terminal state has at least one outgoing transition', () => {
+      const result = validateTransitions(true);
+      assert.strictEqual(result.warnings.length, 0,
+        `All non-terminal states should have outgoing transitions, got warnings: ${result.warnings.join(', ')}`);
+    });
+
+    test('every bridge event is valid enum value', () => {
+      for (const event of BRIDGE_EVENTS) {
+        assert.ok(Object.values(AgentEvent).includes(event),
+          `${event} should be a valid AgentEvent`);
+      }
+    });
+
+    test('strict transition validation passes (no missing edges for non-terminal states)', () => {
+      assert.doesNotThrow(() => {
+        validateTransitions(true);
+      }, 'Strict transition validation should pass - no missing edges');
+    });
+  });
+
+  suite('Phase 1: Scenario Tests', () => {
+    test('multi-tool read batch then final answer', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'default' });
+      assert.strictEqual(sm.state, AgentState.REASONING);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.OBSERVATION_ANALYZED);
+      assert.strictEqual(sm.state, AgentState.BELIEF_REVISION);
+
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER: Task complete.' });
+      assert.strictEqual(sm.state, AgentState.COMPLETE);
+    });
+
+    test('batch then more tools (COMPLETE → ACTION resumes)', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'default' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(sm.state, AgentState.VERIFY);
+
+      // Reach COMPLETE via TEXT_ONLY limit (MAX_VERIFY_TEXT_ONLY = 2)
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
+      assert.strictEqual(sm.state, AgentState.COMPLETE);
+
+      // Tool calls received while in COMPLETE → ACTION (unguarded edge from Phase 0)
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+    });
+
+    test('edit then build success path', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'create' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(sm.state, AgentState.VERIFY);
+
+      sm.dispatch(AgentEvent.EDIT_SUCCESS);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+
+      // From PLAN, go back to ACTION via tool calls, then through flow to COMPLETE
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(sm.state, AgentState.VERIFY);
+
+      // Build success → COMPLETE
+      sm.dispatch(AgentEvent.BUILD_SUCCESS);
+      assert.strictEqual(sm.state, AgentState.COMPLETE);
+    });
+
+    test('edit then build failure → replan', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'create' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(sm.state, AgentState.VERIFY);
+
+      sm.dispatch(AgentEvent.EDIT_SUCCESS);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+      assert.strictEqual(sm.context.buildFailures, 1);
+    });
+
+    test('destructive command leads to PAUSED', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'debug' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.updateContext({
+        constraintsValidation: {
+          passed: true,
+          violations: [],
+          warnings: [],
+          safetyFlags: { requiresConfirmation: true, isDestructive: true, modifiesFiles: true, runsExternalProcess: true },
+        },
+      });
+      sm.dispatch(AgentEvent.PLAN_INVALID);
+      assert.strictEqual(sm.state, AgentState.PAUSED);
+
+      sm.dispatch(AgentEvent.USER_CONFIRMED);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      const sm2 = new AgentStateMachine();
+      sm2.dispatch(AgentEvent.USER_INPUT);
+      sm2.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'debug' });
+      sm2.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm2.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm2.updateContext({
+        constraintsValidation: {
+          passed: true,
+          violations: [],
+          warnings: [],
+          safetyFlags: { requiresConfirmation: true, isDestructive: true, modifiesFiles: true, runsExternalProcess: true },
+        },
+      });
+      sm2.dispatch(AgentEvent.PLAN_INVALID);
+      assert.strictEqual(sm2.state, AgentState.PAUSED);
+      sm2.dispatch(AgentEvent.USER_REJECTED);
+      assert.strictEqual(sm2.state, AgentState.PLAN);
+    });
+
+    test('loop detection from PLAN state', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.ACTION);
+
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      assert.strictEqual(sm.state, AgentState.CONSTRAINTS);
+
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      assert.strictEqual(sm.state, AgentState.SEQUENCE);
+
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      assert.strictEqual(sm.state, AgentState.EXECUTE);
+
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      assert.strictEqual(sm.state, AgentState.VERIFY);
+
+      sm.dispatch(AgentEvent.BUILD_FAILURE);
+      assert.strictEqual(sm.state, AgentState.PLAN);
+
+      sm.dispatch(AgentEvent.LOOP_DETECTED);
+      assert.strictEqual(sm.state, AgentState.FAILED);
+    });
+
+    test('CANCELLED from every state that has CANCELLED transition goes to FAILED', () => {
+      const statesWithCancel = [
+        AgentState.INTENT,
+        AgentState.REASONING,
+        AgentState.PLANNING,
+        AgentState.ACTION,
+        AgentState.CONSTRAINTS,
+        AgentState.SEQUENCE,
+        AgentState.EXECUTE,
+        AgentState.VERIFY,
+        AgentState.BELIEF_REVISION,
+        AgentState.PAUSED,
+        AgentState.PLAN,
+      ];
+      for (const state of statesWithCancel) {
+        const sm = new AgentStateMachine();
+        (sm as any)._state = state;
+        sm.dispatch(AgentEvent.CANCELLED);
+        assert.strictEqual(sm.state, AgentState.FAILED,
+          `CANCELLED from ${state} should go to FAILED`);
+      }
+    });
+
+    test('resume then new task with clean counters', () => {
+      const sm = new AgentStateMachine();
+      sm.dispatch(AgentEvent.USER_INPUT);
+      sm.dispatch(AgentEvent.INTENT_CLASSIFIED, { intentType: 'default' });
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
+      sm.dispatch(AgentEvent.PLAN_VALIDATED);
+      sm.dispatch(AgentEvent.SEQUENCE_READY);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
+      sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
+      assert.strictEqual(sm.state, AgentState.COMPLETE);
+
+      // Reset for new task (COMPLETE is terminal; new task starts fresh)
+      sm.reset();
+      assert.strictEqual(sm.state, AgentState.IDLE);
+      assert.strictEqual(sm.context.consecutiveTextOnly, 0);
+      assert.strictEqual(sm.context.consecutivePlanning, 0);
+      assert.strictEqual(sm.context.consecutiveReasoning, 0);
+
+      // New task begins
+      sm.dispatch(AgentEvent.USER_INPUT);
+      assert.strictEqual(sm.state, AgentState.INTENT);
     });
   });
 });

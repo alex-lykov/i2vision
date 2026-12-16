@@ -254,7 +254,10 @@ export class LocalAgentProvider {
       const providerJson = jsonSettings?.providers?.[finalConfig.model.provider];
       if (providerJson && providerJson.model) {
         const { model } = providerJson;
-        if (model.thinkingEnabled !== undefined) { finalConfig.model.thinkingEnabled = model.thinkingEnabled; jsonOverrides.add('thinkingEnabled'); }
+        // Respect explicit YAML choices: if the user toggled a setting in the UI,
+        // thinkingExplicit=true marks it as authoritative. Don't let JSON clobber it.
+        const thinkingExplicit = finalConfig.model.thinkingExplicit === true;
+        if (model.thinkingEnabled !== undefined && !thinkingExplicit) { finalConfig.model.thinkingEnabled = model.thinkingEnabled; jsonOverrides.add('thinkingEnabled'); }
         if (model.searchEnabled !== undefined) { finalConfig.model.searchEnabled = model.searchEnabled; jsonOverrides.add('searchEnabled'); }
         if (model.temperature !== undefined) { finalConfig.model.temperature = model.temperature; jsonOverrides.add('temperature'); }
         if (model.contextLength !== undefined) { finalConfig.model.contextLength = model.contextLength; jsonOverrides.add('contextLength'); }

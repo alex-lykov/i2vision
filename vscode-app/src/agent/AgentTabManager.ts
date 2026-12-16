@@ -1413,6 +1413,17 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
     }
   }
 
+  /**
+   * Persist a provider model setting to the JSON settings store so it survives
+   * session resume. loadConfigForLayer applies JSON overrides on top of YAML,
+   * so without this a stale JSON value can clobber a UI toggle.
+   */
+  private async persistProviderModelSetting(providerId: string, updates: Record<string, any>): Promise<void> {
+    await this.settingsManager.updateSettings({
+      providers: { [providerId]: { model: updates } }
+    } as any);
+  }
+
   private async changeThinking(enabled: boolean): Promise<void> {
     if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
     const tabState = this.tabs.get(this.activeTabId);
@@ -1422,6 +1433,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.thinkingEnabled = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { thinkingEnabled: enabled });
+      await this.persistProviderModelSetting(agentConfig.model.provider, { thinkingEnabled: enabled });
       if (this.currentAgentBridge) {
         // A user toggle is authoritative from now on — carry that alongside
         // the value, otherwise the provider's default can win again.
@@ -1442,6 +1454,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.searchEnabled = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { searchEnabled: enabled });
+      await this.persistProviderModelSetting(agentConfig.model.provider, { searchEnabled: enabled });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ searchEnabled: enabled });
       }
@@ -1460,6 +1473,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.reasoningEffort = effort;
       await this.agentProvider.updateConfig(tabState.layer, { reasoningEffort: effort });
+      await this.persistProviderModelSetting(agentConfig.model.provider, { reasoningEffort: effort });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ reasoningEffort: effort });
       }
@@ -1478,6 +1492,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.vision = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { vision: enabled });
+      await this.persistProviderModelSetting(agentConfig.model.provider, { visionEnabled: enabled });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ vision: enabled });
       }
@@ -1496,6 +1511,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.experimentalToolsEnabled = enabled;
       await this.agentProvider.updateConfig(tabState.layer, { experimentalToolsEnabled: enabled });
+      await this.persistProviderModelSetting(agentConfig.model.provider, { experimentalToolsEnabled: enabled });
       if (this.currentAgentBridge) {
         this.currentAgentBridge.updateConfig({ experimentalToolsEnabled: enabled } as any);
       }

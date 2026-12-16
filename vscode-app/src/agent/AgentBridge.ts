@@ -881,6 +881,22 @@ export class AgentBridge {
       history: this.stateMachine.getLastTransitions(10),
     };
   }
+
+  /**
+   * The state machine phase reported to the LLM for guidance rendering.
+   *
+   * When force-action mode is active the model is handed action-only tools and
+   * told to act now, but the state machine may still sit in EXPLORING (which
+   * renders "Do NOT attempt to edit or write files"). That contradiction stalls
+   * the model: it is told both to take action and to stay read-only. Reporting
+   * ACTION as the effective phase aligns the guidance with the action-only
+   * tool filter and the force-action nudge, without mutating the real state or
+   * the transition table. (`@anchor:force-action-guidance-sync`)
+   */
+  getEffectiveStateForPrompt(): AgentState {
+    if (this._forceActionMode) return AgentState.ACTION;
+    return this.stateMachine.state;
+  }
   
   /**
    * Set the current VSLFC layer for tool filtering
@@ -1061,7 +1077,7 @@ export class AgentBridge {
     }
 
     // State-driven tool filtering: use the current state machine phase to select tools
-    const state = this.stateMachine.state;
+    const state = this.getEffectiveStateForPrompt();
     const stateFilter = this.getToolFilterForState(state);
     if (stateFilter) {
       toolFilter = stateFilter;
@@ -5488,7 +5504,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         prompt: this.settingsManager.getSettings().prompt,
         modelProfiles: this.settingsManager.getSettings().modelProfiles,
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
-        state: this.stateMachine.state
+        state: this.getEffectiveStateForPrompt()
       }, messages, tools);
       const latencyMs = Date.now() - startTime;
       this._contextMeter?.recordLatency(latencyMs);
@@ -5594,7 +5610,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         prompt: this.settingsManager.getSettings().prompt,
         modelProfiles: this.settingsManager.getSettings().modelProfiles,
         providerPromptRules: this.settingsManager.getSettings().providerPromptRules,
-        state: this.stateMachine.state
+        state: this.getEffectiveStateForPrompt()
       }, messages, tools);
       const latencyMs = Date.now() - startTime;
       this._contextMeter?.recordLatency(latencyMs);

@@ -2984,7 +2984,7 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       // EXPLORATION TURN CAP: Total exploration tool calls across the session
       // capped at MAX_EXPLORATION_TURNS to prevent infinite exploration loops.
       // After the cap, force completion — the model must summarize or act.
-      if (this.stateMachine.context.intentType === 'exploration' && explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
+      if ((this.stateMachine.context.intentType === 'exploration' || this.stateMachine.context.intentType === 'default') && explorationCount >= MAX_EXPLORATION_TURNS && actionCount === 0) {
         // Classify the pending calls. If the model has finally begun taking
         // action (a non-exploration tool), let it proceed — the cap targets
         // runaway exploration, not action. Text-only means it is answering.
@@ -3281,6 +3281,18 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset violation counters`);
         } else {
           this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - violation counters NOT reset (model must still take action)`);
+        }
+
+        // COMPLETE state: exploration-only tool calls should terminate, not execute.
+        // Prevents infinite loop where model keeps listing/reading instead of acting.
+        if (currentState === AgentState.COMPLETE && streamingToolCalls.every(tc => isExplorationToolCall(tc.name, tc.arguments))) {
+          this.log('COMPLETE state: exploration-only tool calls received — terminating, final answer required', 'warn');
+          if (options.streaming) {
+            yield { type: 'error', error: 'Task is complete. You have gathered enough information — provide a FINAL ANSWER summarizing your findings. No further exploration calls are needed.', timestamp: Date.now() };
+            yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+          }
+          this._consecutiveToolCallsWithoutResponse = 0;
+          return;
         }
 
         // Proceed to tool validation and execution
@@ -4240,18 +4252,18 @@ Example:
 
 Do NOT search, list, or read any more files. RESPOND NOW.`;
           this._consecutiveToolCallsWithoutResponse = 0;
-          // Latch action-only mode for action tasks so the next
-          // getTools() call offers write/execute tools instead of read tools.
-          // This is what actually unblocks the COMPLETE dead-end: the model is
-          // told to act AND handed the tools to act with. Exploration tasks
-          // (pure read/analysis requests) are exempt — they should summarize.
-          if (!isExplorationTask) {
-            this._setForceActionMode(true);
-          }
+          // Latch action-only mode so the next getTools() call offers
+          // write/execute tools instead of read-only exploration tools.
+          // This unblocks the COMPLETE dead-end: the model is told to act
+          // AND handed the tools to act with. Applies to both exploration
+          // and non-exploration tasks.
+          this._setForceActionMode(true);
         } else if (isExplorationTask && explorationCount >= 10 && totalActionCount === 0) {
-          // Warn exploration tasks at 10+ calls
-          this.log(`Exploration task (${taskType}) - ${explorationCount} exploration calls, nudging toward completion`);
-          this._autoNudge = `⚠️ You've explored ${explorationCount} times. Consider providing a FINAL ANSWER summarizing what you've learned, or take action if ready.`;
+          // Warn exploration tasks at 10+ calls and force action mode
+          // so further exploration calls are blocked/redirected.
+          this.log(`Exploration task (${taskType}) - ${explorationCount} exploration calls, forcing action mode`);
+          this._autoNudge = `⚠️ You've explored ${explorationCount} times without taking action. You have enough information.\n\nSTOP exploring. Do NOT call list_directory, read_file, search_files, or get_file_context again.\n\nEither take action (apply_edits, write_file, run_terminal, run_build) or provide a FINAL ANSWER summarizing your findings.`;
+          this._setForceActionMode(true);
         } else if (isExplorationTask) {
           this.log(`Exploration task detected (${taskType}) - allowing exploration (count=${explorationCount})`);
           // If only exploration tools were called and no real actions, move to REASONING so the model can decide next steps.

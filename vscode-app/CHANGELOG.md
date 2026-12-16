@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Readline-style input history in the agent composer.** Pressing `ArrowUp`/`ArrowDown` in the input textarea now walks previously sent prompts (Up = older, Down = newer) and restores the in-progress draft when stepping past the newest entry. Recall only engages when the caret is on the first/last visual line and there is no selection, so normal multi-line editing is unaffected; consecutive duplicate submits are collapsed and the list is capped at 100 entries. The Clear button resets the recall cursor (already-sent entries are kept). Implementation: `resources/agent-tab.html` (`@anchor:input-history`, `recordInputHistory`, caret-line helpers).
+
 ### Changed
 - **Agent-tab Send/Clear buttons reworked to modern standard icons at optimal size.** Send previously showed `codicon-play` (a media triangle) inside an unstyled `btn-action` button — the generic `button{padding:6px 16px}` rule stretched the lone 16px glyph into a wide text-pill — and Clear was a wide `btn-secondary` box. Both are now compact 26×26 icon-only buttons with the standard 16px codicon: Send uses `codicon-send` (paper plane, the standard send glyph) tinted with the button colours, the processing/Stop state keeps `codicon-debug-stop` with an error-tinted outline, and Clear keeps `codicon-clear-all` as a quiet icon button matching the header `btn-icon` look. Added the `codicon-send` mask to the offline codicon fallback stylesheet (with its `:not()` guard) so the icon renders with zero network dependency. Implementation: `resources/agent-tab.html` (`@anchor:footer-action-buttons`, `.codicon-send` fallback mask, `setProcessingState` icon swap).
 

@@ -187,12 +187,14 @@ export class AgentTabManager {
       return;
     }
     const tracked = tracker.listActive().map((t) => ({
-      id: t.id, title: t.title, status: t.status, progress: t.progress,
+      id: t.id, title: t.title, type: t.type, priority: t.priority,
+      status: t.status, progress: t.progress,
       created: t.created, updated: t.updated, filePath: t.filePath,
       detail: t.status, startedAt: Date.parse(t.created) || undefined,
     }));
     const candidates = tracker.listCandidates().map((t) => ({
-      id: t.id, title: t.title, status: t.status, progress: t.progress,
+      id: t.id, title: t.title, type: t.type, priority: t.priority,
+      status: t.status, progress: t.progress,
       created: t.created, updated: t.updated, filePath: t.filePath,
       detail: 'candidate',
     }));

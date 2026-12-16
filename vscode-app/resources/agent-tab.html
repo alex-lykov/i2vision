@@ -291,9 +291,20 @@
     .task-sidebar-body{flex:1 1 auto;overflow-y:auto;padding:12px}
     .task-item{padding:10px 12px;border:1px solid var(--vscode-widget-border);border-radius:6px;margin-bottom:8px;font-size:0.85em;background:var(--vscode-editor-background);transition:border-color .15s ease}
     .task-item:hover{border-color:var(--vscode-focusBorder)}
-    .task-item-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-    .task-item .task-title{font-weight:600;margin-bottom:4px;word-break:break-word}
-    .task-item .task-status{font-size:0.8em;color:var(--vscode-descriptionForeground)}
+    .task-item-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+    .task-item-heading{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
+    .task-item .task-title{font-weight:600;word-break:break-word;line-height:1.3}
+    .task-item-chips{display:flex;gap:4px;flex-wrap:wrap}
+    .task-chip{font-size:0.62em;text-transform:uppercase;letter-spacing:0.03em;font-weight:600;padding:1px 6px;border-radius:8px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground);white-space:nowrap}
+    .task-chip.type-feat{background:var(--vscode-charts-blue,#3794ff);color:#fff}
+    .task-chip.type-fix{background:var(--vscode-charts-orange,#d18616);color:#fff}
+    .task-chip.type-spike{background:var(--vscode-charts-purple,#b180d7);color:#fff}
+    .task-chip.type-chore{background:var(--vscode-descriptionForeground);color:var(--vscode-editor-background)}
+    .task-chip.prio-p0{background:var(--vscode-errorForeground);color:#fff}
+    .task-chip.prio-p1{background:var(--vscode-charts-orange,#d18616);color:#fff}
+    .task-progress{height:4px;border-radius:2px;background:var(--vscode-editorWidget-border);margin:6px 0 2px;overflow:hidden}
+    .task-progress-fill{height:100%;background:var(--vscode-charts-blue,#3794ff);transition:width .2s ease}
+    .task-item .task-status{font-size:0.8em;color:var(--vscode-descriptionForeground);margin-top:4px;line-height:1.35}
     .task-badge{font-size:0.68em;text-transform:uppercase;font-weight:700;letter-spacing:0.03em;padding:2px 7px;border-radius:10px;white-space:nowrap;flex:0 0 auto}
     .task-badge.pending{background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
     .task-badge.running{background:var(--vscode-charts-blue,#3794ff);color:#fff}
@@ -301,7 +312,7 @@
     .task-badge.failed,.task-badge.error{background:var(--vscode-errorForeground);color:#fff}
     .task-badge.cancelled,.task-badge.stopped{background:var(--vscode-descriptionForeground);color:var(--vscode-editor-background)}
     .task-meta{font-size:0.72em;color:var(--vscode-descriptionForeground);margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
-    .task-tools-row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+    .task-tools-row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:flex-end}
     .task-tools-row .task-tool-btn{font-size:0.72em;padding:3px 8px}
     .task-empty{padding:24px 16px;color:var(--vscode-descriptionForeground);font-size:0.85em;text-align:center}
     .task-summary{font-size:0.75em;color:var(--vscode-descriptionForeground);padding:6px 12px;border-bottom:1px solid var(--vscode-editorWidget-border)}
@@ -1254,11 +1265,22 @@
         var statusClass = escapeHtmlTask(status.toLowerCase());
         var detail = (t && t.detail) ? '<div class="task-status">' + escapeHtmlTask(t.detail) + '</div>' : '';
 
-        // Meta: id, started, elapsed, tool name, progress.
+        // Type / priority chips — mirrors the task frontmatter fields.
+        var type = (t && t.type) ? String(t.type).toLowerCase() : '';
+        var prio = (t && t.priority) ? String(t.priority).toLowerCase() : '';
+        var chips = [];
+        if (type) chips.push('<span class="task-chip type-' + escapeHtmlTask(type) + '">' + escapeHtmlTask(type) + '</span>');
+        if (prio) chips.push('<span class="task-chip prio-' + escapeHtmlTask(prio) + '">' + escapeHtmlTask(prio.toUpperCase()) + '</span>');
+        var chipsRow = chips.length ? '<div class="task-item-chips">' + chips.join('') + '</div>' : '';
+
+        // Progress bar when the task exposes a numeric progress value.
+        var progressPct = (t && typeof t.progress === 'number') ? Math.max(0, Math.min(100, t.progress)) : null;
+        var progressBar = (progressPct !== null) ? '<div class="task-progress" title="' + progressPct + '%"><div class="task-progress-fill" style="width:' + progressPct + '%"></div></div>' : '';
+
+        // Meta: id, tool name, started time.
         var metaBits = [];
         if (t && t.id) metaBits.push('<span>#' + escapeHtmlTask(t.id) + '</span>');
         if (t && t.tool) metaBits.push('<span>\u2699 ' + escapeHtmlTask(t.tool) + '</span>');
-        if (t && typeof t.progress === 'number') metaBits.push('<span>' + Math.max(0, Math.min(100, t.progress)) + '%</span>');
         if (t && t.startedAt) metaBits.push('<span>started ' + escapeHtmlTask(new Date(t.startedAt).toLocaleTimeString()) + '</span>');
         var meta = metaBits.length ? '<div class="task-meta">' + metaBits.join('') + '</div>' : '';
 
@@ -1275,9 +1297,9 @@
         var toolsRow = tools.length ? '<div class="task-tools-row">' + tools.join('') + '</div>' : '';
 
         return '<div class="task-item" data-task-id="' + escapeHtmlTask((t && t.id) || '') + '">' +
-          '<div class="task-item-header"><div class="task-title">' + title + '</div>' +
+          '<div class="task-item-header"><div class="task-item-heading"><div class="task-title">' + title + '</div>' + chipsRow + '</div>' +
           '<span class="task-badge ' + statusClass + '">' + escapeHtmlTask(status) + '</span></div>' +
-          detail + meta + toolsRow + '</div>';
+          progressBar + detail + meta + toolsRow + '</div>';
       }).join('');
     }
 

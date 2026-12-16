@@ -21,11 +21,14 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 
-export type TaskStatus = 'candidate' | 'in-progress' | 'blocked' | 'done';
+export type TaskStatus = 'candidate' | 'pending' | 'in-progress' | 'blocked' | 'done';
+export type TaskType = 'spike' | 'feat' | 'fix' | 'chore';
 
 export interface TaskFrontmatter {
   id: string;
   title: string;
+  type?: TaskType;
+  priority?: string;
   status: TaskStatus;
   progress: number;
   created: string;
@@ -402,6 +405,8 @@ export class TaskTracker {
     return {
       id: fm.id,
       title: fm.title ?? path.basename(filePath, '.md'),
+      type: (fm.type as TaskType) ?? undefined,
+      priority: (fm.priority as string) ?? undefined,
       status: (fm.status as TaskStatus) ?? (isDone ? 'done' : 'in-progress'),
       progress: typeof fm.progress === 'number' ? fm.progress : Number(fm.progress ?? 0) || 0,
       created: fm.created ?? '',

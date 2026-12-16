@@ -3269,6 +3269,26 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
       // BRANCH ON RESULTING STATE
 
+      // COMPLETE is terminal — no more tool calls, no more LLM turns.
+      // If the state machine reached COMPLETE (via any event), yield done
+      // and return immediately. This covers both TEXT_ONLY→COMPLETE and
+      // TOOL_CALLS_RECEIVED→COMPLETE transitions.
+      if (currentState === AgentState.COMPLETE) {
+        if (options.streaming) {
+          if (!textAlreadyStreamed) {
+            for (const textChunk of textBuffer) {
+              yield { type: 'text', text: textChunk, timestamp: Date.now() };
+            }
+          }
+          const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+          if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
+          if (searchSources.length > 0) doneChunk.sources = searchSources;
+          yield doneChunk;
+        }
+        this._consecutiveToolCallsWithoutResponse = 0;
+        return;
+      }
+
       // Tool calls received — reset action violation counter if a real action tool was used.
       // The state machine already reset consecutiveTextOnly via the TOOL_CALLS_RECEIVED transition.
       // We additionally reset consecutiveActionViolations when file-mutating tools are called.
@@ -3281,18 +3301,6 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.log(`[ACTION RESET] Real action tool executed (${streamingToolCalls.map(tc => tc.name).join(', ')}) - reset violation counters`);
         } else {
           this.log(`[EXPLORATION TOOL] ${streamingToolCalls.map(tc => tc.name).join(', ')} - violation counters NOT reset (model must still take action)`);
-        }
-
-        // COMPLETE state: exploration-only tool calls should terminate, not execute.
-        // Prevents infinite loop where model keeps listing/reading instead of acting.
-        if (currentState === AgentState.COMPLETE && streamingToolCalls.every(tc => isExplorationToolCall(tc.name, tc.arguments))) {
-          this.log('COMPLETE state: exploration-only tool calls received — terminating, final answer required', 'warn');
-          if (options.streaming) {
-            yield { type: 'error', error: 'Task is complete. You have gathered enough information — provide a FINAL ANSWER summarizing your findings. No further exploration calls are needed.', timestamp: Date.now() };
-            yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
-          }
-          this._consecutiveToolCallsWithoutResponse = 0;
-          return;
         }
 
         // Proceed to tool validation and execution
@@ -3330,23 +3338,6 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
           this.log(`ACTION text-only limit reached (${ctx.consecutiveTextOnly}/${MAX_ACTION_TEXT_ONLY}) - forcing COMPLETE as final answer`, 'warn');
           this.stateMachine.dispatch(AgentEvent.TEXT_ONLY);
           continue;
-        }
-
-        // COMPLETE state: Natural exit — task is done
-        if (currentState === AgentState.COMPLETE) {
-          if (options.streaming) {
-            if (!textAlreadyStreamed) {
-              for (const textChunk of textBuffer) {
-                yield { type: 'text', text: textChunk, timestamp: Date.now() };
-              }
-            }
-            const doneChunk: any = { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
-            if (this._lastTokenUsage) doneChunk.tokenUsage = this._lastTokenUsage;
-            if (searchSources.length > 0) doneChunk.sources = searchSources;
-            yield doneChunk;
-          }
-          this._consecutiveToolCallsWithoutResponse = 0;
-          return;
         }
 
         // ACTION state: Text-only in ACTION state is a protocol violation

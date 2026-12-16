@@ -352,9 +352,18 @@ export class AgentBridge {
     if (messages.length <= cap) return messages;
     const systemMsg = messages.find(m => m.role === 'system');
     const nonSystem = messages.filter(m => m.role !== 'system');
-    const firstUserIdx = nonSystem.findIndex(m => m.role === 'user' && !(m as any)._isNudge);
-    const anchor: typeof nonSystem = firstUserIdx >= 0 ? [nonSystem[firstUserIdx]] : [];
-    const rest = nonSystem.filter((_, i) => i !== firstUserIdx);
+    // Anchor the LATEST non-nudge user message (the current task), not the
+    // first one. Anchoring the first evicts the current request once trimming
+    // starts, causing the model to steer from stale history.
+    let lastUserIdx = -1;
+    for (let i = nonSystem.length - 1; i >= 0; i--) {
+      if (nonSystem[i].role === 'user' && !(nonSystem[i] as any)._isNudge) {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const anchor: typeof nonSystem = lastUserIdx >= 0 ? [nonSystem[lastUserIdx]] : [];
+    const rest = nonSystem.filter((_, i) => i !== lastUserIdx);
     const budget = Math.max(1, cap - 1 - anchor.length);
     const kept = rest.slice(-budget);
     while (kept.length && kept[0].role === 'tool') kept.shift();
@@ -504,7 +513,7 @@ export class AgentBridge {
   private _llmCallCount: number = 0;
   
   // Track tool call history for pattern detection
-  private _toolCallHistory: Array<{ toolName: string; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
+  private _toolCallHistory: Array<{ toolName: string; args?: Record<string, any>; iteration: number; timestamp?: number; hasError?: boolean; resultLength?: number }> = [];
 
   // Known tool names for YAML text-format (call_list:) detection in the streaming loop
   private _knownToolNames: Set<string> = new Set();
@@ -3308,6 +3317,8 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
       } else {
         // TEXT-ONLY RESPONSE: Branch on resulting state machine state.
         // The state machine has already dispatched the event and updated counters.
+        // A text response is productive — reset the streaming latch counter.
+        this._consecutiveToolCallsWithoutResponse = 0;
 
         // GLOBAL HARD STOP: Max consecutive text-only responses across ALL states
         if (ctx.consecutiveTextOnly >= MAX_CONSECUTIVE_TEXT_ONLY) {
@@ -4182,12 +4193,18 @@ Example:
         } as LLMMessage);
       }
 
-      // Record tool calls in history for pattern detection
-      if (currentIterationToolCalls.length > 0) {
-        this._consecutiveToolCallsWithoutResponse += currentIterationToolCalls.length;
-        currentIterationToolCalls.forEach(tc => {
-          this._toolCallHistory.push({ toolName: tc.toolName, iteration });
-        });
+        // Record tool calls in history for pattern detection
+        if (currentIterationToolCalls.length > 0) {
+          // Count iterations with tool calls, not individual calls.
+          // Reset when the model also provides text (productive response).
+          if (responseText && responseText.trim().length > 0) {
+            this._consecutiveToolCallsWithoutResponse = 0;
+          } else {
+            this._consecutiveToolCallsWithoutResponse += 1;
+          }
+          currentIterationToolCalls.forEach(tc => {
+            this._toolCallHistory.push({ toolName: tc.toolName, args: tc.args, iteration });
+          });
 
         // --- NEW: Loop detection ------------------------------------------------
         // If the same tool+args pattern repeats, force a hard stop.
@@ -4235,11 +4252,16 @@ Example:
         
         const explorationTools = EXPLORATION_TOOLS;
         const realActionTools = ACTION_TOOLS;
-        const terminalActionTools = ['run_terminal', 'run_build'];
         
         const explorationCount = this._toolCallHistory.filter(tc => explorationTools.includes(tc.toolName)).length;
         const realActionCount = this._toolCallHistory.filter(tc => realActionTools.includes(tc.toolName)).length;
-        const terminalActionCount = this._toolCallHistory.filter(tc => terminalActionTools.includes(tc.toolName)).length;
+        // run_build always mutates; run_terminal only counts as action when the
+        // command mutates (read-only terminal calls are exploration, not action).
+        const terminalActionCount = this._toolCallHistory.filter(tc => {
+          if (tc.toolName === 'run_build') return true;
+          if (tc.toolName === 'run_terminal') return !isExplorationToolCall('run_terminal', tc.args);
+          return false;
+        }).length;
         const totalActionCount = realActionCount + terminalActionCount;
         
         // Force action mode for non-exploration tasks at 4, for exploration tasks at 15
@@ -4415,7 +4437,8 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         }
       } else {
         // STATE: VERIFY - Transition and check results
-        this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+        const batchHadMutation = currentIterationToolCalls.some(tc => !isExplorationToolCall(tc.toolName, tc.args));
+        this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: batchHadMutation });
       }
 
       // If a completion nudge was sent and the model responded with text‑only, force it to be treated as a final answer.

@@ -319,6 +319,9 @@ export interface StateContext {
   /** Force action mode — when true, COMPLETE is not terminal and transitions back to ACTION */
   forceActionMode: boolean;
   
+  /** Whether the last executed batch contained at least one mutating tool call */
+  lastBatchHadMutation: boolean;
+  
   /** Validated tool calls ready for execution */
   validatedToolCalls: Array<{ toolName: string; args: Record<string, any>; toolCallId: string }>;
   
@@ -394,6 +397,7 @@ export function   createInitialContext(): StateContext {
     lastResponseText: '',
     taskDescription: '',
     forceActionMode: false,
+    lastBatchHadMutation: false,
     validatedToolCalls: [],
     pendingToolCalls: [],
     executionSequence: [],
@@ -1011,17 +1015,30 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-  // EXECUTE → VERIFY (tools executed)
+  // EXECUTE → VERIFY (tools executed, only when batch contained a mutation)
   { 
     from: AgentState.EXECUTE, 
     to: AgentState.VERIFY, 
     event: AgentEvent.TOOLS_EXECUTED,
-    description: 'Tools executed, verifying results',
+    guard: (ctx) => ctx.lastBatchHadMutation === true,
+    description: 'Tools executed with mutation, verifying results',
     action: (ctx) => ({
       metrics: {
         ...ctx.metrics,
         totalToolCalls: ctx.metrics.totalToolCalls + ctx.validatedToolCalls.length,
       },
+    }),
+  },
+
+  // EXECUTE → REASONING (read-only batch, no mutation — analyze results instead of verifying)
+  {
+    from: AgentState.EXECUTE,
+    to: AgentState.REASONING,
+    event: AgentEvent.TOOLS_EXECUTED,
+    guard: (ctx) => ctx.lastBatchHadMutation === false,
+    description: 'Read-only batch executed, analyzing results',
+    action: (ctx) => ({
+      consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
     }),
   },
 
@@ -1107,6 +1124,18 @@ export const TRANSITIONS: StateTransition[] = [
     action: (ctx) => ({
       consecutivePlanning: 1,
       consecutiveTextOnly: ctx.consecutiveTextOnly + 1,
+    }),
+  },
+
+  // BELIEF_REVISION → ACTION (more tool calls received during belief revision)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.ACTION,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tool calls received during belief revision, executing',
+    action: (ctx) => ({
+      inBeliefRevision: false,
+      consecutiveTextOnly: 0,
     }),
   },
 

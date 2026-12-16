@@ -259,7 +259,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(stateMachine.state, AgentState.EXECUTE);
 
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(stateMachine.state, AgentState.VERIFY);
 
       // Build fails → PLAN
@@ -277,7 +277,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
 
       // Edit fails → PLAN
       stateMachine.dispatch(AgentEvent.EDIT_FAILURE);
@@ -302,7 +302,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       sm.dispatch(AgentEvent.PLAN_VALIDATED);
       sm.dispatch(AgentEvent.SEQUENCE_READY);
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       sm.dispatch(AgentEvent.BUILD_FAILURE);
       assert.strictEqual(sm.state, AgentState.PLAN);
 
@@ -318,7 +318,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       sm.dispatch(AgentEvent.PLAN_VALIDATED);
       sm.dispatch(AgentEvent.SEQUENCE_READY);
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       sm.dispatch(AgentEvent.BUILD_FAILURE);
       assert.strictEqual(sm.state, AgentState.PLAN);
 
@@ -335,7 +335,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       sm.dispatch(AgentEvent.PLAN_VALIDATED);
       sm.dispatch(AgentEvent.SEQUENCE_READY);
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
 
       // 3 build failures
       sm.dispatch(AgentEvent.BUILD_FAILURE);
@@ -405,7 +405,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(stateMachine.state, AgentState.VERIFY);
 
       // Edit success → PLAN
@@ -425,7 +425,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
 
       stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
       stateMachine.dispatch(AgentEvent.EDIT_SUCCESS);
@@ -442,7 +442,7 @@ suite('AgentStateMachine', () => {
         stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
         stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
         stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-        stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+        stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
         stateMachine.dispatch(AgentEvent.BUILD_FAILURE);
       }
 
@@ -586,7 +586,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(stateMachine.state, AgentState.VERIFY);
 
       // TEXT_ONLY in VERIFY: first two go to VERIFY (self-loop), third goes to COMPLETE
@@ -606,7 +606,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(stateMachine.state, AgentState.VERIFY);
 
       // Reach COMPLETE via TEXT_ONLY limit
@@ -627,7 +627,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       sm.dispatch(AgentEvent.PLAN_VALIDATED);
       sm.dispatch(AgentEvent.SEQUENCE_READY);
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       sm.dispatch(AgentEvent.BUILD_FAILURE);
       sm.dispatch(AgentEvent.MAX_ITERATIONS);
       assert.strictEqual(sm.state, AgentState.FAILED);
@@ -739,7 +739,7 @@ suite('AgentStateMachine', () => {
       stateMachine.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       stateMachine.dispatch(AgentEvent.PLAN_VALIDATED);
       stateMachine.dispatch(AgentEvent.SEQUENCE_READY);
-      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED);
+      stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
       stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
       stateMachine.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });
@@ -866,7 +866,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(sm.state, AgentState.EXECUTE);
 
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(sm.state, AgentState.VERIFY);
 
       // Reach COMPLETE via TEXT_ONLY limit (MAX_VERIFY_TEXT_ONLY = 2)
@@ -896,7 +896,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(sm.state, AgentState.EXECUTE);
 
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(sm.state, AgentState.VERIFY);
 
       sm.dispatch(AgentEvent.EDIT_SUCCESS);
@@ -915,7 +915,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(sm.state, AgentState.EXECUTE);
 
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(sm.state, AgentState.VERIFY);
 
       // Build success → COMPLETE
@@ -939,7 +939,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(sm.state, AgentState.EXECUTE);
 
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(sm.state, AgentState.VERIFY);
 
       sm.dispatch(AgentEvent.EDIT_SUCCESS);
@@ -1009,7 +1009,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.SEQUENCE_READY);
       assert.strictEqual(sm.state, AgentState.EXECUTE);
 
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       assert.strictEqual(sm.state, AgentState.VERIFY);
 
       sm.dispatch(AgentEvent.BUILD_FAILURE);
@@ -1050,7 +1050,7 @@ suite('AgentStateMachine', () => {
       sm.dispatch(AgentEvent.TOOL_CALLS_RECEIVED);
       sm.dispatch(AgentEvent.PLAN_VALIDATED);
       sm.dispatch(AgentEvent.SEQUENCE_READY);
-      sm.dispatch(AgentEvent.TOOLS_EXECUTED);
+      sm.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: true });
       sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done.' });
       sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'Done again.' });
       sm.dispatch(AgentEvent.TEXT_ONLY, { lastResponseText: 'FINAL ANSWER.' });

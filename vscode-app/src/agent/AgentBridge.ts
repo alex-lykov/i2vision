@@ -3269,11 +3269,11 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
 
       // BRANCH ON RESULTING STATE
 
-      // COMPLETE is terminal — no more tool calls, no more LLM turns.
-      // If the state machine reached COMPLETE (via any event), yield done
-      // and return immediately. This covers both TEXT_ONLY→COMPLETE and
-      // TOOL_CALLS_RECEIVED→COMPLETE transitions.
-      if (currentState === AgentState.COMPLETE) {
+      // COMPLETE is terminal only when there are no tool calls to execute.
+      // If the model returned tool calls while in COMPLETE, the state machine
+      // transitions COMPLETE → ACTION (unguarded edge) and we proceed to
+      // validate/execute them instead of ending the turn.
+      if (currentState === AgentState.COMPLETE && !hasToolCalls) {
         if (options.streaming) {
           if (!textAlreadyStreamed) {
             for (const textChunk of textBuffer) {
@@ -3848,7 +3848,10 @@ Do NOT call ${loopTool} again with similar arguments.`;
               }
               else {
                 // No contradictions, continue to VERIFY
-                this.stateMachine.dispatch(AgentEvent.OBSERVATION_ANALYZED);
+                // OBSERVATION_ANALYZED is dispatched once per batch after the
+                // tool execution loop (see below), not per tool. Firing it per
+                // tool caused EXECUTE → BELIEF_REVISION → COMPLETE after two
+                // clean results, silently ending the turn with unexecuted calls.
               }
             } catch (e: any) {
               this.log(`Belief analysis failed: ${e.message}`, 'warn');
@@ -4091,6 +4094,13 @@ Example:
           }
           } // end if (searchPattern valid)
         }
+      }
+
+      // OBSERVATION_ANALYZED fires once per tool batch, only from EXECUTE state.
+      // Moved out of the per-tool loop to prevent EXECUTE → BELIEF_REVISION → COMPLETE
+      // after two clean results, which silently ended turns with unexecuted tool calls.
+      if (this.stateMachine.state === AgentState.EXECUTE) {
+        this.stateMachine.dispatch(AgentEvent.OBSERVATION_ANALYZED);
       }
 
       // Guidance generated during the loop is appended AFTER every tool result

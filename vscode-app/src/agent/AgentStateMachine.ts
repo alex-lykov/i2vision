@@ -951,6 +951,19 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
 
+  // COMPLETE → ACTION (unguarded: tool calls received while in COMPLETE
+  // always resume action, regardless of forceActionMode)
+  {
+    from: AgentState.COMPLETE,
+    to: AgentState.ACTION,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    description: 'Tool calls received while in COMPLETE, resuming action',
+    action: (ctx) => ({
+      consecutiveActionViolations: 0,
+      consecutiveTextOnly: 0,
+    }),
+  },
+
 
   
   
@@ -996,6 +1009,21 @@ export const TRANSITIONS: StateTransition[] = [
     event: AgentEvent.TOOLS_EXECUTED,
     description: 'Tools executed, verifying results',
     action: (ctx) => ({
+      metrics: {
+        ...ctx.metrics,
+        totalToolCalls: ctx.metrics.totalToolCalls + ctx.validatedToolCalls.length,
+      },
+    }),
+  },
+
+  // BELIEF_REVISION → VERIFY (tools executed after belief analysis, continue verification)
+  {
+    from: AgentState.BELIEF_REVISION,
+    to: AgentState.VERIFY,
+    event: AgentEvent.TOOLS_EXECUTED,
+    description: 'Tools executed after belief analysis, continuing verification',
+    action: (ctx) => ({
+      inBeliefRevision: false,
       metrics: {
         ...ctx.metrics,
         totalToolCalls: ctx.metrics.totalToolCalls + ctx.validatedToolCalls.length,

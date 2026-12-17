@@ -1134,6 +1134,12 @@ export class CLI {
         body.thinking = { ...(body.thinking as Record<string, unknown>), type: 'enabled' };
       }
     }
+    // Whether the request explicitly disabled thinking. Providers that ignore
+    // the `thinking` body field (e.g. Atria) still stream reasoning_content;
+    // suppress it client-side when the user turned thinking off.
+    const thinkingDisabled =
+      (typeof body.thinking === 'object' && body.thinking !== null && body.thinking.type === 'disabled') ||
+      body.thinking === false;
     if (request.user) body.user = request.user;
     if (request.tools && request.tools.length > 0) {
       body.tools = request.tools;
@@ -1194,7 +1200,7 @@ export class CLI {
       // Headers arrived — the connection is alive. Idle-timeout and abort are
       // handled inside parseSSEStream so a stalled stream cannot hang either.
       clearTimeout(connectTimer);
-      return this.parseSSEStream(response.body!, modelId, connectController, streamIdleMs);
+      return this.parseSSEStream(response.body!, modelId, connectController, streamIdleMs, thinkingDisabled);
     }
 
     try {
@@ -1211,7 +1217,7 @@ export class CLI {
           },
         });
         clearTimeout(connectTimer);
-        return this.parseSSEStream(replay, modelId, connectController, streamIdleMs);
+        return this.parseSSEStream(replay, modelId, connectController, streamIdleMs, thinkingDisabled);
       }
       clearTimeout(connectTimer);
       return this.convertResponse(JSON.parse(text), modelId);
@@ -1226,7 +1232,7 @@ export class CLI {
   /**
    * Parse SSE stream from provider
    */
-  private async *parseSSEStream(stream: any, modelId: string, abortController?: AbortController, idleTimeoutMs: number = 30000): AsyncGenerator<any> {
+  private async *parseSSEStream(stream: any, modelId: string, abortController?: AbortController, idleTimeoutMs: number = 30000, thinkingDisabled: boolean = false): AsyncGenerator<any> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -1315,7 +1321,7 @@ export class CLI {
               const text = choice?.delta?.content || '';
               // DeepSeek emits `reasoning_content`; some proxies emit `reasoning`.
               const reasoning =
-                choice?.delta?.reasoning_content || choice?.delta?.reasoning || '';
+                thinkingDisabled ? '' : (choice?.delta?.reasoning_content || choice?.delta?.reasoning || '');
               const _d = ((this as any)._sseDiag ?? 0) + 1;
               (this as any)._sseDiag = _d;
               if (_d <= 5) {
@@ -1374,7 +1380,7 @@ export class CLI {
             const chunk = JSON.parse(data);
             const choice = chunk.choices?.[0];
             const text = choice?.delta?.content || '';
-            const reasoning = choice?.delta?.reasoning_content || choice?.delta?.reasoning || '';
+            const reasoning = thinkingDisabled ? '' : (choice?.delta?.reasoning_content || choice?.delta?.reasoning || '');
             const finishReason = choice?.finish_reason;
             const isDone = finishReason === 'stop' || finishReason === 'tool_calls';
             if (finishReason === 'length') {

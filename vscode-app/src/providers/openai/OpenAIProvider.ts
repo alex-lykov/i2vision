@@ -212,10 +212,14 @@ export class OpenAIProvider implements LLMProvider {
             // `CLI.callLLM` sends the toggle as `thinking_enabled`, and
             // `AgentBridge` as `thinking` — accept every spelling so a
             // configured switch is not silently dropped.
-            const thinking = this.requestDefaults.thinkingEnabled ??
-              options.enable_thinking ??
+            // Per-request toggle wins over the provider-level default: a user
+            // who flips Reasoning off in the UI must not have a stale
+            // `requestDefaults.thinkingEnabled=true` re-enable it on the wire.
+            // (`@anchor:thinking-precedence`)
+            const thinking = options.enable_thinking ??
               options.thinking_enabled ??
-              request.thinking;
+              request.thinking ??
+              this.requestDefaults.thinkingEnabled;
             if (thinking !== undefined) {
               body.enable_thinking = thinking;
             }

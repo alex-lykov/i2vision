@@ -218,7 +218,7 @@ export class AgentBridge {
   // break REASONING→ACTION→CONSTRAINTS→REASONING infinite loops.
   private _consecutiveNonMutationIterations: number = 0;
   // Max consecutive non-mutation iterations before forcing completion
-  private static readonly MAX_NON_MUTATION_ITERATIONS = 3;
+  private static readonly MAX_NON_MUTATION_ITERATIONS = 6;
   // When true, text‑only response after a completion nudge will be forced to COMPLETE
   private _forceCompleteOnNextText: boolean = false;
 
@@ -4508,9 +4508,15 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         // infinite loops where every tool batch is read-only/exploration with
         // zero file mutations. After N consecutive non-mutation iterations,
         // synthesize a final answer from gathered evidence and COMPLETE.
-        if (!batchHadMutation && currentIterationToolCalls.length > 0) {
+        // 
+        // IMPORTANT: Skip this check in EXPLORING state — exploration tools
+        // are EXPECTED there. The StateMachine tracks explorationTurns with
+        // MAX_EXPLORATION_TURNS = 8 budget and handles completion via its
+        // own guarded transition.
+        const currentState = this.stateMachine.state;
+        if (currentState !== AgentState.EXPLORING && !batchHadMutation && currentIterationToolCalls.length > 0) {
           this._consecutiveNonMutationIterations++;
-          this.log(`Zero-mutation iteration ${this._consecutiveNonMutationIterations}/${AgentBridge.MAX_NON_MUTATION_ITERATIONS}`);
+          this.log(`Zero-mutation iteration ${this._consecutiveNonMutationIterations}/${AgentBridge.MAX_NON_MUTATION_ITERATIONS} (state: ${currentState})`);
           if (this._consecutiveNonMutationIterations >= AgentBridge.MAX_NON_MUTATION_ITERATIONS) {
             this.log(`Zero-mutation hard stop: ${this._consecutiveNonMutationIterations} consecutive non-mutation iterations - forcing COMPLETE`, 'warn');
             const preCompleteState = this.stateMachine.state;
@@ -4529,6 +4535,11 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
             return;
           }
         } else if (batchHadMutation) {
+          this._consecutiveNonMutationIterations = 0;
+        }
+        // Reset zero-mutation counter when entering EXPLORING state
+        // (exploration is intentional there, tracked by StateMachine's explorationTurns)
+        if (currentState === AgentState.EXPLORING) {
           this._consecutiveNonMutationIterations = 0;
         }
       }

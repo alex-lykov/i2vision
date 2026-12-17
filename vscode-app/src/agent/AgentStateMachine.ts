@@ -789,13 +789,7 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
 
-  // EXPLORING → COMPLETE (budget exhausted / loop guard forces summarize turn)
-  {
-    from: AgentState.EXPLORING,
-    to: AgentState.COMPLETE,
-    event: AgentEvent.MAX_ITERATIONS,
-    description: 'Max iterations reached, forcing exploration summary',
-  },
+  
   {
     from: AgentState.EXPLORING,
     to: AgentState.COMPLETE,

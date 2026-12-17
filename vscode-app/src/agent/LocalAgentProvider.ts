@@ -255,16 +255,24 @@ export class LocalAgentProvider {
       if (providerJson && providerJson.model) {
         const { model } = providerJson;
         // Respect explicit YAML choices: if the user toggled a setting in the UI,
-        // thinkingExplicit=true marks it as authoritative. Don't let JSON clobber it.
+        // the corresponding *Explicit flag marks it as authoritative. Don't let
+        // JSON clobber it.
         const thinkingExplicit = finalConfig.model.thinkingExplicit === true;
+        const searchExplicit = finalConfig.model.searchExplicit === true;
+        const reasoningEffortExplicit = finalConfig.model.reasoningEffortExplicit === true;
+        const visionExplicit = finalConfig.model.visionExplicit === true;
+        const temperatureExplicit = finalConfig.model.temperatureExplicit === true;
+        const contextLengthExplicit = finalConfig.model.contextLengthExplicit === true;
+        const maxOutputTokensExplicit = finalConfig.model.maxOutputTokensExplicit === true;
+        const topPExplicit = finalConfig.model.topPExplicit === true;
         if (model.thinkingEnabled !== undefined && !thinkingExplicit) { finalConfig.model.thinkingEnabled = model.thinkingEnabled; jsonOverrides.add('thinkingEnabled'); }
-        if (model.searchEnabled !== undefined) { finalConfig.model.searchEnabled = model.searchEnabled; jsonOverrides.add('searchEnabled'); }
-        if (model.temperature !== undefined) { finalConfig.model.temperature = model.temperature; jsonOverrides.add('temperature'); }
-        if (model.contextLength !== undefined) { finalConfig.model.contextLength = model.contextLength; jsonOverrides.add('contextLength'); }
-        if (model.maxOutputTokens !== undefined) { finalConfig.model.maxOutputTokens = model.maxOutputTokens; jsonOverrides.add('maxOutputTokens'); }
-        if (model.topP !== undefined) { finalConfig.model.topP = model.topP; jsonOverrides.add('topP'); }
-        if (model.reasoningEffort !== undefined) { finalConfig.model.reasoningEffort = model.reasoningEffort; jsonOverrides.add('reasoningEffort'); }
-        if (model.visionEnabled !== undefined) { finalConfig.model.vision = model.visionEnabled; jsonOverrides.add('vision'); }
+        if (model.searchEnabled !== undefined && !searchExplicit) { finalConfig.model.searchEnabled = model.searchEnabled; jsonOverrides.add('searchEnabled'); }
+        if (model.temperature !== undefined && !temperatureExplicit) { finalConfig.model.temperature = model.temperature; jsonOverrides.add('temperature'); }
+        if (model.contextLength !== undefined && !contextLengthExplicit) { finalConfig.model.contextLength = model.contextLength; jsonOverrides.add('contextLength'); }
+        if (model.maxOutputTokens !== undefined && !maxOutputTokensExplicit) { finalConfig.model.maxOutputTokens = model.maxOutputTokens; jsonOverrides.add('maxOutputTokens'); }
+        if (model.topP !== undefined && !topPExplicit) { finalConfig.model.topP = model.topP; jsonOverrides.add('topP'); }
+        if (model.reasoningEffort !== undefined && !reasoningEffortExplicit) { finalConfig.model.reasoningEffort = model.reasoningEffort; jsonOverrides.add('reasoningEffort'); }
+        if (model.visionEnabled !== undefined && !visionExplicit) { finalConfig.model.vision = model.visionEnabled; jsonOverrides.add('vision'); }
         this.log(`JSON overrides applied for provider "${finalConfig.model.provider}": ${[...jsonOverrides].join(', ')}`);
       }
     } catch {
@@ -480,8 +488,17 @@ export class LocalAgentProvider {
         // A value written in the agent YAML is an explicit choice; a missing
         // key lets the provider apply its own default.
         thinkingExplicit: yamlConfig.model?.thinkingEnabled !== undefined,
-        thinkingSupported: yamlConfig.model?.thinkingSupported ?? false,
         searchEnabled: yamlConfig.model?.searchEnabled ?? false,
+        searchExplicit: yamlConfig.model?.searchEnabled !== undefined,
+        reasoningEffort: yamlConfig.model?.reasoningEffort,
+        reasoningEffortExplicit: yamlConfig.model?.reasoningEffort !== undefined,
+        vision: yamlConfig.model?.vision,
+        visionExplicit: yamlConfig.model?.vision !== undefined,
+        temperatureExplicit: yamlConfig.model?.temperature !== undefined,
+        contextLengthExplicit: yamlConfig.model?.contextLength !== undefined,
+        maxOutputTokensExplicit: yamlConfig.model?.maxOutputTokens !== undefined,
+        topPExplicit: yamlConfig.model?.topP !== undefined,
+        thinkingSupported: yamlConfig.model?.thinkingSupported ?? false,
         // Default on: when the model declares experimental_supported_tools the
         // allow-list is enforced unless the user turned it off.
         experimentalToolsEnabled: (yamlConfig.model as any)?.experimentalToolsEnabled ?? true
@@ -840,10 +857,11 @@ export class LocalAgentProvider {
       isActive: config.isActive,
       systemPromptTemplate: config.systemPromptTemplate,
       templateVariables: config.templateVariables,
-      // `thinkingExplicit` is runtime state derived from whether the file has a
-      // `thinkingEnabled` key. Persisting it would write an internal flag into a
-      // user-editable file and make every later load look "explicit".
-      model: { ...config.model, thinkingExplicit: undefined },
+      // `thinkingExplicit` and sibling explicit flags are runtime state derived
+      // from whether the file has the corresponding setting key. Persisting them
+      // would write internal flags into a user-editable file and make every later
+      // load look "explicit".
+      model: { ...config.model, thinkingExplicit: undefined, searchExplicit: undefined, reasoningEffortExplicit: undefined, visionExplicit: undefined, temperatureExplicit: undefined, contextLengthExplicit: undefined, maxOutputTokensExplicit: undefined, topPExplicit: undefined },
       llm: { ...config.llm },
       formattingRules: { ...config.formattingRules },
       iterationSettings: { ...config.iterationSettings },
@@ -897,7 +915,7 @@ export class LocalAgentProvider {
   /**
    * Update configuration for a layer (provider/model changes)
    */
-  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean; reasoningEffort?: string; vision?: boolean; experimentalToolsEnabled?: boolean }): Promise<void> {
+  async updateConfig(layer: string, updates: { provider?: string; model?: string; thinkingEnabled?: boolean; searchEnabled?: boolean; reasoningEffort?: string; vision?: boolean; experimentalToolsEnabled?: boolean; temperature?: number; contextLength?: number; maxOutputTokens?: number; topP?: number }): Promise<void> {
     const layerName = layer.toLowerCase();
     const cacheKey = `agent-${layerName}`;
 
@@ -913,17 +931,35 @@ export class LocalAgentProvider {
     }
     if (updates.thinkingEnabled !== undefined) {
       config.model.thinkingEnabled = updates.thinkingEnabled;
-      // The user flipped the toggle — from now on the value is authoritative.
       config.model.thinkingExplicit = true;
     }
     if (updates.searchEnabled !== undefined) {
       config.model.searchEnabled = updates.searchEnabled;
+      config.model.searchExplicit = true;
     }
     if (updates.reasoningEffort !== undefined) {
       config.model.reasoningEffort = updates.reasoningEffort;
+      config.model.reasoningEffortExplicit = true;
     }
     if (updates.vision !== undefined) {
       config.model.vision = updates.vision;
+      config.model.visionExplicit = true;
+    }
+    if (updates.temperature !== undefined) {
+      config.model.temperature = updates.temperature;
+      config.model.temperatureExplicit = true;
+    }
+    if (updates.contextLength !== undefined) {
+      config.model.contextLength = updates.contextLength;
+      config.model.contextLengthExplicit = true;
+    }
+    if (updates.maxOutputTokens !== undefined) {
+      config.model.maxOutputTokens = updates.maxOutputTokens;
+      config.model.maxOutputTokensExplicit = true;
+    }
+    if (updates.topP !== undefined) {
+      config.model.topP = updates.topP;
+      config.model.topPExplicit = true;
     }
     if (updates.experimentalToolsEnabled !== undefined) {
       config.model.experimentalToolsEnabled = updates.experimentalToolsEnabled;

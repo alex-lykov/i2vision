@@ -291,6 +291,8 @@
     .task-sidebar-body{flex:1 1 auto;overflow-y:auto;padding:12px}
     .task-item{padding:10px 12px;border:1px solid var(--vscode-widget-border);border-radius:6px;margin-bottom:8px;font-size:0.85em;background:var(--vscode-editor-background);transition:border-color .15s ease}
     .task-item:hover{border-color:var(--vscode-focusBorder)}
+    /* @task:T51 — the task bound to the running session turn. */
+    .task-item.current{border-color:var(--vscode-focusBorder);background:var(--vscode-list-activeSelectionBackground,#09345e14);box-shadow:inset 3px 0 0 var(--vscode-progressBar-background)}
     .task-item-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
     .task-item-heading{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
     .task-item .task-title{font-weight:600;word-break:break-word;line-height:1.3}
@@ -302,6 +304,7 @@
     .task-chip.type-chore{background:var(--vscode-descriptionForeground);color:var(--vscode-editor-background)}
     .task-chip.prio-p0{background:var(--vscode-errorForeground);color:#fff}
     .task-chip.prio-p1{background:var(--vscode-charts-orange,#d18616);color:#fff}
+    .task-chip.prio-p2{background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
     .task-progress{height:4px;border-radius:2px;background:var(--vscode-editorWidget-border);margin:6px 0 2px;overflow:hidden}
     .task-progress-fill{height:100%;background:var(--vscode-charts-blue,#3794ff);transition:width .2s ease}
     .task-item .task-status{font-size:0.8em;color:var(--vscode-descriptionForeground);margin-top:4px;line-height:1.35}
@@ -311,11 +314,21 @@
     .task-badge.completed,.task-badge.done{background:var(--vscode-charts-green,#89d185);color:#0b2e0b}
     .task-badge.failed,.task-badge.error{background:var(--vscode-errorForeground);color:#fff}
     .task-badge.cancelled,.task-badge.stopped{background:var(--vscode-descriptionForeground);color:var(--vscode-editor-background)}
+    /* @task:T51 — statuses the disk tracker actually emits (TaskStatus). */
+    .task-badge.candidate{background:transparent;color:var(--vscode-descriptionForeground);border:1px dashed var(--vscode-descriptionForeground)}
+    .task-badge.in-progress{background:var(--vscode-charts-blue,#3794ff);color:#fff}
+    .task-badge.blocked{background:var(--vscode-charts-orange,#d18616);color:#fff}
+    .task-badge.pending{background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
     .task-meta{font-size:0.72em;color:var(--vscode-descriptionForeground);margin-top:6px;display:flex;gap:10px;flex-wrap:wrap}
     .task-tools-row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:flex-end}
     .task-tools-row .task-tool-btn{font-size:0.72em;padding:3px 8px}
     .task-empty{padding:24px 16px;color:var(--vscode-descriptionForeground);font-size:0.85em;text-align:center}
     .task-summary{font-size:0.75em;color:var(--vscode-descriptionForeground);padding:6px 12px;border-bottom:1px solid var(--vscode-editorWidget-border)}
+    /* @task:T51 — group separators (tracked / candidates / live) and the sort control. */
+    .task-group-label{font-size:0.68em;text-transform:uppercase;letter-spacing:0.05em;font-weight:700;color:var(--vscode-descriptionForeground);margin:10px 0 4px;padding:0 2px}
+    .task-group-label:first-child{margin-top:0}
+    .task-toolbar .task-sort{padding:4px 6px;border:1px solid var(--vscode-input-border);border-radius:4px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font-size:0.78em;flex:0 0 auto}
+    .task-item .task-detail{font-size:0.78em;color:var(--vscode-descriptionForeground);margin-top:4px;line-height:1.35;padding-top:5px;border-top:1px solid var(--vscode-editorWidget-border);font-style:italic}
 
     /* History sidebar (hidden off-canvas by default) */
     .history-sidebar{position:fixed;right:0;top:0;bottom:0;width:320px;background:var(--vscode-sideBar-background);border-left:1px solid var(--vscode-sideBar-border);transform:translateX(100%);transition:transform 0.2s ease;z-index:100;display:flex;flex-direction:column;box-shadow:-2px 0 8px rgba(0,0,0,0.3)}
@@ -659,6 +672,12 @@
       <input type="text" class="task-filter" id="taskFilterInput" placeholder="Filter tasks…" oninput="applyTaskFilter()" />
       <button class="task-tool-btn active" id="taskFilterAll" onclick="setTaskFilter('all')" title="Show every task (active + finished)">All tasks</button>
       <button class="task-tool-btn" id="taskFilterActive" onclick="setTaskFilter('active')" title="Show only tasks still running">Active only</button>
+      <select class="task-sort" id="taskSortSelect" onchange="setTaskSort(this.value)" title="Sort tasks">
+        <option value="id">Sort: ID</option>
+        <option value="priority">Sort: Priority</option>
+        <option value="status">Sort: Status</option>
+        <option value="updated">Sort: Recently updated</option>
+      </select>
       <button class="task-tool-btn" id="taskRefreshBtn" onclick="refreshAgentTasks()" title="Reload the task list from the extension host"><span class="codicon codicon-refresh"></span>Refresh</button>
       <button class="task-tool-btn" id="taskClearBtn" onclick="clearCompletedTasks()" title="Remove finished tasks from the list"><span class="codicon codicon-clear-all"></span>Clear</button>
     </div>
@@ -1170,6 +1189,40 @@
     // ---- Agent Tasks viewer state ----
     var __taskFilterMode = 'all'; // 'all' | 'active'
     var __taskQuery = '';
+    // @task:T51 — ordering control for the task list.
+    var __taskSort = 'id'; // 'id' | 'priority' | 'status' | 'updated'
+
+    function setTaskSort(mode) {
+      __taskSort = ['id', 'priority', 'status', 'updated'].indexOf(mode) !== -1 ? mode : 'id';
+      renderAgentTasks();
+    }
+
+    // @task:T51 — rank helpers for the ordering control. Unknown values sort last.
+    function taskPriorityRank(p) {
+      var m = /^P(\d)$/i.exec(String(p || ''));
+      return m ? Number(m[1]) : 99;
+    }
+    function taskStatusRank(s) {
+      var order = { 'in-progress': 0, 'pending': 1, 'blocked': 2, 'running': 3, 'candidate': 4, 'done': 5, 'completed': 6 };
+      return order.hasOwnProperty(String(s || '').toLowerCase()) ? order[String(s || '').toLowerCase()] : 8;
+    }
+    function compareTasks(a, b) {
+      var ka = String((a && a.id) || ''), kb = String((b && b.id) || '');
+      if (__taskSort === 'priority') {
+        var d = taskPriorityRank(a && a.priority) - taskPriorityRank(b && b.priority);
+        return d !== 0 ? d : ka.localeCompare(kb);
+      }
+      if (__taskSort === 'status') {
+        var ds = taskStatusRank(a && a.status) - taskStatusRank(b && b.status);
+        return ds !== 0 ? ds : ka.localeCompare(kb);
+      }
+      if (__taskSort === 'updated') {
+        var ua = Date.parse(String((a && a.updated) || '')) || (a && a.startedAt) || 0;
+        var ub = Date.parse(String((b && b.updated) || '')) || (b && b.startedAt) || 0;
+        return ub - ua || ka.localeCompare(kb);
+      }
+      return ka.localeCompare(kb);
+    }
 
     function toggleTaskViewer() {
       const el = document.getElementById('taskSidebar');
@@ -1259,11 +1312,31 @@
         return;
       }
 
-      body.innerHTML = filtered.map(function(t){
-        var title = escapeHtmlTask((t && (t.title || t.name || t.id)) || 'Task');
-        var status = String((t && t.status) || 'running');
-        var statusClass = escapeHtmlTask(status.toLowerCase());
-        var detail = (t && t.detail) ? '<div class="task-status">' + escapeHtmlTask(t.detail) + '</div>' : '';
+      // @task:T51 — ordering control, then group separators (tracked / candidates / live).
+      var sorted = filtered.slice().sort(compareTasks);
+      var GROUP_LABELS = { tracked: 'Tasks', candidate: 'Candidates', live: 'Live activity' };
+      var cards = [];
+      var lastGroup = null;
+      sorted.forEach(function(t){
+        var group = String((t && t.group) || 'tracked');
+        if (group !== lastGroup) {
+          cards.push('<div class="task-group-label">' + escapeHtmlTask(GROUP_LABELS[group] || group) + '</div>');
+          lastGroup = group;
+        }
+        cards.push(taskCardHtml(t));
+      });
+      body.innerHTML = cards.join('');
+    }
+
+    // @task:T51 — one task card. Escapes every interpolation, highlights the
+    // session-bound task, and drops a detail line that merely repeats the badge.
+    function taskCardHtml(t) {
+      var title = escapeHtmlTask((t && (t.title || t.name || t.id)) || 'Task');
+      var status = String((t && t.status) || 'running');
+      var statusClass = escapeHtmlTask(status.toLowerCase());
+        // @task:T51 — skip a detail line that merely repeats the badge status.
+        var detailText = (t && t.detail && String(t.detail).toLowerCase() !== status.toLowerCase()) ? String(t.detail) : '';
+        var detail = detailText ? '<div class="task-detail">' + escapeHtmlTask(detailText) + '</div>' : '';
 
         // Type / priority chips — mirrors the task frontmatter fields.
         var type = (t && t.type) ? String(t.type).toLowerCase() : '';
@@ -1296,11 +1369,11 @@
         }
         var toolsRow = tools.length ? '<div class="task-tools-row">' + tools.join('') + '</div>' : '';
 
-        return '<div class="task-item" data-task-id="' + escapeHtmlTask((t && t.id) || '') + '">' +
+        var currentClass = (t && t.current) ? ' current' : '';
+        return '<div class="task-item' + currentClass + '" data-task-id="' + escapeHtmlTask((t && t.id) || '') + '">' +
           '<div class="task-item-header"><div class="task-item-heading"><div class="task-title">' + title + '</div>' + chipsRow + '</div>' +
           '<span class="task-badge ' + statusClass + '">' + escapeHtmlTask(status) + '</span></div>' +
           progressBar + detail + meta + toolsRow + '</div>';
-      }).join('');
     }
 
     function taskAction(action, id) {

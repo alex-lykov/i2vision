@@ -190,7 +190,10 @@ export class AgentTabManager {
       id: t.id, title: t.title, type: t.type, priority: t.priority,
       status: t.status, progress: t.progress,
       created: t.created, updated: t.updated, filePath: t.filePath,
-      detail: t.status, startedAt: Date.parse(t.created) || undefined,
+      // @task:T51 — detail is the newest `## Log` entry, not a repeat of the
+      // status badge; falls back to the status only when the log is empty.
+      detail: t.log.length ? this.truncateForLog(t.log[t.log.length - 1], 100) : t.status,
+      startedAt: Date.parse(t.created) || undefined,
     }));
     const candidates = tracker.listCandidates().map((t) => ({
       id: t.id, title: t.title, type: t.type, priority: t.priority,
@@ -649,10 +652,10 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
           this.sendToWebview({ command: 'stopped', timestamp: Date.now() });
           break;
         }
-        this.log(`[chunk] type=${chunk.type} ` +
-          (chunk.type === 'reasoning' ? `rlen=${chunk.reasoning?.length} preview=${JSON.stringify((chunk.reasoning||'').slice(0,40))}` :
-           chunk.type === 'thinking'  ? `msg=${JSON.stringify((chunk.message||'').slice(0,60))}` :
-           chunk.type === 'text'      ? `tlen=${chunk.text?.length} preview=${JSON.stringify((chunk.text||'').slice(0,40))}` : ''));
+        // this.log(`[chunk] type=${chunk.type} ` +
+        //   (chunk.type === 'reasoning' ? `rlen=${chunk.reasoning?.length} preview=${JSON.stringify((chunk.reasoning||'').slice(0,40))}` :
+        //    chunk.type === 'thinking'  ? `msg=${JSON.stringify((chunk.message||'').slice(0,60))}` :
+        //    chunk.type === 'text'      ? `tlen=${chunk.text?.length} preview=${JSON.stringify((chunk.text||'').slice(0,40))}` : ''));
         switch (chunk.type) {
           case 'reasoning':
             this.sendToWebview({ command: 'reasoning', reasoning: chunk.reasoning, timestamp: chunk.timestamp });
@@ -660,7 +663,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
             // Batch reasoning-token logs ~100ms to reduce per-token volume
             const now = Date.now();
             if (now - _lastReasoningLogTime >= 100) {
-              this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
+              //this.log(`[reasoning] +${chunk.reasoning.length} -> total=${accumulatedReasoning.length}`);
               _lastReasoningLogTime = now;
             }
             break;
@@ -1453,10 +1456,11 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.searchEnabled = enabled;
+      agentConfig.model.searchExplicit = true;
       await this.agentProvider.updateConfig(tabState.layer, { searchEnabled: enabled });
       await this.persistProviderModelSetting(agentConfig.model.provider, { searchEnabled: enabled });
       if (this.currentAgentBridge) {
-        this.currentAgentBridge.updateConfig({ searchEnabled: enabled });
+        this.currentAgentBridge.updateConfig({ searchEnabled: enabled, searchExplicit: true });
       }
       this.sendToWebview({ command: 'search_changed', enabled });
     } catch (error: any) {
@@ -1472,10 +1476,11 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.reasoningEffort = effort;
+      agentConfig.model.reasoningEffortExplicit = true;
       await this.agentProvider.updateConfig(tabState.layer, { reasoningEffort: effort });
       await this.persistProviderModelSetting(agentConfig.model.provider, { reasoningEffort: effort });
       if (this.currentAgentBridge) {
-        this.currentAgentBridge.updateConfig({ reasoningEffort: effort });
+        this.currentAgentBridge.updateConfig({ reasoningEffort: effort, reasoningEffortExplicit: true });
       }
       this.sendToWebview({ command: 'reasoning_effort_changed', effort });
     } catch (error: any) {
@@ -1491,10 +1496,11 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);
       agentConfig.model.vision = enabled;
+      agentConfig.model.visionExplicit = true;
       await this.agentProvider.updateConfig(tabState.layer, { vision: enabled });
       await this.persistProviderModelSetting(agentConfig.model.provider, { visionEnabled: enabled });
       if (this.currentAgentBridge) {
-        this.currentAgentBridge.updateConfig({ vision: enabled });
+        this.currentAgentBridge.updateConfig({ vision: enabled, visionExplicit: true });
       }
       this.sendToWebview({ command: 'vision_changed', enabled });
     } catch (error: any) {

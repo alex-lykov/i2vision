@@ -141,6 +141,23 @@ Example:
         if (command.includes(' && ')) {
           command = command.replace(/ && /g, '; ');
         }
+
+        // Translate common Unix-only commands to PowerShell equivalents so
+        // models that emit grep/head/ls/cat don't get CommandNotFoundException
+        // on Windows. Applied at command boundaries (start or after | ; &).
+        const unixToPs: Array<[RegExp, string]> = [
+          [/(^|[\s|;&])\bgrep\b/g, '$1Select-String'],
+          [/(^|[\s|;&])\bhead\s+(-n\s+)?(\d+)\b/g, '$1Select-Object -First $3'],
+          [/(^|[\s|;&])\bhead\b/g, '$1Select-Object -First 10'],
+          [/(^|[\s|;&])\bls\b/g, '$1Get-ChildItem'],
+          [/(^|[\s|;&])\bcat\b/g, '$1Get-Content'],
+          [/(^|[\s|;&])\brm\b/g, '$1Remove-Item'],
+          [/(^|[\s|;&])\bcp\b/g, '$1Copy-Item'],
+          [/(^|[\s|;&])\bmv\b/g, '$1Move-Item'],
+        ];
+        for (const [re, repl] of unixToPs) {
+          command = command.replace(re, repl);
+        }
       }
       
       // Classify command as long-running or short (build vs server)

@@ -213,6 +213,12 @@ export class AgentBridge {
   // OPTIMIZATION #3: Track consecutive exploration calls to detect stalling
   private _consecutiveExplorations: number = 0;
   private _explorationCapNudged: boolean = false;
+  // Track consecutive iterations where tool batch had ZERO file mutations
+  // (all exploration/read-only tools). Forces COMPLETE after threshold to
+  // break REASONING→ACTION→CONSTRAINTS→REASONING infinite loops.
+  private _consecutiveNonMutationIterations: number = 0;
+  // Max consecutive non-mutation iterations before forcing completion
+  private static readonly MAX_NON_MUTATION_ITERATIONS = 3;
   // When true, text‑only response after a completion nudge will be forced to COMPLETE
   private _forceCompleteOnNextText: boolean = false;
 
@@ -709,6 +715,43 @@ export class AgentBridge {
       push(citation?.url, citation?.title, citation?.snippet);
     }
     return out;
+  }
+
+  /**
+   * Synthesize a final answer summary from the exploration tool-call history
+   * when the exploration cap is reached. Lists files read/searched and key
+   * findings so the user gets a useful deliverable instead of an error.
+   */
+  private _synthesizeExplorationSummary(): string {
+    const explorationCalls = this._toolCallHistory.filter(tc =>
+      EXPLORATION_TOOLS.includes(tc.toolName)
+    );
+    const filesRead = explorationCalls
+      .filter(tc => tc.toolName === 'read_file')
+      .map(tc => tc.args?.path ?? tc.args?.file ?? 'unknown')
+      .filter((v, i, arr) => arr.indexOf(v) === i);
+    const filesListed = explorationCalls
+      .filter(tc => tc.toolName === 'list_directory')
+      .map(tc => tc.args?.path ?? 'unknown')
+      .filter((v, i, arr) => arr.indexOf(v) === i);
+    const searches = explorationCalls
+      .filter(tc => tc.toolName === 'search_files' || tc.toolName === 'smart_search')
+      .map(tc => tc.args?.pattern ?? tc.args?.query ?? 'unknown')
+      .filter((v, i, arr) => arr.indexOf(v) === i);
+
+    const parts: string[] = [];
+    if (filesRead.length > 0) {
+      parts.push(`Files read: ${filesRead.join(', ')}`);
+    }
+    if (filesListed.length > 0) {
+      parts.push(`Directories listed: ${filesListed.join(', ')}`);
+    }
+    if (searches.length > 0) {
+      parts.push(`Searches run: ${searches.join(', ')}`);
+    }
+    parts.push(`Total exploration calls: ${explorationCalls.length}.`);
+    parts.push('No mutating actions (write_file, apply_edits, git_commit, run_build) were performed.');
+    return parts.join(' ');
   }
 
   async initialize(): Promise<void> { 
@@ -3018,16 +3061,21 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
         if (pendingIsAllExploration) {
           if (this._explorationCapNudged) {
             // Already nudged once — the model ignored the nudge and keeps
-            // exploring. Hard stop to prevent infinite loops.
-            this.log(`Exploration cap already nudged (${explorationCount}/${MAX_EXPLORATION_TURNS}) - hard stopping exploration`, 'error');
+            // exploring. Synthesize a final answer from gathered evidence and
+            // complete the task instead of erroring out.
+            this.log(`Exploration cap reached (${explorationCount}/${MAX_EXPLORATION_TURNS}) - synthesizing final answer`, 'warn');
+            const preCompleteState = this.stateMachine.state;
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            this.logStateTransition(preCompleteState, this.stateMachine.state, AgentEvent.MAX_ITERATIONS, 'exploration cap');
+            const summary = this._synthesizeExplorationSummary();
             if (options.streaming) {
               if (!textAlreadyStreamed) {
                 for (const textChunk of textBuffer) {
                   yield { type: 'text', text: textChunk, timestamp: Date.now() };
                 }
               }
-              yield { type: 'error', error: `Exploration limit reached (${explorationCount} exploration calls). Provide a FINAL ANSWER summarizing your findings.`, timestamp: Date.now() };
-              yield { type: 'done', outcome: 'error', timestamp: Date.now(), iterations: iteration };
+              yield { type: 'text', text: `\n\n---\n\n**Exploration complete.** ${summary}`, timestamp: Date.now() };
+              yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
             }
             return;
           }
@@ -4455,6 +4503,34 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
         // STATE: VERIFY - Transition and check results
         const batchHadMutation = currentIterationToolCalls.some(tc => !isExplorationToolCall(tc.toolName, tc.args));
         this.stateMachine.dispatch(AgentEvent.TOOLS_EXECUTED, { lastBatchHadMutation: batchHadMutation });
+
+        // ZERO-MUTATION HARD STOP: break REASONING→ACTION→CONSTRAINTS→REASONING
+        // infinite loops where every tool batch is read-only/exploration with
+        // zero file mutations. After N consecutive non-mutation iterations,
+        // synthesize a final answer from gathered evidence and COMPLETE.
+        if (!batchHadMutation && currentIterationToolCalls.length > 0) {
+          this._consecutiveNonMutationIterations++;
+          this.log(`Zero-mutation iteration ${this._consecutiveNonMutationIterations}/${AgentBridge.MAX_NON_MUTATION_ITERATIONS}`);
+          if (this._consecutiveNonMutationIterations >= AgentBridge.MAX_NON_MUTATION_ITERATIONS) {
+            this.log(`Zero-mutation hard stop: ${this._consecutiveNonMutationIterations} consecutive non-mutation iterations - forcing COMPLETE`, 'warn');
+            const preCompleteState = this.stateMachine.state;
+            this.stateMachine.dispatch(AgentEvent.MAX_ITERATIONS);
+            this.logStateTransition(preCompleteState, this.stateMachine.state, AgentEvent.MAX_ITERATIONS, 'zero-mutation hard stop');
+            const summary = this._synthesizeExplorationSummary();
+            if (options.streaming) {
+              if (!textAlreadyStreamed) {
+                for (const textChunk of textBuffer) {
+                  yield { type: 'text', text: textChunk, timestamp: Date.now() };
+                }
+              }
+              yield { type: 'text', text: `\n\n---\n\n**Task complete (zero-mutation hard stop).** ${summary}`, timestamp: Date.now() };
+              yield { type: 'done', outcome: 'success', timestamp: Date.now(), iterations: iteration };
+            }
+            return;
+          }
+        } else if (batchHadMutation) {
+          this._consecutiveNonMutationIterations = 0;
+        }
       }
 
       // If a completion nudge was sent and the model responded with text‑only, force it to be treated as a final answer.

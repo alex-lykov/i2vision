@@ -659,15 +659,37 @@ export const TRANSITIONS: StateTransition[] = [
     }),
   },
   
-  // REASONING → ACTION (LLM returned tools during reasoning)
+  // REASONING → ACTION (LLM returned tools during reasoning, at least one non-exploration/mutating)
   { 
     from: AgentState.REASONING, 
     to: AgentState.ACTION, 
     event: AgentEvent.TOOL_CALLS_RECEIVED,
-    description: 'Tools received during reasoning, executing',
+    guard: (ctx) => {
+      const calls = ctx.validatedToolCalls ?? ctx.pendingToolCalls ?? [];
+      return calls.length > 0 && calls.some(tc => !isExplorationToolCall(tc.toolName, tc.args));
+    },
+    description: 'Tools received during reasoning, executing (at least one mutating/action tool)',
     action: (ctx) => ({ 
       consecutiveReasoning: 0,
       consecutiveTextOnly: 0,
+    }),
+  },
+
+  // REASONING → EXPLORING (all tool calls during reasoning are read-only/exploration;
+  // enter exploring state so explorationTurns budget and EXPLORING→COMPLETE apply)
+  {
+    from: AgentState.REASONING,
+    to: AgentState.EXPLORING,
+    event: AgentEvent.TOOL_CALLS_RECEIVED,
+    guard: (ctx) => {
+      const calls = ctx.validatedToolCalls ?? ctx.pendingToolCalls ?? [];
+      return calls.length > 0 && calls.every(tc => isExplorationToolCall(tc.toolName, tc.args));
+    },
+    description: 'All reasoning tool calls are exploration-only, entering exploring state',
+    action: (ctx) => ({
+      consecutiveReasoning: 0,
+      consecutiveTextOnly: 0,
+      explorationTurns: (ctx.explorationTurns || 0) + 1,
     }),
   },
   

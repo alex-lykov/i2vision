@@ -7,18 +7,26 @@
 
 /**
  * Provider Capability Registry — the runtime store for YAML-managed provider
- * overlays.
+ * overlays and shared secrets.
  *
  * The hardcoded `PROVIDER_PROFILES` in `ProviderProfile.ts` stays the base
  * schema. A YAML capability file
- * (`resources/providers/<providerId>.yaml` `providerCapabilities` field) may override individual
- * fields; `applyProviderOverlay()` merges an overlay onto its base profile so
- * synchronous consumers (`getProviderProfile`, `buildToggleSupport`,
- * `reconcileProviderSettings`) transparently read the merged view.
+ * (`resources/providers/<providerId>.yaml` `providerCapabilities` field) may
+ * override individual fields; `applyProviderOverlay()` merges an overlay onto
+ * its base profile so synchronous consumers (`getProviderProfile`,
+ * `buildToggleSupport`, `reconcileProviderSettings`) transparently read the
+ * merged view.
  *
- * This is the seam that lets elements migrate one at a time: a field moves from
- * TypeScript into YAML by adding it to the overlay file; until then the base
- * value is used. (`@anchor:provider-capability-overlay`)
+ * A separate `secrets.yaml` (keyed by arbitrary dotted paths, e.g.
+ * `kili.search.apiKey`) holds shared API keys and other secrets. It is loaded
+ * once at activation and readable via `getSecret(path)`. Any provider
+ * `providerCapabilities.search.apiKey` subtree inside `secrets.yaml` is also
+ * merged into the corresponding provider's capability overlay so
+ * `WebSearchTool` reads keys through the existing profile path.
+ *
+ * This is the seam that lets elements migrate one at a time: a field moves
+ * from TypeScript into YAML by adding it to the overlay file; until then the
+ * base value is used. (`@anchor:provider-capability-overlay`)
  */
 
 import type { ProviderProfile } from './ProviderProfile';
@@ -66,6 +74,8 @@ export function mergeOverlay(
 
 class ProviderCapabilityRegistry {
   private overlays = new Map<string, ProviderProfileOverlay>();
+  /** General secret store keyed by dotted path (e.g. `kili.search.apiKey`). */
+  private secrets = new Map<string, unknown>();
 
   /** Register (or replace) the overlay for a provider id. */
   set(providerId: string, overlay: ProviderProfileOverlay): void {
@@ -82,9 +92,29 @@ class ProviderCapabilityRegistry {
     return [...this.overlays.keys()];
   }
 
-  /** Drop all overlays (tests / reload). */
+  /** Store a secret under a dotted path (e.g. `kili.search.apiKey`). */
+  setSecret(path: string, value: unknown): void {
+    this.secrets.set(path, value);
+  }
+
+  /** Read a secret by dotted path, traversing nested objects if the value is
+   * itself an object. Returns `undefined` when nothing is stored at `path`. */
+  getSecret(path: string): unknown {
+    const segments = path.split('.');
+    let node: unknown = this.secrets.get(segments[0]);
+    if (node === undefined) return undefined;
+    for (let i = 1; i < segments.length; i++) {
+      if (node === null || typeof node !== 'object' || Array.isArray(node)) return undefined;
+      node = (node as Record<string, unknown>)[segments[i]];
+      if (node === undefined) return undefined;
+    }
+    return node;
+  }
+
+  /** Drop all overlays and secrets (tests / reload). */
   clear(): void {
     this.overlays.clear();
+    this.secrets.clear();
   }
 }
 
@@ -100,4 +130,9 @@ export function applyProviderOverlay(base: ProviderProfile): ProviderProfile {
   const overlay = providerCapabilityRegistry.get(base.id);
   if (!overlay) return base;
   return mergeOverlay(base, overlay);
+}
+
+/** Read a shared secret by dotted path (e.g. `kili.search.apiKey`). */
+export function getSecret(path: string): unknown {
+  return providerCapabilityRegistry.getSecret(path);
 }

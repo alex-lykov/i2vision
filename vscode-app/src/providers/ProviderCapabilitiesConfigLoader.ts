@@ -15,6 +15,12 @@
  * base schema; a definition's `providerCapabilities` field overrides only what
  * it declares, so elements migrate one at a time.
  *
+ * Also loads `.vscode/i2vision/providers/secrets.yaml` as a general secret
+ * store keyed by dotted paths (e.g. `kili.search.apiKey`). Any
+ * `providerCapabilities` subtree inside secrets.yaml is additionally merged
+ * into the corresponding provider's capability overlay so `WebSearchTool`
+ * reads keys through the existing profile path.
+ *
  * Replaces the legacy `resources/provider-capabilities/` directory —
  * capability data now lives in the same file as the provider definition
  * under `resources/providers/<id>.yaml` `providerCapabilities`.
@@ -44,6 +50,7 @@ export class ProviderCapabilitiesConfigLoader {
     const loaded: string[] = [];
     await this.loadDir(this.builtinsDir, loaded);
     await this.loadDir(this.overridesDir, loaded);
+    await this.loadSecrets();
     return loaded;
   }
 
@@ -76,22 +83,6 @@ export class ProviderCapabilitiesConfigLoader {
     const content = await fs.promises.readFile(configPath, 'utf-8');
     const parsed = (yaml.load(content) || {}) as Record<string, unknown>;
 
-    // secrets.yaml special case: a map of providerId -> { providerCapabilities: {...} }
-    // keeps every provider's API keys (and other secrets) in one gitignored file
-    // instead of one file per provider.
-    if (providerId === 'secrets' && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      let anyLoaded = false;
-      for (const [key, value] of Object.entries(parsed)) {
-        const block = value as { providerCapabilities?: Record<string, unknown> } | undefined;
-        if (!block || !block.providerCapabilities || typeof block.providerCapabilities !== 'object') continue;
-        const existing = (providerCapabilityRegistry.get(key)?.capabilities || {}) as Record<string, unknown>;
-        const merged = this.deepMerge(existing, block.providerCapabilities);
-        providerCapabilityRegistry.set(key, { capabilities: merged as any });
-        anyLoaded = true;
-      }
-      return anyLoaded;
-    }
-
     const caps = parsed.providerCapabilities;
     if (!caps || typeof caps !== 'object') return false;
 
@@ -101,6 +92,62 @@ export class ProviderCapabilitiesConfigLoader {
     const merged = this.deepMerge(existing, source);
     providerCapabilityRegistry.set(providerId, { capabilities: merged as any });
     return true;
+  }
+
+  /**
+   * Load `secrets.yaml` as a general secret store keyed by dotted paths.
+   * Every leaf is stored via `setSecret(fullPath, value)`. Any
+   * `providerCapabilities` subtree under a provider id is additionally merged
+   * into that provider's capability overlay.
+   */
+  private async loadSecrets(): Promise<void> {
+    const secretsPath = path.join(this.overridesDir, 'secrets.yaml');
+    if (!fs.existsSync(secretsPath)) return;
+
+    const content = await fs.promises.readFile(secretsPath, 'utf-8');
+    const parsed = yaml.load(content);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+
+    this.walkSecrets(parsed as Record<string, unknown>, '');
+  }
+
+  /** Recursively walk the secrets tree, storing leaves by dotted path and
+   * merging `providerCapabilities` subtrees into provider overlays. */
+  private walkSecrets(node: Record<string, unknown>, prefix: string): void {
+    for (const [key, value] of Object.entries(node)) {
+      const fullPath = prefix ? `${prefix}.${key}` : key;
+
+      if (key === 'providerCapabilities' && typeof value === 'object' && !Array.isArray(value) && prefix) {
+        // `prefix` is a provider id; merge its providerCapabilities into the overlay.
+        const providerId = prefix;
+        const existing = (providerCapabilityRegistry.get(providerId)?.capabilities || {}) as Record<string, unknown>;
+        const merged = this.deepMerge(existing, value as Record<string, unknown>);
+        providerCapabilityRegistry.set(providerId, { capabilities: merged as any });
+        // Still store the full dotted paths as secrets for general lookup.
+        this.storeLeaves(value as Record<string, unknown>, fullPath);
+        continue;
+      }
+
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        this.walkSecrets(value as Record<string, unknown>, fullPath);
+        continue;
+      }
+
+      // Leaf secret.
+      providerCapabilityRegistry.setSecret(fullPath, value);
+    }
+  }
+
+  /** Store every leaf of `node` under `basePath.key...` dotted paths. */
+  private storeLeaves(node: Record<string, unknown>, basePath: string): void {
+    for (const [key, value] of Object.entries(node)) {
+      const fullPath = `${basePath}.${key}`;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        this.storeLeaves(value as Record<string, unknown>, fullPath);
+        continue;
+      }
+      providerCapabilityRegistry.setSecret(fullPath, value);
+    }
   }
 
   private deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
@@ -123,7 +170,7 @@ export class ProviderCapabilitiesConfigLoader {
     return path.join(this.builtinsDir, `${providerId}.yaml`);
   }
 
-  /** Clear all registered overlays (tests / reload). */
+  /** Clear all registered overlays and secrets (tests / reload). */
   clear(): void {
     providerCapabilityRegistry.clear();
   }

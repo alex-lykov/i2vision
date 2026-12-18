@@ -7,6 +7,7 @@
 
 import * as vscode from 'vscode';
 import { ToolDefinition, ToolContext, SearchSource } from '../ToolTypes';
+import { getSecret } from '../../../providers/ProviderCapabilityRegistry';
 
 /**
  * web_search — client-side search tool for the Kilo provider.
@@ -88,9 +89,16 @@ function getWebSearchProvider(context: ToolContext): string {
 }
 
 function getWebSearchApiKey(context: ToolContext): string | undefined {
-  // Priority: provider profile > settings
+  // Priority: provider profile (from secrets.yaml merge or YAML overlay) >
+  // common secrets.yaml path > global settings
   const profileKey = context.providerProfile?.capabilities?.search?.apiKey;
   if (profileKey) return profileKey;
+
+  const provider = context.providerProfile?.id;
+  if (provider) {
+    const secretKey = getSecret(`${provider}.search.apiKey`) as string | undefined;
+    if (secretKey) return secretKey;
+  }
 
   const config = vscode.workspace.getConfiguration('i2vision');
   return config.get('webSearchApiKey') as string | undefined;

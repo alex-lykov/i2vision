@@ -93,7 +93,11 @@ function getWebSearchProvider(context: ToolContext): string {
   return (config.get('webSearchProvider') || 'exa') as string;
 }
 
-function getWebSearchApiKey(): string | undefined {
+function getWebSearchApiKey(context: ToolContext): string | undefined {
+  // Priority: provider profile > settings
+  const profileKey = context.providerProfile?.capabilities?.search?.apiKey;
+  if (profileKey) return profileKey;
+
   const config = vscode.workspace.getConfiguration('i2vision');
   return config.get('webSearchApiKey') as string | undefined;
 }
@@ -123,7 +127,7 @@ export const webSearchTool: ToolDefinition = {
   isReadOnly: true,
   handler: async (args: Record<string, any>, context: ToolContext) => {
     const provider = getWebSearchProvider(context);
-    const apiKey = getWebSearchApiKey();
+    const apiKey = getWebSearchApiKey(context);
     const maxResults = getWebSearchMaxResults();
 
     let results: SearchSource[];

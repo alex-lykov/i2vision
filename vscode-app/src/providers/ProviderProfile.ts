@@ -105,6 +105,12 @@ export interface ProviderSearchConfig {
    * Falls back to `i2vision.webSearchProvider` setting when not specified.
    */
   provider?: 'exa' | 'parallel' | 'kilo-exa';
+  /**
+   * API key for the search backend (Exa, Parallel).
+   * Falls back to `i2vision.webSearchApiKey` setting when not specified.
+   * Prefer setting via VS Code settings or env var for security.
+   */
+  apiKey?: string;
 }
 
 /**

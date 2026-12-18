@@ -42,7 +42,8 @@
             "serverTools": { "type": "array", "items": { "type": "string" } },
             "coexistWithFunctions": { "type": "boolean" },
             "systemRule": { "type": "string" },
-            "provider": { "type": "string", "enum": ["exa", "parallel", "kilo-exa"] }
+            "provider": { "type": "string", "enum": ["exa", "parallel", "kilo-exa"] },
+            "apiKey": { "type": "string" }
           }
         },
         "custom": {

@@ -1,5 +1,6 @@
 import { LLMTool, SearchResult } from '../../cliIntegration';
 import { TerminalManager } from '../TerminalManager';
+import type { ProviderProfile } from '../../providers/ProviderProfile';
 
 /**
  * Tool categories for organization and filtering
@@ -61,6 +62,8 @@ export interface ToolContext {
   log: (msg: string) => void;
   emitProgress: (event: ProgressEvent) => void;
   fileSnapshots: Map<string, string>;
+  /** Current provider profile (for provider-specific tool behavior). */
+  providerProfile?: ProviderProfile;
 }
 
 /**

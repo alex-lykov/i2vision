@@ -41,7 +41,8 @@
             "executor": { "type": "string", "enum": ["server", "proxy", "client", "none"] },
             "serverTools": { "type": "array", "items": { "type": "string" } },
             "coexistWithFunctions": { "type": "boolean" },
-            "systemRule": { "type": "string" }
+            "systemRule": { "type": "string" },
+            "provider": { "type": "string", "enum": ["exa", "parallel", "kilo-exa"] }
           }
         },
         "custom": {

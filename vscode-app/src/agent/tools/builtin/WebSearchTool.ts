@@ -13,7 +13,8 @@ import { ToolDefinition, ToolContext } from '../ToolTypes';
  *
  * Offered to the model only when the provider profile's search executor is
  * `client` (set via resources/providers/kilo.yaml `providerCapabilities.search.executor`).
- * The backend is chosen by the `i2vision.webSearchProvider` setting:
+ * The backend is chosen by the provider profile's `providerCapabilities.search.provider`
+ * field (falling back to `i2vision.webSearchProvider` setting):
  *   - `exa`      — Exa API (requires i2vision.webSearchApiKey)
  *   - `parallel` — Parallel API (requires i2vision.webSearchApiKey)
  *   - `kilo-exa` — routes through the Kilo gateway (no API key needed)
@@ -83,6 +84,25 @@ function formatForModel(results: SearchSource[]): string {
   return results.map((r, i) => `${i + 1}. ${r.title || '(no title)'}\n${r.url || ''}\n${r.snippet || ''}`).join('\n\n');
 }
 
+function getWebSearchProvider(context: ToolContext): string {
+  // Priority: provider profile > settings > default
+  const profileProvider = context.providerProfile?.capabilities?.search?.provider;
+  if (profileProvider) return profileProvider;
+
+  const config = vscode.workspace.getConfiguration('i2vision');
+  return (config.get('webSearchProvider') || 'exa') as string;
+}
+
+function getWebSearchApiKey(): string | undefined {
+  const config = vscode.workspace.getConfiguration('i2vision');
+  return config.get('webSearchApiKey') as string | undefined;
+}
+
+function getWebSearchMaxResults(): number {
+  const config = vscode.workspace.getConfiguration('i2vision');
+  return (config.get('webSearchMaxResults') || 10) as number;
+}
+
 export const webSearchTool: ToolDefinition = {
   name: 'web_search',
   description:
@@ -102,10 +122,9 @@ export const webSearchTool: ToolDefinition = {
   category: 'search',
   isReadOnly: true,
   handler: async (args: Record<string, any>, context: ToolContext) => {
-    const config = vscode.workspace.getConfiguration('i2vision');
-    const provider = (config.get('webSearchProvider') || 'exa') as string;
-    const apiKey = config.get('webSearchApiKey') as string | undefined;
-    const maxResults = (config.get('webSearchMaxResults') || 10) as number;
+    const provider = getWebSearchProvider(context);
+    const apiKey = getWebSearchApiKey();
+    const maxResults = getWebSearchMaxResults();
 
     let results: SearchSource[];
     try {

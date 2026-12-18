@@ -99,6 +99,12 @@ export interface ProviderSearchConfig {
    * though the request carries search. (`@anchor:search-capability`)
    */
   systemRule?: string;
+  /**
+   * Web search backend to use when `executor === 'client'`.
+   * Values: 'exa' | 'parallel' | 'kilo-exa'.
+   * Falls back to `i2vision.webSearchProvider` setting when not specified.
+   */
+  provider?: 'exa' | 'parallel' | 'kilo-exa';
 }
 
 /**
@@ -862,6 +868,7 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       '~z-ai/glm-latest:free',
       'z-ai/glm-5.3:free',
       'upstage/solar-mini-4-5-free',
+      'tencent/hy3',
     ],
     maxContextLength: 256000,
     baseUrl: 'https://ai-gateway.kilo.ai/api/v1',

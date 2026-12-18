@@ -17,6 +17,7 @@ import { ToolResultCompressor } from './ToolResultCompressor';
 import { SessionManagerBridge } from './AgentBridge.SessionManagerBridge';
 import { guardToolCall } from './toolGuard';
 import { invalidateSearchCache } from '../searchProvider';
+import { getProviderProfile } from '../providers/ProviderProfile';
 
 // -- Shared state exposed by both AgentBridge and ToolPipeline -----------------
 
@@ -45,7 +46,7 @@ export interface ToolPipelineHost {
   llmAdapter: any; // LLMAdapter
   sessionManager: any;
   sessionBridge: SessionManagerBridge;
-  config: { model: { id: string } };
+  config: { model: { id: string; provider: string } };
 
   // Mutable AgentBridge fields shared with the pipeline
   _forceActionMode: boolean;
@@ -57,7 +58,6 @@ export interface ToolPipelineHost {
   // Callbacks
   log(message: string, level?: 'info' | 'warn' | 'error'): void;
   emitProgress(event: any): void;
-
 }
 
 // -- Module --------------------------------------------------------------------
@@ -204,6 +204,7 @@ export class ToolPipeline {
         log: (msg: string) => this.log(msg),
         emitProgress: (e: any) => this.host.emitProgress(e),
         fileSnapshots: this.host._fileSnapshots,
+        providerProfile: getProviderProfile(this.host.config.model.provider),
       };
 
       this.log(`TOOL EXEC START: ${toolCall.name} args=${JSON.stringify(toolCall.arguments)}`, 'info');

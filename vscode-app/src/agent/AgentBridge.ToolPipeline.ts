@@ -12,7 +12,7 @@
 
 import * as fs from 'fs';
 import { LLMToolCall } from '../cliIntegration';
-import { ToolContext } from './tools';
+import { ToolContext, ToolResult, SearchSource } from './tools';
 import { ToolResultCompressor } from './ToolResultCompressor';
 import { SessionManagerBridge } from './AgentBridge.SessionManagerBridge';
 import { guardToolCall } from './toolGuard';
@@ -90,7 +90,7 @@ export class ToolPipeline {
 
   // ---- Tool Execution -------------------------------------------------------
 
-  async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
+  async executeTool(toolCall: LLMToolCall): Promise<ToolResult> {
     const toolDef = this.host.toolRegistry.getTool(toolCall.name);
     const schema = toolDef ? { parameters: toolDef.parameters } : undefined;
     { const __guard = guardToolCall(toolCall.name, (toolCall.arguments as any) || {}, schema); if (!__guard.ok) { this.log(`TOOL GUARD BLOCKED: ${toolCall.name} [${__guard.code}]`); return { result: '', error: __guard.message as string }; } }
@@ -251,19 +251,19 @@ export class ToolPipeline {
         if (compressed.wasCompressed) {
           this.log(`Tool result compressed: ${compressed.originalLength} → ${compressed.compressedLength} chars (${compressed.technique})`);
         }
-        return { result: compressed.compressed, error: rawResult.error };
+        return { result: compressed.compressed, error: rawResult.error, sources: rawResult.sources };
       }
 
-      return { result: deduplicated, error: rawResult.error };
+      return { result: deduplicated, error: rawResult.error, sources: rawResult.sources };
     } catch (error: any) {
       this.log(`  Tool error: ${error.message}`);
-      return { result: '', error: error.message };
+      return { result: '', error: error.message, sources: [] };
     }
   }
 
   // ---- Monitoring -----------------------------------------------------------
 
-  monitorToolExecution(toolCall: LLMToolCall, result: { result: string; error?: string }): void {
+  monitorToolExecution(toolCall: LLMToolCall, result: ToolResult): void {
     const now = Date.now();
     const toolName = toolCall.name;
     const hasError = !!result.error;
@@ -287,13 +287,13 @@ export class ToolPipeline {
 
   // ---- Validation -----------------------------------------------------------
 
-  validateToolResult(result: { result: string; error?: string }, toolCall: LLMToolCall): { result: string; error?: string } {
+  validateToolResult(result: ToolResult, toolCall: LLMToolCall): ToolResult {
     if (result.error) return result;
     if (!result.result || result.result.trim().length === 0) {
       const emptyResultTools = ['read_file', 'list_directory', 'search_files'];
       if (emptyResultTools.includes(toolCall.name)) {
         this.log(`⚠️ Empty result from tool ${toolCall.name} - this may indicate a file not found or permission issue`);
-        return { result: result.result, error: `Empty result from ${toolCall.name} - file may not exist or may be inaccessible` };
+        return { result: result.result, error: `Empty result from ${toolCall.name} - file may not exist or may be inaccessible`, sources: result.sources };
       }
     }
     const errorPatterns = ['ENOENT', 'no such file', 'not found', 'permission denied', 'access denied', 'command not found', 'not recognized'];
@@ -301,7 +301,7 @@ export class ToolPipeline {
     for (const pattern of errorPatterns) {
       if (resultLower.includes(pattern)) {
         this.log(`⚠️ Potential error detected in tool result: ${result.result}`);
-        return { result: result.result, error: `Tool ${toolCall.name} returned potential error: ${result.result}` };
+        return { result: result.result, error: `Tool ${toolCall.name} returned potential error: ${result.result}`, sources: result.sources };
       }
     }
     return result;
@@ -309,7 +309,7 @@ export class ToolPipeline {
 
   // ---- Rate Limiting --------------------------------------------------------
 
-  async executeToolRateLimited(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
+  async executeToolRateLimited(toolCall: LLMToolCall): Promise<ToolResult> {
     const now = Date.now();
     const timeSinceLastExecution = now - this._lastToolExecutionTime;
     if (timeSinceLastExecution < this._toolExecutionRateLimit) {
@@ -360,7 +360,7 @@ export class ToolPipeline {
 
   // ---- Retry Logic ----------------------------------------------------------
 
-  async executeToolWithRetry(toolCall: LLMToolCall, maxRetries: number = 3): Promise<{ result: string; error?: string }> {
+  async executeToolWithRetry(toolCall: LLMToolCall, maxRetries: number = 3): Promise<ToolResult> {
     let attempt = 0;
     let lastError = '';
     while (attempt < maxRetries) {
@@ -403,7 +403,7 @@ export class ToolPipeline {
         throw error;
       }
     }
-    return { result: '', error: `Tool failed after ${maxRetries} attempts: ${lastError}` };
+    return { result: '', error: `Tool failed after ${maxRetries} attempts: ${lastError}`, sources: [] };
   }
 
   // ---- Stats and Reporting --------------------------------------------------

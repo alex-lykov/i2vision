@@ -3833,7 +3833,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
         }
 
         const toolCallObj: ToolCall = { toolName: toolCall.name, args: toolCall.arguments, toolCallId: toolCall.id };
-        let toolResult: { result: string; error?: string } | null = null;
+        let toolResult: ToolResult | null = null;
 
         try {
           this.log(`Executing tool: ${toolCall.name} args=${JSON.stringify(toolCall.arguments)}`, 'info');
@@ -3948,7 +3948,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
           this.log(`Stack trace: ${error.stack}`, 'error');
           this.stateMachine.recordToolCall(toolCall.name, toolCall.arguments, undefined, error.message);
           if (options.streaming) {
-            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: `Error: ${error.message}`, timestamp: Date.now() };
+            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: `Error: ${error.message}`, sources: [], timestamp: Date.now() };
             yield { type: 'error', error: `TOOL_EXECUTION_FAILED: ${toolCall.name}: ${error.message}`, timestamp: Date.now() };
           }
         }

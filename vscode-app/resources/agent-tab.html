@@ -1038,29 +1038,32 @@
           console.log('[agent-tab] appendToolCard DONE', toolName, 'card classes=', cardEl.className, 'total tool cards=', timeline.querySelectorAll('.tool-call-card').length);
           scrollToBottom();
         },
-        updateToolCard(toolName, result, durationMs, isError) {
-          console.log('[agent-tab] updateToolCard', toolName, 'durationMs=', durationMs, 'isError=', isError, 'resultLen=', result ? String(result).length : 0);
+        updateToolCard(toolName, result, durationMs, isError, sourcesOverride) {
+          console.log('[agent-tab] updateToolCard', toolName, 'durationMs=', durationMs, 'isError=', isError, 'resultLen=', result ? String(result).length : 0, 'sourcesOverride=', sourcesOverride);
           if (toolName === 'web_search') {
             const scs = timeline.querySelectorAll('.search-card.running');
             const target = scs.length ? scs[scs.length - 1] : null;
             if (target) {
               target.classList.remove('running');
               target.classList.add(isError ? 'error' : 'done');
-              let sources = [];
-              let raw = null;
-              if (typeof result === 'string') {
-                const t = result.trim();
-                raw = t;
-                if (t.charAt(0) === '[' || t.charAt(0) === '{') {
-                  try {
-                    const parsed = JSON.parse(t);
-                    sources = Array.isArray(parsed) ? parsed : (parsed && parsed.sources) || [];
-                  } catch (e) { sources = []; }
+              let sources = sourcesOverride;
+              if (!Array.isArray(sources)) {
+                sources = [];
+                let raw = null;
+                if (typeof result === 'string') {
+                  const t = result.trim();
+                  raw = t;
+                  if (t.charAt(0) === '[' || t.charAt(0) === '{') {
+                    try {
+                      const parsed = JSON.parse(t);
+                      sources = Array.isArray(parsed) ? parsed : (parsed && parsed.sources) || [];
+                    } catch (e) { sources = []; }
+                  }
+                } else if (Array.isArray(result)) {
+                  sources = result;
+                } else if (result && Array.isArray(result.sources)) {
+                  sources = result.sources;
                 }
-              } else if (Array.isArray(result)) {
-                sources = result;
-              } else if (result && Array.isArray(result.sources)) {
-                sources = result.sources;
               }
               if (!Array.isArray(sources)) sources = [];
               const outcome = sources.length > 0
@@ -1973,7 +1976,7 @@ function toggleHistorySidebar() {
           break;
         case 'tool_complete':
           try {
-            cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error);
+            cardLifecycle.updateToolCard(message.toolName, message.result, message.durationMs, !!message.error, message.sources);
             collapseAllToolCardsExceptLast();
             var resultPreview = message.result ? String(message.result).slice(0, 80) : (message.error || '');
             addTimelineEntry('tool', message.toolName + ' ' + (!!message.error ? 'failed' : 'completed'), message.timestamp, message.toolName + ' • ' + resultPreview);

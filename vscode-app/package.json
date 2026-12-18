@@ -428,6 +428,24 @@
                     "default": "http://localhost:9655",
                     "description": "Base URL for 3D LLM (FreeDeepseekAPI) proxy"
                 },
+                "i2vision.webSearchProvider": {
+                    "type": "string",
+                    "enum": ["exa", "parallel", "kilo-exa"],
+                    "default": "exa",
+                    "description": "Web search backend for the client-side web_search tool (kilo-exa routes through the Kilo gateway, no API key needed)"
+                },
+                "i2vision.webSearchApiKey": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional API key for Exa or Parallel web search (not needed for kilo-exa)"
+                },
+                "i2vision.webSearchMaxResults": {
+                    "type": "number",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Max web search results returned to the model"
+                },
                 "i2vision.rateLimitDelayMs": {
                     "type": "number",
                     "default": 3000,

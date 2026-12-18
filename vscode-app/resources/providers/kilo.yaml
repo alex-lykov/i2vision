@@ -27,7 +27,7 @@ capabilities:
   sessionManagement: false
   contextCompaction: false
   reasoning: true
-  webSearch: false
+  webSearch: true
   vision: false
   maxContextLength: 256000
 models:
@@ -44,7 +44,7 @@ models:
         default: high
     capabilities:
       reasoning: true
-      webSearch: false
+      webSearch: true
       vision: false
   - id: kilo-auto/efficient
     wire:
@@ -281,4 +281,4 @@ quirks:
   optionsBlock: false
 providerCapabilities:
   search:
-    executor: none
+    executor: client

@@ -5,35 +5,90 @@
  * SPDX-License-Identifier: MIT
  */
 
-import { ToolDefinition } from '../ToolTypes';
+import * as vscode from 'vscode';
+import { ToolDefinition, ToolContext } from '../ToolTypes';
 
 /**
- * web_search — display/metadata-only tool definition.
+ * web_search — client-side search tool for the Kilo provider.
  *
- * Web search for providers like FreeDeepSeek is performed **server-side** by the
- * proxy when the `search` option is enabled (the request carries
- * `model: deepseek-*-search` + `search_enabled: true`). There is no discrete
- * client tool call that round-trips back, so this definition exists purely so
- * that:
- *   - the ToolRegistry exposes metadata (category icon 'search'),
- *   - ToolCardConfig `web_search` key resolves to a card in the agent tab,
- *   - synthetic search activity (emitted by the provider) can be rendered.
+ * Offered to the model only when the provider profile's search executor is
+ * `client` (set via resources/providers/kilo.yaml `providerCapabilities.search.executor`).
+ * The backend is chosen by the `i2vision.webSearchProvider` setting:
+ *   - `exa`      — Exa API (requires i2vision.webSearchApiKey)
+ *   - `parallel` — Parallel API (requires i2vision.webSearchApiKey)
+ *   - `kilo-exa` — routes through the Kilo gateway (no API key needed)
  *
- * IMPORTANT (T13): the handler IS reachable through the normal tool loop for
- * `proxy-sources` providers, because AgentBridge registers this tool
- * unconditionally. It must therefore never return a success-shaped string:
- * the model treated `Web search performed server-side…` as the search RESULT,
- * concluded "the tool returns no data", and looped until the misbehavior
- * reset. The handler now returns an explicit no-data marker so the model
- * stops immediately and answers from the provider's own search-backed text.
- * If a real client-side web search tool is added later, replace the handler.
+ * Results are returned as plain text so the model can read them directly.
  */
+
+const SEARCH_ENDPOINTS: Record<string, string> = {
+  exa: 'https://api.exa.ai/search',
+  parallel: 'https://api.parallel.ai/v1/search',
+  'kilo-exa': 'https://ai-gateway.kilo.ai/api/v1/search',
+};
+
+interface SearchSource {
+  title?: string;
+  url?: string;
+  snippet?: string;
+}
+
+async function fetchJson(url: string, init: RequestInit): Promise<any> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    if (!res.ok) throw new Error(`search backend HTTP ${res.status}`);
+    return res.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function searchWeb(query: string, provider: string, apiKey: string | undefined, maxResults: number): Promise<SearchSource[]> {
+  switch (provider) {
+    case 'exa': {
+      if (!apiKey) throw new Error('i2vision.webSearchApiKey is required for Exa web search');
+      const data = await fetchJson(SEARCH_ENDPOINTS.exa, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify({ query, num_results: maxResults }),
+      });
+      return (data.results ?? []).map((r: any) => ({ title: r.title, url: r.url, snippet: r.text }));
+    }
+    case 'parallel': {
+      if (!apiKey) throw new Error('i2vision.webSearchApiKey is required for Parallel web search');
+      const data = await fetchJson(SEARCH_ENDPOINTS.parallel, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ query, num_results: maxResults }),
+      });
+      return (data.results ?? []).map((r: any) => ({ title: r.title, url: r.url, snippet: r.snippet }));
+    }
+    case 'kilo-exa': {
+      const data = await fetchJson(SEARCH_ENDPOINTS['kilo-exa'], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, num_results: maxResults }),
+      });
+      return (data.results ?? []).map((r: any) => ({ title: r.title, url: r.url, snippet: r.text }));
+    }
+    default:
+      throw new Error(`Unknown web search provider: ${provider}`);
+  }
+}
+
+function formatForModel(results: SearchSource[]): string {
+  if (!results.length) return 'No web results found.';
+  return results.map((r, i) => `${i + 1}. ${r.title || '(no title)'}\n${r.url || ''}\n${r.snippet || ''}`).join('\n\n');
+}
+
 export const webSearchTool: ToolDefinition = {
   name: 'web_search',
   description:
-    'Reserved for providers with a client-side search backend. Do NOT call this ' +
-    'tool: on proxy/server-tool providers the search is performed server-side and ' +
-    'no result comes back through this call. Never call it twice with the same query.',
+    'Search the web for current information. Returns a numbered list of results with title, URL and snippet. ' +
+    'Use this when the user asks about recent events, facts you may not know, or anything requiring up-to-date knowledge. ' +
+    'Do not call it twice with the same query.',
   parameters: {
     type: 'object',
     properties: {
@@ -46,15 +101,22 @@ export const webSearchTool: ToolDefinition = {
   },
   category: 'search',
   isReadOnly: true,
-  // Server-side search is performed by the provider when the `search` option is
-  // enabled; there is no client-side round-trip. Returning a success-shaped
-  // string here made the model treat "no data" as a real result and loop (T13).
-  handler: async (args: Record<string, any>) => ({
-    result:
-      'NO_RESULTS: no client-side search backend is available for this provider. ' +
-      'Search runs server-side when enabled — answer from the conversation; ' +
-      'do not call web_search again.',
-  }),
+  handler: async (args: Record<string, any>, context: ToolContext) => {
+    const config = vscode.workspace.getConfiguration('i2vision');
+    const provider = (config.get('webSearchProvider') || 'exa') as string;
+    const apiKey = config.get('webSearchApiKey') as string | undefined;
+    const maxResults = (config.get('webSearchMaxResults') || 10) as number;
+
+    let results: SearchSource[];
+    try {
+      results = await searchWeb(args.query, provider, apiKey, maxResults);
+    } catch (err: any) {
+      context.log?.(`web_search failed: ${err?.message || err}`);
+      return { result: `Web search failed: ${err?.message || String(err)}` };
+    }
+
+    return { result: formatForModel(results) };
+  },
 };
 
 export const webSearchTools: ToolDefinition[] = [webSearchTool];

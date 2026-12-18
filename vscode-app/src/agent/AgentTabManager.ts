@@ -693,7 +693,7 @@ const contextLength = getProviderProfile(config.model.provider)?.maxContextLengt
           const toolCall: ToolCall = { toolName: chunk.toolName, args: (chunk as any).args ?? stashedArgs ?? {}, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs };
           tabState.accumulatedToolCalls.push(toolCall);
           try {
-            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, args: toolCall.args, result: chunk.result, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
+            this.sendToWebview({ command: 'tool_complete', toolName: chunk.toolName, args: toolCall.args, result: chunk.result, sources: chunk.sources, error: chunk.error, durationMs: chunk.durationMs, timestamp: chunk.timestamp });
           } catch (e) {
             this.log('Failed to send tool_complete to webview: ' + (e instanceof Error ? e.message : String(e)));
           }

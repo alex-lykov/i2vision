@@ -6,7 +6,7 @@
  */
 
 import * as vscode from 'vscode';
-import { ToolDefinition, ToolContext } from '../ToolTypes';
+import { ToolDefinition, ToolContext, SearchSource } from '../ToolTypes';
 
 /**
  * web_search — client-side search tool for the Kilo provider.
@@ -27,12 +27,6 @@ const SEARCH_ENDPOINTS: Record<string, string> = {
   parallel: 'https://api.parallel.ai/v1/search',
   'kilo-exa': 'https://ai-gateway.kilo.ai/api/v1/search',
 };
-
-interface SearchSource {
-  title?: string;
-  url?: string;
-  snippet?: string;
-}
 
 async function fetchJson(url: string, init: RequestInit): Promise<any> {
   const controller = new AbortController();
@@ -135,10 +129,10 @@ export const webSearchTool: ToolDefinition = {
       results = await searchWeb(args.query, provider, apiKey, maxResults);
     } catch (err: any) {
       context.log?.(`web_search failed: ${err?.message || err}`);
-      return { result: `Web search failed: ${err?.message || String(err)}` };
+      return { result: `Web search failed: ${err?.message || String(err)}`, sources: [] };
     }
 
-    return { result: formatForModel(results) };
+    return { result: formatForModel(results), sources: results };
   },
 };
 

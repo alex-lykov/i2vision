@@ -45,6 +45,7 @@ import {
   terminalTools,
   ToolConfigLoader,
   ToolRegistry,
+  ToolResult,
   VslfcLayer,
   webSearchTools
 } from './tools';
@@ -3939,7 +3940,7 @@ Do NOT call ${loopTool} again with similar arguments.`;
           }
 
           if (options.streaming) {
-            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: result.result, error: result.error, durationMs: durationMs, timestamp: Date.now() };
+            yield { type: 'tool_call_completed', toolName: toolCall.name, args: toolCall.arguments, result: result.result, sources: result.sources, error: result.error, durationMs: durationMs, timestamp: Date.now() };
           }
         } catch (error: any) {
           toolCallObj.error = error.message;
@@ -5717,21 +5718,21 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
     }
   }
 
-  private async executeTool(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
+  private async executeTool(toolCall: LLMToolCall): Promise<ToolResult> {
     return this.toolPipeline.executeTool(toolCall);
   }
 
   /**
    * Enhanced tool execution monitoring and analytics
    */
-  private monitorToolExecution(toolCall: LLMToolCall, result: { result: string; error?: string }): void {
+  private monitorToolExecution(toolCall: LLMToolCall, result: ToolResult): void {
     this.toolPipeline.monitorToolExecution(toolCall, result);
   }
 
   /**
    * Validate tool results to ensure they are meaningful
    */
-  private validateToolResult(result: { result: string; error?: string }, toolCall: LLMToolCall): { result: string; error?: string } {
+  private validateToolResult(result: ToolResult, toolCall: LLMToolCall): ToolResult {
     return this.toolPipeline.validateToolResult(result, toolCall);
   }
 
@@ -5739,7 +5740,7 @@ You have enough information. STOP exploring and TAKE ACTION now.`;
    * Rate-limited tool execution wrapper
    * Prevents overwhelming the system with too many concurrent tool calls
    */
-  private async executeToolRateLimited(toolCall: LLMToolCall): Promise<{ result: string; error?: string }> {
+  private async executeToolRateLimited(toolCall: LLMToolCall): Promise<ToolResult> {
     return this.toolPipeline.executeToolRateLimited(toolCall);
   }
 

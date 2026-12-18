@@ -42,6 +42,16 @@ export interface ToolResult {
   durationMs?: number;
   requiresConfirmation?: boolean;
   confirmationMessage?: string;
+  sources?: SearchSource[];
+}
+
+/**
+ * A single web search result source
+ */
+export interface SearchSource {
+  title?: string;
+  url?: string;
+  snippet?: string;
 }
 
 /**

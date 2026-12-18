@@ -2139,7 +2139,10 @@ function toggleHistorySidebar() {
       group.style.display = '';
       group.classList.toggle('unsupported', !supported);
       input.disabled = !supported;
-      group.title = title;
+      // Only set the "not available" hint when the toggle is actually disabled,
+      // so providers that DO support search (e.g. kilo with client executor)
+      // don't show a misleading "no web search backend" tooltip.
+      if (!supported) group.title = title;
     }
 
     // Resolve the experimental supported-tools entry for the active model.

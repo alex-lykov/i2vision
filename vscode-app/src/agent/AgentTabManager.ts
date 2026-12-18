@@ -10,7 +10,7 @@
  */
 
 import * as vscode from 'vscode';
-import { getProviderProfile, getSearchBackend, parseModelProfiles, PROVIDER_PROFILES } from '../providers/ProviderProfile';
+import { getProviderProfile, getSearchBackend, getSearchExecutor, parseModelProfiles, PROVIDER_PROFILES } from '../providers/ProviderProfile';
 import * as path from 'path';
 import * as fs from 'fs';
 import {AgentBridge, ToolCall} from './AgentBridge';
@@ -1452,6 +1452,19 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
     if (!this.activeTabId) { vscode.window.showErrorMessage('No active agent tab'); return; }
     const tabState = this.tabs.get(this.activeTabId);
     if (!tabState) { vscode.window.showErrorMessage('Active tab not found'); return; }
+    // Guard: only allow enabling search when the provider has a usable search backend.
+    // `client` executor (kilo) renders web_search via the real tool loop; `server`/`proxy`
+    // handle it server-side; `none` / undefined means no search at all. Enabling the
+    // toggle for a provider without a backend produces synthetic cards with the user's
+    // message as the query instead of real search results.
+    if (enabled) {
+      const agentConfig = this.agentProvider.getConfig(tabState.layer);
+      const profile = getProviderProfile(agentConfig.model.provider);
+      if (getSearchExecutor(profile) === 'none') {
+        vscode.window.showErrorMessage('Web search is not available for this provider.');
+        return;
+      }
+    }
     this.log('Changing search_enabled to ' + enabled + ' for ' + tabState.layer + ' agent...');
     try {
       const agentConfig = this.agentProvider.getConfig(tabState.layer);

@@ -2515,8 +2515,12 @@ DO NOT re-run build. DO NOT read more files. Call apply_edits NOW.`,
                 const profile = getProviderProfile(this.config.model.provider);
                 const executor = getSearchExecutor(profile);
                 // Search card is shown for every executor that actually
-                // searches; `none` gets no card.
-                if (executor === 'none') break;
+                // searches; `none` gets no card. `client` executor renders
+                // web_search through the real tool loop (tool_start /
+                // tool_complete), so no synthetic card here — emitting one
+                // would duplicate the tool result with the user's message as
+                // the query instead of the actual search query.
+                if (executor === 'none' || executor === 'client') break;
                 // A server-side search is API-decided: the model may not have
                 // searched at all this turn. Without real sources there is
                 // nothing to show, and a "no citations" card would claim a

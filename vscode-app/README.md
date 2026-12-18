@@ -301,6 +301,7 @@ composed once by `composeToolRequest()` (`src/providers/ToolRequestComposer.ts`)
   files and run commands.
 - `client` — the profile may execute a real `web_search` function tool; the
   client offers it to the model.
+- `client` (`kilo`, `atria`) — the profile executes a real `web_search` function tool; the client offers it to the model and runs the search against Exa/Parallel.
 - `none` (`ollama`, `mistral`, `inception`, `openai`) — no search at all.
 
 The model-facing shape follows the profile's `tooling` descriptor, not a global
@@ -368,7 +369,8 @@ field restores the built-in value. A missing or malformed file is non-fatal
 # resources/providers/atria.yaml
 providerCapabilities:
   search:
-    executor: none         # atria has no web search; webSearch: false
+    executor: client     # atria uses client-side web_search (runs Exa/Parallel)
+    provider: exa        # backend; apiKey from .vscode/i2vision/providers/atria.yaml or i2vision.webSearchApiKey
   custom:
     ui:
       reflected: false
@@ -377,6 +379,11 @@ providerCapabilities:
         mode: allowlist
         tools: [read_file, write_file, apply_edits, run_terminal, run_build]
 ```
+
+`web_search` is offered even though it is not listed in the `custom.tools`
+allowlist: `AgentBridge.isToolOffered` special-cases `web_search` to the
+provider's search executor (bypassing the allow-list), so enabling a `client`
+executor is sufficient to expose it.
 
 **Single source of truth.** `buildToggleSupport()`, `getSearchExecutor()`, and
 `getSearchBackend()` read the merged view, so the UI search toggle follows

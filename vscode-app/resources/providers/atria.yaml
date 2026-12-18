@@ -22,7 +22,7 @@ capabilities:
   sessionManagement: false
   contextCompaction: false
   reasoning: true
-  webSearch: false
+  webSearch: true
   vision: false
   maxContextLength: 512000
 
@@ -42,7 +42,7 @@ models:
         default: 65536
     capabilities:
       reasoning: true
-      webSearch: false
+      webSearch: true
       vision: false
 
 legacyAliases: {}
@@ -81,7 +81,8 @@ quirks:
 
 providerCapabilities:
   search:
-    executor: none
+    executor: client
+    provider: exa
   custom:
     ui:
       reflected: false

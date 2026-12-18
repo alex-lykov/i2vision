@@ -74,7 +74,23 @@ export class ProviderCapabilitiesConfigLoader {
     if (!fs.existsSync(configPath)) return false;
 
     const content = await fs.promises.readFile(configPath, 'utf-8');
-    const parsed = (yaml.load(content) || {}) as { providerCapabilities?: Record<string, unknown> };
+    const parsed = (yaml.load(content) || {}) as Record<string, unknown>;
+
+    // secrets.yaml special case: a map of providerId -> { providerCapabilities: {...} }
+    // keeps every provider's API keys (and other secrets) in one gitignored file
+    // instead of one file per provider.
+    if (providerId === 'secrets' && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      let anyLoaded = false;
+      for (const [key, value] of Object.entries(parsed)) {
+        const block = value as { providerCapabilities?: Record<string, unknown> } | undefined;
+        if (!block || !block.providerCapabilities || typeof block.providerCapabilities !== 'object') continue;
+        const existing = (providerCapabilityRegistry.get(key)?.capabilities || {}) as Record<string, unknown>;
+        const merged = this.deepMerge(existing, block.providerCapabilities);
+        providerCapabilityRegistry.set(key, { capabilities: merged as any });
+        anyLoaded = true;
+      }
+      return anyLoaded;
+    }
 
     const caps = parsed.providerCapabilities;
     if (!caps || typeof caps !== 'object') return false;

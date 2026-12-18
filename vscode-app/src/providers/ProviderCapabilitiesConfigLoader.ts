@@ -9,14 +9,15 @@
  * Provider Capability Config Loader
  *
  * Reads structured capability descriptors from the unified provider
- * definitions in `resources/providers/<id>.yaml` and registers them on the
+ * definitions in `resources/providers/<id>.yaml` and `.vscode/i2vision/providers/<id>.yaml`
+ * (user override), merges them, and registers on the
  * `providerCapabilityRegistry`. The hardcoded `PROVIDER_PROFILES` stays the
  * base schema; a definition's `providerCapabilities` field overrides only what
  * it declares, so elements migrate one at a time.
  *
-* Replaces the legacy `resources/provider-capabilities/` directory —
-* capability data now lives in the same file as the provider definition
-* under `resources/providers/<id>.yaml` `providerCapabilities`.
+ * Replaces the legacy `resources/provider-capabilities/` directory —
+ * capability data now lives in the same file as the provider definition
+ * under `resources/providers/<id>.yaml` `providerCapabilities`.
  * (`@anchor:provider-capability-overlay`)
  */
 
@@ -26,10 +27,12 @@ import * as yaml from 'js-yaml';
 import { providerCapabilityRegistry } from './ProviderCapabilityRegistry';
 
 export class ProviderCapabilitiesConfigLoader {
-  private providersDir: string;
+  private builtinsDir: string;
+  private overridesDir: string;
 
-  constructor(extensionPath: string) {
-    this.providersDir = path.join(extensionPath, 'resources', 'providers');
+  constructor(extensionPath: string, projectRoot: string) {
+    this.builtinsDir = path.join(extensionPath, 'resources', 'providers');
+    this.overridesDir = path.join(projectRoot, '.vscode', 'i2vision', 'providers');
   }
 
   /**
@@ -38,31 +41,36 @@ export class ProviderCapabilitiesConfigLoader {
    * Never throws on a single bad file — logged and skipped.
    */
   async initialize(): Promise<string[]> {
-    if (!fs.existsSync(this.providersDir)) return [];
-
     const loaded: string[] = [];
-    for (const file of fs.readdirSync(this.providersDir)) {
+    await this.loadDir(this.builtinsDir, loaded);
+    await this.loadDir(this.overridesDir, loaded);
+    return loaded;
+  }
+
+  private async loadDir(dir: string, loaded: string[]): Promise<void> {
+    if (!fs.existsSync(dir)) return;
+    for (const file of fs.readdirSync(dir)) {
       if (!file.endsWith('.yaml') && !file.endsWith('.yml')) continue;
-      if (file.startsWith('_')) continue; // skip _schema.json
+      if (file.startsWith('_')) continue;
 
       const providerId = path.basename(file, path.extname(file));
       try {
-        const registered = await this.load(providerId);
-        if (registered) loaded.push(providerId);
+        const registered = await this.load(providerId, dir);
+        if (registered && !loaded.includes(providerId)) loaded.push(providerId);
       } catch (error: any) {
-        // eslint-disable-next-line no-console
         console.error(`[ProviderCapabilities] failed to load ${file}: ${error?.message || error}`);
       }
     }
-    return loaded;
   }
 
   /**
    * Load a single provider's structured capabilities from its definition file.
    * Returns `true` when an overlay was registered, `false` otherwise.
    */
-  async load(providerId: string): Promise<boolean> {
-    const configPath = this.getConfigFilePath(providerId);
+  async load(providerId: string, dir?: string): Promise<boolean> {
+    const configPath = dir
+      ? path.join(dir, `${providerId}.yaml`)
+      : this.getConfigFilePath(providerId);
     if (!fs.existsSync(configPath)) return false;
 
     const content = await fs.promises.readFile(configPath, 'utf-8');
@@ -71,13 +79,16 @@ export class ProviderCapabilitiesConfigLoader {
     const caps = parsed.providerCapabilities;
     if (!caps || typeof caps !== 'object') return false;
 
-    providerCapabilityRegistry.set(providerId, { capabilities: caps } as any);
+    // Merge with existing overlay (base + override)
+    const existing = providerCapabilityRegistry.get(providerId)?.capabilities || {};
+    const merged = { ...existing, ...caps };
+    providerCapabilityRegistry.set(providerId, { capabilities: merged });
     return true;
   }
 
-  /** Path to a provider's definition file. */
+  /** Path to a provider's base definition file. */
   getConfigFilePath(providerId: string): string {
-    return path.join(this.providersDir, `${providerId}.yaml`);
+    return path.join(this.builtinsDir, `${providerId}.yaml`);
   }
 
   /** Clear all registered overlays (tests / reload). */

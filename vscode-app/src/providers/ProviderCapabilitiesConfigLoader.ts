@@ -84,7 +84,6 @@ export class ProviderCapabilitiesConfigLoader {
     const source = caps as Record<string, unknown>;
     const merged = this.deepMerge(existing, source);
     providerCapabilityRegistry.set(providerId, { capabilities: merged as any });
-    console.log(`[ProviderCapabilities] Loaded ${providerId} from ${dir || 'builtins'}:`, JSON.stringify(merged, null, 2));
     return true;
   }
 

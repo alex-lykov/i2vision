@@ -96,10 +96,20 @@ function getWebSearchProvider(context: ToolContext): string {
 function getWebSearchApiKey(context: ToolContext): string | undefined {
   // Priority: provider profile > settings
   const profileKey = context.providerProfile?.capabilities?.search?.apiKey;
-  if (profileKey) return profileKey;
+  if (profileKey) {
+    console.log('[WebSearchTool] Using apiKey from provider profile');
+    return profileKey;
+  }
 
   const config = vscode.workspace.getConfiguration('i2vision');
-  return config.get('webSearchApiKey') as string | undefined;
+  const settingsKey = config.get('webSearchApiKey') as string | undefined;
+  if (settingsKey) {
+    console.log('[WebSearchTool] Using apiKey from VS Code settings');
+    return settingsKey;
+  }
+
+  console.log('[WebSearchTool] No apiKey found in profile or settings');
+  return undefined;
 }
 
 function getWebSearchMaxResults(): number {

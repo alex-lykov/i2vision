@@ -80,10 +80,27 @@ export class ProviderCapabilitiesConfigLoader {
     if (!caps || typeof caps !== 'object') return false;
 
     // Merge with existing overlay (base + override)
-    const existing = providerCapabilityRegistry.get(providerId)?.capabilities || {};
-    const merged = { ...existing, ...caps };
-    providerCapabilityRegistry.set(providerId, { capabilities: merged });
+    const existing = (providerCapabilityRegistry.get(providerId)?.capabilities || {}) as Record<string, unknown>;
+    const source = caps as Record<string, unknown>;
+    const merged = this.deepMerge(existing, source);
+    providerCapabilityRegistry.set(providerId, { capabilities: merged as any });
+    console.log(`[ProviderCapabilities] Loaded ${providerId} from ${dir || 'builtins'}:`, JSON.stringify(merged, null, 2));
     return true;
+  }
+
+  private deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+    const result: Record<string, unknown> = { ...target };
+    for (const key of Object.keys(source)) {
+      const sourceVal = source[key];
+      const targetVal = target[key];
+      if (sourceVal && typeof sourceVal === 'object' && !Array.isArray(sourceVal) &&
+          targetVal && typeof targetVal === 'object' && !Array.isArray(targetVal)) {
+        result[key] = this.deepMerge(targetVal as Record<string, unknown>, sourceVal as Record<string, unknown>);
+      } else {
+        result[key] = sourceVal;
+      }
+    }
+    return result;
   }
 
   /** Path to a provider's base definition file. */

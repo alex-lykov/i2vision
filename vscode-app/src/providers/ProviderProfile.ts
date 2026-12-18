@@ -862,7 +862,6 @@ export const PROVIDER_PROFILES: Record<ProviderId, ProviderProfile> = {
       '~z-ai/glm-latest:free',
       'z-ai/glm-5.3:free',
       'upstage/solar-mini-4-5-free',
-      'tencent-hy3-free',
     ],
     maxContextLength: 256000,
     baseUrl: 'https://ai-gateway.kilo.ai/api/v1',

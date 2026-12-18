@@ -256,6 +256,20 @@ models:
       reasoning: true
       webSearch: false
       vision: false
+  - id: tencent-hy3-free
+    wire:
+      model: tencent-hy3-free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: true
+      vision: false
 legacyAliases: {}
 retry:
   attempts: 3

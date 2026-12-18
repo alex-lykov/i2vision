@@ -2085,7 +2085,7 @@ function toggleHistorySidebar() {
           renderExperimentalTools(lastCapabilities, lastModelId || modelSelect.value, message.enabled);
           break;
         case 'models_list':
-          populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.capabilities, message.experimentalToolsEnabled);
+          populateModelDropdown(message.models, message.currentModel, message.currentProvider, message.reasoningEffort, message.visionEnabled, message.searchEnabled, message.capabilities, message.experimentalToolsEnabled);
           break;
         case 'context_title':
           const titleEl = document.getElementById('conversationTitle');
@@ -2199,7 +2199,7 @@ function toggleHistorySidebar() {
     var lastCapabilities = null;
     var lastModelId = '';
 
-    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, capabilities, experimentalToolsEnabled) {
+    function populateModelDropdown(models, currentModel, currentProvider, reasoningEffortValue, visionEnabled, searchEnabled, capabilities, experimentalToolsEnabled) {
       lastCapabilities = capabilities;
       lastModelId = currentModel;
       // Use capabilities from provider profile for dynamic UI generation
@@ -2220,6 +2220,11 @@ function toggleHistorySidebar() {
         'Extended reasoning for this provider');
       applyToggleSupport('searchToggleGroup', searchToggle, searchSupported,
         'This provider has no web search backend (neither a server-side proxy search nor API server tools).');
+      
+      // Update search toggle to reflect current model's searchEnabled state
+      if (searchSupported) {
+        searchToggle.checked = searchEnabled === true;
+      }
       
         // Reasoning effort dropdown - only show when reasoning is enabled and
         // the capability declares effort levels (boolean-only providers omit

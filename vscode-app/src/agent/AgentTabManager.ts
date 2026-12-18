@@ -1556,6 +1556,7 @@ tabState.contextMeter.configure(agentConfig.model.provider, model, getProviderPr
         currentProvider: providerId,
         reasoningEffort: agentConfig.model.reasoningEffort ?? 'high',
         visionEnabled: agentConfig.model.vision ?? false,
+        searchEnabled: agentConfig.model.searchEnabled ?? false,
         experimentalToolsEnabled: agentConfig.model.experimentalToolsEnabled ?? true,
         capabilities: profile.capabilities
       });

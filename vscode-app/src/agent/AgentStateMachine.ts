@@ -1702,6 +1702,18 @@ export class AgentStateMachine {
   }
 
   /**
+   * Restore state machine phase + context from a previously saved session,
+   * so a resumed conversation continues where it left off (e.g. EXPLORING)
+   * instead of restarting as IDLE/default with fresh counters.
+   */
+  restoreState(state: AgentState, context: Partial<StateContext>): void {
+    this._state = state;
+    if (context) {
+      this._context = { ...this._context, ...context };
+    }
+  }
+
+  /**
    * Attach generic budget policies for a provider profile.
    * Provider-agnostic: CostCapPolicy self-disables for free providers.
    */

@@ -62,6 +62,21 @@ export interface AgentSessionState {
 
   /** Serialized SessionManager state for restoration */
   sessionManagerState?: object;
+
+  /** State-machine phase at save time (e.g. EXPLORING, REASONING, IDLE). */
+  agentState?: string;
+
+  /** Key state-machine context counters to restore on resume. */
+  stateContext?: {
+    consecutiveTextOnly: number;
+    consecutiveReasoning: number;
+    consecutiveActionViolations: number;
+    explorationTurns: number;
+    iteration: number;
+    intentType?: string;
+    taskDescription?: string;
+    inSearchLoop?: boolean;
+  };
 }
 
 /**

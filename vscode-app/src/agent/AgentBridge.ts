@@ -1082,6 +1082,22 @@ export class AgentBridge {
       this.sessionManager.deserialize(sessionState.sessionManagerState);
     }
 
+    // Restore state-machine phase + context so a resumed conversation
+    // continues where it left off (e.g. EXPLORING) instead of restarting
+    // as IDLE/default with fresh counters.
+    if (sessionState.agentState || sessionState.stateContext) {
+      this.stateMachine.restoreState(
+        (sessionState.agentState as AgentState) || AgentState.IDLE,
+        sessionState.stateContext ?? {}
+      );
+      this.log(
+        `Restored agent state: ${sessionState.agentState} ` +
+        `(iteration=${sessionState.stateContext?.iteration}, ` +
+        `intent=${sessionState.stateContext?.intentType}, ` +
+        `consecutiveTextOnly=${sessionState.stateContext?.consecutiveTextOnly})`
+      );
+    }
+
     this.log('Session state restored');
   }
 
@@ -1111,6 +1127,17 @@ export class AgentBridge {
       lastTokenUsage: this._lastTokenUsage,
       proxySession: this.sessionManager?.getSessionState() ?? undefined,
       sessionManagerState: this.sessionManager?.serialize() ?? undefined,
+      agentState: this.stateMachine.state,
+      stateContext: {
+        consecutiveTextOnly: this.stateMachine.context.consecutiveTextOnly,
+        consecutiveReasoning: this.stateMachine.context.consecutiveReasoning,
+        consecutiveActionViolations: this.stateMachine.context.consecutiveActionViolations,
+        explorationTurns: this.stateMachine.context.explorationTurns,
+        iteration: this.stateMachine.context.iteration,
+        intentType: this.stateMachine.context.intentType,
+        taskDescription: this.stateMachine.context.taskDescription,
+        inSearchLoop: this.stateMachine.context.inSearchLoop,
+      },
     };
   }
 
@@ -1765,17 +1792,28 @@ export class AgentBridge {
       
       // STATE: INTENT - Classify user intent
       if (iteration === 1) {
-        const userInputResult = this.stateMachine.dispatch(AgentEvent.USER_INPUT);
-        this.logStateTransition(AgentState.IDLE, this.stateMachine.state, AgentEvent.USER_INPUT, `Starting new task`);
-        
-        const intentResult = this.stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, { 
-          intentType: taskType,
-          taskDescription: userInput,
-        });
-        this.logStateTransition(AgentState.INTENT, this.stateMachine.state, AgentEvent.INTENT_CLASSIFIED, `Intent: ${taskType}`);
-        
-        if (options.streaming) {
-          yield { type: 'thinking', message: `Understanding task: ${taskType}`, timestamp: Date.now() };
+        // On a resumed conversation that was saved mid-flow (e.g. EXPLORING),
+        // preserve the restored phase + intent instead of re-classifying as
+        // default and restarting from REASONING.
+        if (this.stateMachine.state !== AgentState.IDLE) {
+          this.log(
+            `Resuming in state=${this.stateMachine.state} ` +
+            `(intent=${this.stateMachine.context.intentType}, ` +
+            `iteration=${this.stateMachine.context.iteration})`
+          );
+        } else {
+          const userInputResult = this.stateMachine.dispatch(AgentEvent.USER_INPUT);
+          this.logStateTransition(AgentState.IDLE, this.stateMachine.state, AgentEvent.USER_INPUT, `Starting new task`);
+          
+          const intentResult = this.stateMachine.dispatch(AgentEvent.INTENT_CLASSIFIED, { 
+            intentType: taskType,
+            taskDescription: userInput,
+          });
+          this.logStateTransition(AgentState.INTENT, this.stateMachine.state, AgentEvent.INTENT_CLASSIFIED, `Intent: ${taskType}`);
+          
+          if (options.streaming) {
+            yield { type: 'thinking', message: `Understanding task: ${taskType}`, timestamp: Date.now() };
+          }
         }
       }
       

@@ -172,13 +172,15 @@ type ToolFilter = 'all' | 'fix_only' | 'read_only' | 'action_only'
 
 | Tool | Description | Parameters | Layer |
 |------|-------------|------------|-------|
-| `web_search` | Web search capability (executed by the provider, never client-side) | `query: string` | All |
+| `web_search` | Web search capability — client-side Exa/Parallel when the profile's search executor is `client`; otherwise server-side/proxy or none | `query: string` | All |
 
 `web_search` is **declared** (registry entry, card metadata) but offered only
 when the profile's search executor is `client`: `AgentBridge.isToolUsable()`
-consults `isWebSearchUsable(profile)`. Its handler returns an explicit
-`NO_RESULTS:` marker instead of a fake success, because no shipped backend runs
-search client-side. The search itself is provider-profile data —
+consults `isWebSearchUsable(profile)`. For a `client` executor the tool handler
+runs Exa/Parallel and returns `{ result, sources }`; for `proxy`/`server`/`none`
+the tool is hidden and search is handled by the backend or not at all. Its
+handler returns an explicit marker instead of a fake success when no key is
+configured. The search itself is provider-profile data —
 `getSearchExecutor(profile)` / `getSearchBackend(profile)`:
 
 - `proxy` (free-deepseek, 3dllm) — the proxy searches and bakes the result into
@@ -186,7 +188,8 @@ search client-side. The search itself is provider-profile data —
 - `server` (official DeepSeek) — the API declares/runs `deepseek_web_search` /
   `deepseek_read_url`; with `coexistWithFunctions: true` the same `tools[]`
   also carries the function tools.
-- `client` — `web_search` is a real function tool the client executes.
+- `client` — `web_search` is a real function tool the client executes (Exa/Parallel,
+  key from `secrets.yaml` / `i2vision.webSearchApiKey`).
 - `none` — no search; the toggle is logged as ignored.
 
 `CLI.callLLM` composes every shape once through `composeToolRequest()`, which

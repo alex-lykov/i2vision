@@ -8,6 +8,26 @@ Format:
 ```
 ## YYYY-MM-DD — TNNN: short title
 - Outcome: ...
+
+## 2026-12-19 — Atria client web search + general secrets.yaml
+- Outcome: enabled client-side web_search (Exa) for Atria by setting
+  `providerCapabilities.search.executor: client` + `provider: exa` in
+  `resources/providers/atria.yaml` (plus top-level/model-level `webSearch: true`
+  for consistency). `web_search` is offered despite not being in the
+  `custom.tools` allowlist because `AgentBridge.isToolUsable()` special-cases it
+  to the provider executor. Consolidated per-provider API-key overrides into a
+  single gitignored `.vscode/i2vision/providers/secrets.yaml` keyed by provider
+  id (kilo + atria Exa keys). `ProviderCapabilitiesConfigLoader.loadSecrets()`
+  walks secrets.yaml into both the general secret store
+  (`providerCapabilityRegistry.getSecret(path)`) and the matching provider's
+  capability overlay (`providerCapabilities.search.apiKey`).
+  `ProviderCapabilityRegistry` gained `setSecret`/`getSecret` dotted-path API.
+  `WebSearchTool.getWebSearchApiKey` resolves profile key → `getSecret()` →
+  global `i2vision.webSearchApiKey`. Rebuilt `out/` so the live extension picks
+  up the new YAML + loader. `tsc --noEmit` clean. Runtime verified: atria
+  session offers `web_search`, Exa returns real results with sources, search
+  card transitions running → done.
+- Commit: 0596846 (secrets refactor), bb508d1 (atria client search)
 - Key decision: ...
 - Commit: <sha>
 - Task: tasks/done/TNNN-slug.md

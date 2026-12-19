@@ -299,9 +299,7 @@ composed once by `composeToolRequest()` (`src/providers/ToolRequestComposer.ts`)
   (`search.coexistWithFunctions: true`), a search turn declares the function
   tools **and** the server tools together, so a Search-on turn can still read
   files and run commands.
-- `client` — the profile may execute a real `web_search` function tool; the
-  client offers it to the model.
-- `client` (`kilo`, `atria`) — the profile executes a real `web_search` function tool; the client offers it to the model and runs the search against Exa/Parallel.
+- `client` (`kilo`, `atria`) — the profile executes a real `web_search` function tool; the client offers it to the model and runs the search against Exa/Parallel. The key comes from `.vscode/i2vision/providers/secrets.yaml` (keyed by provider id) or the global `i2vision.webSearchApiKey` setting.
 - `none` (`ollama`, `mistral`, `inception`, `openai`) — no search at all.
 
 The model-facing shape follows the profile's `tooling` descriptor, not a global

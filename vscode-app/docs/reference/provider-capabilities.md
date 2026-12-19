@@ -17,7 +17,8 @@ settings validation, provider request building, and the tool-visibility gate.
 | `3dllm` | prompt | proxy | `none/low/high/max` | — | — |
 | `inception` | prompt | none | — (custom params only) | — | — |
 | `openai` | native (`toolingOverrides`: `Atria-Dawn` → prompt, YAML) | none | `o1/o1-mini/o3-mini`: `low/high/max`; `Atria-Dawn`: `none/low/medium/high/xhigh/max` | `gpt-4o*`/`o1*`/`o3-mini` ✅, `gpt-3.5-turbo`/`Atria-Dawn` ❌ | `Atria-Dawn` allow-list (YAML, `ui.reflected`) |
-| `atria` | prompt | none | `none/low/medium/high/xhigh/max` | ❌ (text-only) | `Atria-Dawn` allow-list (YAML, `ui.reflected`) |
+| `atria` | prompt | client (Exa via `secrets.yaml`) | `none/low/medium/high/xhigh/max` | ❌ (text-only) | `Atria-Dawn` allow-list (YAML, `ui.reflected`) |
+| `kilo` | native (openai-compatible) | client (Exa via `secrets.yaml`) | — | — | — |
 
 ## Capability kinds
 
@@ -34,18 +35,27 @@ settings validation, provider request building, and the tool-visibility gate.
 
 ## YAML overlays
 
-A file declares only the fields it manages; omitted fields keep the TypeScript
-default. Merged by `getProviderProfile()` so all consumers see the overlay.
+A provider definition (`resources/providers/<providerId>.yaml`) declares
+`providerCapabilities` with only the fields it manages; omitted fields keep the
+TypeScript default. Merged by `getProviderProfile()` so all consumers see the
+overlay. A separate `.vscode/i2vision/providers/secrets.yaml` (gitignored) holds
+provider API keys keyed by provider id and is loaded as a general secret store
+plus merged into `providerCapabilities.search` subtrees.
 
 ```yaml
-# resources/provider-capabilities/atria.yaml
-providerId: atria
-capabilities:
-  experimentalSupportedTools:
-    Atria-Dawn:
-      mode: allowlist
-      tools: [read_file, write_file, apply_edits, run_terminal, run_build]
-      ui: { reflected: true }
+# resources/providers/atria.yaml
+providerCapabilities:
+  search:
+    executor: client
+    provider: exa
+```
+
+```yaml
+# .vscode/i2vision/providers/secrets.yaml (gitignored)
+atria:
+  providerCapabilities:
+    search:
+      apiKey: "<exa key>"
 ```
 
 `toolingOverrides` is also overlay-managed (`openai.yaml` pins `Atria-Dawn` to

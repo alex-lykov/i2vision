@@ -26,7 +26,7 @@ import {promisify} from 'util';
 import * as vscode from 'vscode';
 import {getExtensionsFromArchitecture, ProjectArchitecture} from './agent/tools/DomainDetector';
 import {ProviderFactory} from './providers/ProviderFactory';
-import {getProviderProfile, parseModelProfiles} from './providers/ProviderProfile';
+import {getProviderProfile, getSearchExecutor, parseModelProfiles} from './providers/ProviderProfile';
 import {composeToolRequest} from './providers/ToolRequestComposer';
 import {isFreeDeepSeekLogicalModel} from './providers/3dllm/FreeDeepSeekProvider';
 import {AgentSettingsManager} from './agent/AgentSettings';
@@ -1092,7 +1092,7 @@ export class CLI {
     const streamIdleMs = (configStreamRaw && typeof configStreamRaw === 'object'
       && typeof configStreamRaw.idleTimeoutMs === 'number')
       ? configStreamRaw.idleTimeoutMs
-      : 30000;
+      : 120000;
     const effectiveStream = configStream === false
       ? false
       : (typeof request.stream === 'boolean' ? request.stream : configStream ?? false);
@@ -1507,7 +1507,12 @@ export class CLI {
       const composed = searchProfile
         ? composeToolRequest(searchProfile, tools, searchRequested, modelId)
         : { bodyTools: tools, promptCatalog: [], nativeChannel: false, searchFlags: { search_enabled: false } };
-      if (searchRequested && searchProfile && composed.searchFlags.serverTools === undefined
+      // `client` executors run search via the `web_search` tool, not via
+      // `search`/`serverTools` request flags, so they don't trigger this
+      // "no search executor" warning.
+      const executor = searchProfile ? getSearchExecutor(searchProfile) : 'none';
+      if (searchRequested && searchProfile && executor !== 'client'
+          && composed.searchFlags.serverTools === undefined
           && composed.searchFlags.search === undefined) {
         this.log(`[LLM] search toggle ignored: provider ${provider} declares no search executor`);
       }

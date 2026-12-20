@@ -1,0 +1,299 @@
+# Kilo Gateway (https://ai-gateway.kilo.ai/api/v1) — the gateway behind
+# Kilo Auto Free: free models are callable KEYLESSLY (auth docs: the
+# Authorization header is required 'unless free model'), unlike direct
+# OpenRouter which 401s keyless chat calls (verified 2026-12-14). A Kilo API
+# key (settings or KILO_API_KEY) is sent only when configured and is needed
+# for paid models. Seed models verified keyless against GET /models;
+# kilo-auto/* ids are Kilo's auto-routing tiers (kilo-auto/free picks the
+# best available free model). Any other gateway model can be added via
+# providers.kilo.modelProfiles in the settings file.
+id: kilo
+label: Kilo Gateway
+kind: openai-compatible
+openAi: true
+baseUrl: https://ai-gateway.kilo.ai/api/v1
+auth:
+  type: bearer-optional
+  keySetting: providers.kilo.authentication.apiKey
+  header: Authorization
+endpoints:
+  chat: /chat/completions
+  models: /models
+  health: /models
+capabilities:
+  streaming: true
+  structuredMessages: true
+  nativeToolCalls: true
+  sessionManagement: false
+  contextCompaction: false
+  reasoning: true
+  webSearch: true
+  vision: false
+  maxContextLength: 256000
+models:
+  - id: kilo-auto/free
+    default: true
+    wire:
+      model: kilo-auto/free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: true
+      vision: false
+  - id: kilo-auto/efficient
+    wire:
+      model: kilo-auto/efficient
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: kilo-auto/frontier
+    wire:
+      model: kilo-auto/frontier
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: kilo-auto/balanced
+    wire:
+      model: kilo-auto/balanced
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: kilo-auto/small
+    wire:
+      model: kilo-auto/small
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: openrouter/free
+    wire:
+      model: openrouter/free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: meta/muse-ember-1.1:free
+    wire:
+      model: meta/muse-ember-1.1:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: recursive/flint-v1.1:free
+    wire:
+      model: recursive/flint-v1.1:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: scaledown/toolcall:free
+    wire:
+      model: scaledown/toolcall:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: nvidia/nemotron-3.5-super-vl:free
+    wire:
+      model: nvidia/nemotron-3.5-super-vl:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: nvidia/nemotron-3.5-lightning:free
+    wire:
+      model: nvidia/nemotron-3.5-lightning:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: nvidia/nemotron-3-ultra-550b-a55b:free
+    wire:
+      model: nvidia/nemotron-3-ultra-550b-a55b:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    wire:
+      model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: ~z-ai/glm-latest:free
+    wire:
+      model: ~z-ai/glm-latest:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: z-ai/glm-5.3:free
+    wire:
+      model: z-ai/glm-5.3:free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: upstage/solar-mini-4-5-free
+    wire:
+      model: upstage/solar-mini-4-5-free
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+  - id: tencent/hy3
+    wire:
+      model: tencent/hy3
+    options:
+      thinking:
+        wireKey: thinking
+        default: false
+      reasoning_effort:
+        wireKey: reasoning_effort
+        default: high
+    capabilities:
+      reasoning: true
+      webSearch: false
+      vision: false
+legacyAliases: {}
+retry:
+  attempts: 3
+  backoff:
+    base: 1000
+    max: 10000
+stream:
+  reader: sse-keepalive
+  errorEvent: error
+  idleTimeoutMs: 60000
+  maxDurationMs: 600000
+tooling:
+  mode: native
+  extractors:
+    - tag-tool-call
+    - dsml
+    - fenced-json
+    - tool-call-prefix
+sanitize:
+  stripTags: []
+  stripFencedLangs: []
+quirks:
+  optionsBlock: false
+providerCapabilities:
+  search:
+    executor: client
+    provider: exa

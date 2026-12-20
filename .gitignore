@@ -88,9 +88,6 @@ tasks/
 node_modules/
 **/node_modules/
 
-# ProxyAI checkpoints
-.proxyai/
-.llmrix/
 /vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/3dllm.yaml
 /vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/deepseek.yaml
 /vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/mistral.yaml

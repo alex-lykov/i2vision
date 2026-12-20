@@ -78,3 +78,6 @@ desktop.ini
 AGENTS.md
 DEVOXXGENIE.md
 backlog/
+
+# Task tracking (local per-user workspace; not published to repo)
+tasks/

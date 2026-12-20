@@ -1,0 +1,42 @@
+# OpenRouter Provider Prompt Configuration
+# Edit this file to customize the system prompt for the OpenRouter provider.
+# OpenRouter fronts many heterogeneous models whose tool support varies:
+# models that accept `tools[]` answer through the native function channel,
+# while others emit text-JSON tool calls — hence the TEXT-JSON contract below
+# (mirrors resources/provider-prompts/openai.yaml, the other OpenAI-compatible
+# gateway prompt contract).
+
+providerId: openrouter
+
+# Base system prompt template (minimal; universal rules injected from GENERIC_BASE_TEMPLATE)
+# Supports variables: ${projectName}, ${currentFile}, ${task}
+baseTemplate: |
+  You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
+  You help analyze, design, and implement software systems following formal contract specifications.
+
+# Tool calling format instructions
+# Text-JSON contract: the extension parses tool calls from message text
+# (AgentBridge.parseToolCallsFromText) for OpenAI-compatible gateways whose
+# models do not return a native `tool_calls` field. Keep this in sync with
+# the compact format in AgentBridge.LLMAdapter.formatToolsCompact.
+toolCallingFormat: |
+  ## TOOL CALLING FORMAT (TEXT-JSON)
+
+  Call tools by emitting a single JSON object in your reply text:
+  {"name":"tool_name","arguments":{"param":"value"}}
+
+  Rules:
+  - Use only tools that are currently available
+  - When action is required, emit exactly ONE JSON tool call object and nothing else
+  - No code fences, no XML/DSML tags, no "Calling:" prose — the raw JSON object only
+  - Every required argument MUST be present and non-empty
+  - When the task is complete, reply with a final answer that starts with `FINAL ANSWER:`
+
+  Examples:
+  {"name":"read_file","arguments":{"path":"src/main.ts"}}
+  {"name":"list_directory","arguments":{"path":".","recursive":false}}
+
+# Behavioral rules (appended as bullet points)
+behavioralRules: []
+# Constraints (appended as bullet points)
+constraints: []

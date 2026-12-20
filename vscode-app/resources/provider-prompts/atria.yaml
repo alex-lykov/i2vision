@@ -1,0 +1,25 @@
+# Atria Provider Prompt Configuration
+# Edit this file to customize the system prompt for the Atria provider.
+# Atria-Dawn is a reasoning model behind an OpenAI-compatible gateway that
+# emits native `tool_calls` (OpenAI-functions shape). Tool calls travel through
+# the function-calling channel, not message text. Reasoning is emitted in the
+# private `reasoning_content` channel.
+
+providerId: atria
+
+# Base system prompt template (minimal; universal rules injected from GENERIC_BASE_TEMPLATE)
+baseTemplate: |
+  You are an AI assistant for the VSLFC (Vision-Structure-Logic-Flow-Code) architecture.
+  You help analyze, design, and implement software systems following formal contract specifications.
+
+# Tool calling format instructions
+# Native tool calling: Atria-Dawn emits tool calls through the `tool_calls`
+# field. Tool definitions are sent in `tools[]`; the model calls them via the
+# native function channel. No text-JSON parsing needed. (`@anchor:atria-native-tool-contract`)
+toolCallingFormat: |
+
+# Behavioral rules (appended as bullet points)
+behavioralRules: []
+
+# Constraints (appended as bullet points)
+constraints: []

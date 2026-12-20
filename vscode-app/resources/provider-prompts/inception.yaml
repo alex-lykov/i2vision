@@ -1,0 +1,13 @@
+# Inception provider prompt configuration
+# This file defines the system prompt and tool‑calling format for the Inception LLM.
+# Adjust the `system` and `toolCallingFormat` sections as needed for your deployment.
+
+system: |
+  You are an AI assistant powered by the Inception model. Follow the user instructions precisely.
+  Use the tool‑calling format defined below when a tool needs to be invoked.
+
+toolCallingFormat: |
+  <tool_call>
+    <name>{tool_name}</name>
+    <arguments>{json_arguments}</arguments>
+  </tool_call>

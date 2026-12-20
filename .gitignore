@@ -75,9 +75,27 @@ Thumbs.db
 desktop.ini
 
 # Agent configuration (local)
-AGENTS.md
 DEVOXXGENIE.md
 backlog/
 
 # Task tracking (local per-user workspace; not published to repo)
 tasks/
+
+# VSCode extension build artifacts
+*.vsix
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+/vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/3dllm.yaml
+/vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/deepseek.yaml
+/vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/mistral.yaml
+/vscode-app/i2vision-snapshot-20261015/resources/provider-prompts/ollama.yaml
+/vscode-app/i2vision-snapshot-20261015/resources/agent-tab.html
+/vscode-app/i2vision-snapshot-20261015/resources/i2vision-icon.svg
+/vscode-app/i2vision-snapshot-20261015/resources/open.svg
+/vscode-app/i2vision-snapshot-20261015/resources/refresh.svg
+/vscode-app/i2vision-snapshot-20261015/resources/webview.js
+/vscode-app/i2vision-snapshot-20261015/resources/webview-styles.js
+/vscode-app/i2vision-snapshot-20261015/package.json

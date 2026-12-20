@@ -166,6 +166,32 @@ class DiscoveryEngine(
     }
 
     private fun extractToolSegment(text: String): ToolSegment? {
+        // 0. Strip markdown code blocks and try parsing inside
+        val codeBlockPattern = Regex("```(?:json)?\\s*\\n?([\\s\\S]*?)\\n?```")
+        val codeBlockMatch = codeBlockPattern.find(text)
+        if (codeBlockMatch != null) {
+            val blockContent = codeBlockMatch.groupValues[1].trim()
+            log.debug("[DISCOVERY][TRACE] extractToolSegment; found markdown code block, content length={}", blockContent.length)
+            // Try to extract JSON from inside the code block
+            val jsonStart = blockContent.indexOf("{").takeIf { it >= 0 }
+                ?: blockContent.indexOf("[").takeIf { it >= 0 }
+            if (jsonStart != null) {
+                val seg = extractFirstJsonObject(blockContent, jsonStart)
+                if (seg != null) {
+                    log.info(
+                        "[DISCOVERY][TRACE] extractToolSegment; strategy=markdown_codeblock, segmentFound=true"
+                    )
+                    // Convert to absolute positions in original text
+                    return ToolSegment(
+                        startIndex = codeBlockMatch.range.first,
+                        endIndexExclusive = codeBlockMatch.range.last + 1,
+                        json = seg.json,
+                        isXml = false
+                    )
+                }
+            }
+        }
+
         // 1. JSON with explicit tool_call: header
         val headerMatch = toolHeaderRegex.find(text)
         if (headerMatch != null) {
@@ -200,8 +226,68 @@ class DiscoveryEngine(
             return xmlSeg
         }
 
+        // 4. DeepSeek <file_action> format
+        val fileActionSeg = extractFileAction(text)
+        if (fileActionSeg != null) {
+            log.info("[DISCOVERY][TRACE] extractToolSegment; strategy=file_action, segmentFound=true — model used file_action format")
+            return fileActionSeg
+        }
+
         log.debug("[DISCOVERY][TRACE] extractToolSegment; no tool segment found")
         return null
+    }
+
+    /**
+     * Extract {@code <file_action>} blocks (DeepSeek XML-like format).
+     * Format: <file_action><action>tool_name</action><param1>value1</param1>...</file_action>
+     */
+    private fun extractFileAction(text: String): ToolSegment? {
+        // First check if the text contains a file_action block
+        if (!text.contains("<file_action>")) return null
+        
+        val pattern = Regex("<file_action>\\s*<action>([^<]+)</action>(.*?)\\s*</file_action>", RegexOption.DOT_MATCHES_ALL)
+        val match = pattern.find(text) ?: return null
+        
+        val toolName = match.groupValues[1].trim()
+        val innerContent = match.groupValues[2]
+        
+        // Build a JSON-like representation from the inner XML
+        // Use a more robust pattern: match <tag>...content...</tag> where tag is a simple name
+        val args = linkedMapOf<String, Any>()
+        val paramPattern = Regex("<([a-zA-Z_][a-zA-Z0-9_]*)\\s*>(.*?)\\s*</\\1\\s*>", RegexOption.DOT_MATCHES_ALL)
+        paramPattern.findAll(innerContent).forEach { m ->
+            val key = m.groupValues[1].trim()
+            val value = m.groupValues[2].trim()
+            if (key.isNotEmpty() && key != "action") {
+                args[key] = value
+            }
+        }
+        
+        // Create a JSON representation with proper escaping
+        val jsonBuilder = StringBuilder()
+        jsonBuilder.append("{\"name\":\"").append(escapeJson(toolName)).append("\",\"arguments\":{")
+        val argEntries = args.entries.map { 
+            "\"" + escapeJson(it.key) + "\":\"" + escapeJson(it.value.toString()) + "\"" 
+        }
+        jsonBuilder.append(argEntries.joinToString(","))
+        jsonBuilder.append("}}")
+        
+        return ToolSegment(
+            startIndex = match.range.first,
+            endIndexExclusive = match.range.last + 1,
+            json = jsonBuilder.toString(),
+            isXml = false
+        )
+    }
+
+    /** Escape a string for JSON */
+    private fun escapeJson(str: String): String {
+        return str
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
     }
 
     private fun parseQuotedJsonToolCall(text: String): ParsedToolCall? {
